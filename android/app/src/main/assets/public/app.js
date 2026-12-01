@@ -410,7 +410,15 @@ function roomSeed(code) {
 }
 
 // إعدادات غرفة السباق — يحددها منشئ الغرفة: عدد الأسئلة، وقت كل سؤال (قيمة واحدة عامة لكل الأسئلة)، وقت المباراة كلها
-const ROOM_QUESTION_COUNTS = [5, 10, 15, 20];
+// بنك الأسئلة الكامل = 1000 سؤال (35 أساسية + 965 إضافية في questions.js)؛ آخر خيار هو البنك كله.
+// أي عدد صحيح بين 1 والبنك الكامل مقبول عند قراءة غرفة مخزّنة (لا يُرفض عدد غير موجود في القائمة).
+const ROOM_QUESTION_COUNT_STEPS = [5, 10, 15, 20, 30, 50, 100, 200, 500];
+const ROOM_QUESTION_COUNT_LARGE = 100;
+function roomQuestionCountOptions() {
+  const options = ROOM_QUESTION_COUNT_STEPS.filter((n) => n < QUESTION_BANK.length);
+  if (!options.includes(QUESTION_BANK.length)) options.push(QUESTION_BANK.length);
+  return options;
+}
 const ROOM_QUESTION_SECONDS = [10, 15, 20, 30];
 const ROOM_MATCH_SECONDS = [60, 120, 180, 300];
 const DEFAULT_ROOM_SETTINGS = { count: 10, seconds: 15, totalSeconds: null };
@@ -419,7 +427,7 @@ function roomRaceSettings(room) {
   const rawSeconds = room ? Number(room.question_seconds) : NaN;
   const rawTotal = room ? Number(room.match_seconds) : NaN;
   return {
-    count: ROOM_QUESTION_COUNTS.includes(rawCount) ? rawCount : 10,
+    count: Number.isInteger(rawCount) && rawCount >= 1 && rawCount <= QUESTION_BANK.length ? rawCount : 10,
     seconds: ROOM_QUESTION_SECONDS.includes(rawSeconds) ? rawSeconds : 15,
     totalSeconds: ROOM_MATCH_SECONDS.includes(rawTotal) ? rawTotal : null,
   };
@@ -439,21 +447,29 @@ function roomSettingsLine(settings) {
   return `${base} · ⏱ ${tr('إجمالي', 'total')} ${formatTotalSecondsLabel(settings.totalSeconds)}`;
 }
 
+// Invite links shared to friends (WhatsApp etc.): WhatsApp only makes
+// http/https links tappable — a raw sibaqalmaalumat:// deep link shows as
+// plain text and cannot be tapped. The native app therefore shares the
+// showcase redirect page, which immediately tries to open the app via the
+// deep link and offers the APK download when the app is not installed.
+// The deep link itself (incoming) is unchanged: appUrlOpen still joins.
+const SHOWCASE_INVITE_URL = 'https://apps-showcase.pages.dev/sibaq/';
 function buildRoomInviteLink(code) {
-  if (isNativeCapacitorApp()) return `sibaqalmaalumat://?room=${code}`;
+  if (isNativeCapacitorApp()) return `${SHOWCASE_INVITE_URL}?room=${code}`;
   return `${location.origin}${location.pathname}?room=${code}`;
 }
 
 function roomSettingsPickerHtml() {
-  const chip = (action, value, label, selected) => `<button type="button" class="ghost-button room-opt${selected ? ' selected' : ''}" data-action="${action}" data-value="${value}">${label}</button>`;
-  const countRow = ROOM_QUESTION_COUNTS.map((n) => chip('room-set-count', n, n, pendingRoomSettings.count === n)).join('');
+  const chip = (action, value, label, selected, extraCls = '') => `<button type="button" class="ghost-button room-opt${extraCls}${selected ? ' selected' : ''}" data-action="${action}" data-value="${value}">${label}</button>`;
+  const countRow = roomQuestionCountOptions().map((n) => chip('room-set-count', n, n === QUESTION_BANK.length ? tr(`الكل (${n})`, `All (${n})`) : n, pendingRoomSettings.count === n, n === QUESTION_BANK.length ? ' room-opt-all' : '')).join('');
   const secRow = ROOM_QUESTION_SECONDS.map((n) => chip('room-set-seconds', n, tr(`${n} ث`, `${n}s`), pendingRoomSettings.seconds === n)).join('');
   const totalRow = chip('room-set-total', 'none', tr('بلا حد', 'No limit'), pendingRoomSettings.totalSeconds === null)
     + ROOM_MATCH_SECONDS.map((n) => chip('room-set-total', n, formatTotalSecondsLabel(n), pendingRoomSettings.totalSeconds === n)).join('');
   return `<div class="room-settings">
-    <div class="room-settings-row"><span class="room-settings-label">${tr('عدد الأسئلة:', 'Questions:')}</span>${countRow}</div>
-    <div class="room-settings-row"><span class="room-settings-label">${tr('وقت كل سؤال:', 'Time per question:')}</span>${secRow}</div>
-    <div class="room-settings-row"><span class="room-settings-label">${tr('وقت المباراة كلها:', 'Total match time:')}</span>${totalRow}</div>
+    <div class="room-settings-row"><span class="room-settings-label">${tr('عدد الأسئلة:', 'Questions:')}</span><div class="room-count-box" role="group" aria-label="${tr('عدد الأسئلة', 'Question count')}">${countRow}</div></div>
+    <div class="room-settings-row"><span class="room-settings-label">${tr('وقت كل سؤال:', 'Time per question:')}</span><div class="room-opt-group">${secRow}</div></div>
+    <div class="room-settings-row"><span class="room-settings-label">${tr('وقت المباراة كلها:', 'Total match time:')}</span><div class="room-opt-group">${totalRow}</div></div>
+    <p class="room-settings-hint">${tr(`بنك الأسئلة فيه ${QUESTION_BANK.length} سؤالاً — اختر «الكل» لتلعبها كلها. عند اختيار 100 سؤال فأكثر يعود وقت المباراة الكلي إلى «بلا حد» (ويمكنك تغييره بعدها إن أردت).`, `The question bank has ${QUESTION_BANK.length} questions — pick “All” to play them all. Picking 100+ questions resets the total match time to “No limit” (you can still change it afterwards if you want).`)}</p>
   </div>`;
 }
 
@@ -504,14 +520,19 @@ async function sbCreateRoom(mode, settings) {
   const code = genRoomCode();
   const clean = settings ? roomRaceSettings({ question_count: settings.count, question_seconds: settings.seconds, match_seconds: settings.totalSeconds }) : { count: 10, seconds: 15, totalSeconds: null };
   const row = { code, host_id: supabaseUser.id, status: 'waiting', mode, max_players: 2, question_count: clean.count, question_seconds: clean.seconds, match_seconds: clean.totalSeconds };
-  let { data, error } = await client.from('rooms').insert(row).select().single();
-  if (error && /question_count|question_seconds|match_seconds/.test(error.message || '')) {
-    console.warn('تعذّر حفظ إعدادات الغرفة (أعمدة الإعدادات غير موجودة بعد)، أُنشئت الغرفة بالإعدادات الافتراضية', error);
-    const retry = await client.from('rooms').insert({ code, host_id: supabaseUser.id, status: 'waiting', mode, max_players: 2 }).select().single();
-    data = retry.data;
-    error = retry.error;
+  const { data, error } = await client.from('rooms').insert(row).select().single();
+  if (error) {
+    // NEVER silently create a default room when the settings insert fails:
+    // a room with defaults looks exactly like "the settings don't apply"
+    // (the old silent-default bug). Surface the failure so the host retries instead of
+    // playing a 10-question race they did not ask for. A missing-column
+    // error means the room-settings migration was not applied to the project yet.
+    console.warn('تعذّر إنشاء الغرفة بإعداداتها — لم تُنشأ أي غرفة', error);
+    if (/question_count|question_seconds|match_seconds/.test(error.message || '')) {
+      return { ok: false, reason: tr('تعذّر حفظ إعدادات الغرفة — أعمدة الإعدادات غير موجودة في قاعدة البيانات بعد. حدّث قاعدة البيانات ثم أعد المحاولة.', 'Could not save the room settings — the settings columns are not in the database yet. Update the database and try again.') };
+    }
+    return { ok: false, reason: error.message };
   }
-  if (error) return { ok: false, reason: error.message };
   return { ok: true, room: data };
 }
 
@@ -1325,7 +1346,7 @@ function applyLanguageToDOM() {
   }
   const verFooter = document.getElementById('appVersionFooter');
   if (verFooter) {
-    verFooter.textContent = tr('سباق المعلومات · v1.5.8', 'Knowledge Race · v1.5.8');
+    verFooter.textContent = tr('سباق المعلومات · v1.5.9', 'Knowledge Race · v1.5.9');
   }
   updateHomeStats();
   applyKidsMode();
@@ -2760,6 +2781,9 @@ function openTeacherScreen() {
 function startSpectatorMode(roomCode = '') {
   const rooms = (() => { try { return JSON.parse(localStorage.getItem(ROOMS_KEY) || '[]'); } catch (e) { return []; } })();
   const code = (roomCode || (rooms.length ? rooms[rooms.length - 1].code : 'LIVE01')).toUpperCase();
+  // إعدادات الغرفة التي نشاهدها (محلية أو افتراضية) — حتى لا تبقى المشاهدة على 10 أسئلة دائماً.
+  const localRoom = rooms.find((r) => r && String(r.code).toUpperCase() === code);
+  const specSettings = localRoom ? roomRaceSettings(localRoom) : { count: 10, seconds: 15, totalSeconds: null };
   clearRoundTimers();
   state.mode = 'spectator';
   state.spectating = true;
@@ -2767,12 +2791,12 @@ function startSpectatorMode(roomCode = '') {
   state.teamBattle = null;
   state.opponentName = tr('المتسابق ٢', 'Racer B');
   state.tiebreakRound = 0;
-  state.raceTotal = 10;
+  state.raceTotal = specSettings.count;
   state.powers = { skip: 0, freeze: 0, double: 0 };
   state.doubleNext = false;
   state.frozenUntil = 0;
   state.tournament = null;
-  state.questions = seededPick(roomSeed(code), 10);
+  state.questions = seededPick(roomSeed(code), specSettings.count);
   resetRaceState();
   state.locked = true;
   if (ui.race) ui.race.classList.add('is-spectating');
@@ -4340,6 +4364,8 @@ function closeModal(result) {
 
 function openConfirm(title, body, primaryLabel, secondaryLabel) {
   return new Promise((resolve) => {
+    // إن كان هناك حوار معلّق (مثل اختيار الغرفة حين يُفتح حوار المشاهدة فوقه)، أنهِ وعده بالإلغاء بدل تركه معلقاً للأبد.
+    if (confirmResolver) { const prev = confirmResolver; confirmResolver = null; prev(false); }
     confirmResolver = resolve;
     openModal(title, body, 'info');
     ui.modalPrimary.textContent = primaryLabel;
@@ -4359,6 +4385,8 @@ function openConfirm(title, body, primaryLabel, secondaryLabel) {
 
 function openPrompt(title, message, defaultValue = '', placeholder = '', confirmLabel = '') {
   return new Promise((resolve) => {
+    // كما في openConfirm: أنهِ أي وعد معلّق سابق بالإلغاء قبل استبداله.
+    if (confirmResolver) { const prev = confirmResolver; confirmResolver = null; prev(false); }
     confirmResolver = (confirmed) => {
       if (confirmed !== true) {
         resolve(null);
@@ -4502,47 +4530,75 @@ async function openOnlineQuick() {
   closeModal();
   startOnlineRace(created.room, waited.match, oppName, true);
 }
+// غرف الأصدقاء — الخطوة الأولى دائماً: يختار الشخص حاله (إنشاء أو انضمام)؛
+// إن اختار «إنشاء» تظهر له إعدادات المباراة، وإن اختار «انضمام» يذهب مباشرة إلى إدخال الرمز — لا تظهر الإعدادات للمنضم أبداً، بل تسري عليه إعدادات منشئ الغرفة.
+async function openRoomChoiceStep(local) {
+  const choice = await openConfirm(
+    tr('🚪 غرف الأصدقاء', '🚪 Friends Rooms'),
+    local
+      ? tr('<p>أنشئ غرفة خاصة برمز ورابط دعوة، أو انضم إلى غرفة برمز.</p><p>ملاحظة: الغرف عبر الإنترنت تحتاج بيانات مشروع Supabase؛ هذه الغرفة محلية على هذا الجهاز فقط.</p>', '<p>Create a private room with a code & invite link, or join with a code.</p><p>Note: Cross-device online rooms require Supabase credentials; this room is local to this device.</p>')
+      : `${tr('<p>أنشئ غرفة خاصة برمز ورابط دعوة عبر Supabase، أو انضم إلى غرفة صديق برمزها.</p>', '<p>Create a private room with a code & invite link via Supabase, or join a friend’s room.</p>')}<div style="margin-top:8px"><button type="button" class="ghost-button" data-action="spectate-room">👁️ ${tr('مشاهدة سباق مباشر', 'Watch a Live Race')}</button></div>`,
+    tr('إنشاء غرفة', 'Create Room'),
+    tr('الانضمام برمز', 'Join with Code'),
+  );
+  return choice === true ? 'create' : choice === 'secondary' ? 'join' : null;
+}
+
+// الخطوة الثانية (لمنشئ الغرفة فقط): إعدادات المباراة ثم تأكيد الإنشاء بها.
+async function openRoomSettingsStep() {
+  pendingRoomSettings = { ...DEFAULT_ROOM_SETTINGS };
+  const go = await openConfirm(
+    tr('⚙️ إعدادات المباراة', '⚙️ Match Settings'),
+    roomSettingsPickerHtml(),
+    tr('إنشاء الغرفة', 'Create Room'),
+    tr('إلغاء', 'Cancel'),
+  );
+  return go === true ? { ...pendingRoomSettings } : null;
+}
+
+async function openRoomJoinStep() {
+  const rawCode = await openPrompt(
+    tr('🚪 الانضمام إلى غرفة', '🚪 Join a Room'),
+    tr('أدخل رمز الغرفة (6 أحرف):', 'Enter 6-character room code:'),
+    '',
+    'ABC123',
+    tr('انضمام', 'Join'),
+  );
+  const code = (rawCode || '').trim().toUpperCase();
+  if (code) joinRoomByCode(code);
+}
+
 async function openRoom() {
   if (!isAppOnline()) {
     showOfflineRequiredMessage();
     return;
   }
+  const choice = await openRoomChoiceStep(!SUPABASE_CONFIGURED);
+  if (!choice) return;
+  if (choice === 'join') {
+    await openRoomJoinStep();
+    return;
+  }
+  const settings = await openRoomSettingsStep();
+  if (!settings) return;
+  pendingRoomSettings = { ...settings };
   if (!SUPABASE_CONFIGURED) {
-    pendingRoomSettings = { ...DEFAULT_ROOM_SETTINGS };
-    const choice = await openConfirm(
-      tr('🚪 غرف الأصدقاء', '🚪 Friends Rooms'),
-      tr('<p>أنشئ غرفة خاصة برمز ورابط دعوة، أو انضم إلى غرفة برمز.</p><p>ملاحظة: الغرف عبر الإنترنت تحتاج بيانات مشروع Supabase؛ هذه الغرفة محلية على هذا الجهاز فقط.</p>', '<p>Create a private room with a code & invite link, or join with a code.</p><p>Note: Cross-device online rooms require Supabase credentials; this room is local to this device.</p>') + roomSettingsPickerHtml(),
-      tr('إنشاء غرفة', 'Create Room'),
-      tr('الانضمام برمز', 'Join with Code'),
+    const code = genRoomCode();
+    const rooms = JSON.parse(localStorage.getItem(ROOMS_KEY) || '[]');
+    rooms.push({ code, created: Date.now(), question_count: pendingRoomSettings.count, question_seconds: pendingRoomSettings.seconds, match_seconds: pendingRoomSettings.totalSeconds });
+    localStorage.setItem(ROOMS_KEY, JSON.stringify(rooms));
+    const link = buildRoomInviteLink(code);
+    try { await navigator.clipboard.writeText(link); } catch (error) { /* clipboard unavailable */ }
+    const copy = await openConfirm(
+      tr('✅ تم إنشاء الغرفة', '✅ Room Created'),
+      tr(`<p>رمز الغرفة: <b>${code}</b></p><p>إعدادات الغرفة: <b>${roomSettingsLine(pendingRoomSettings)}</b></p><p>رابط الدعوة: <b>${link}</b></p><p>أُرسل الرابط إلى صديقك ليفتحه في متصفحه.</p>`, `<p>Room Code: <b>${code}</b></p><p>Room settings: <b>${roomSettingsLine(pendingRoomSettings)}</b></p><p>Invite Link: <b>${link}</b></p><p>Share this link with your friend.</p>`),
+      tr('نسخ الرابط مجدداً', 'Copy Link Again'),
+      tr('👁️ مشاهدة الغرفة', '👁️ Watch Room'),
     );
-    if (choice === true) {
-      const code = genRoomCode();
-      const rooms = JSON.parse(localStorage.getItem(ROOMS_KEY) || '[]');
-      rooms.push({ code, created: Date.now(), question_count: pendingRoomSettings.count, question_seconds: pendingRoomSettings.seconds, match_seconds: pendingRoomSettings.totalSeconds });
-      localStorage.setItem(ROOMS_KEY, JSON.stringify(rooms));
-      const link = buildRoomInviteLink(code);
-      try { await navigator.clipboard.writeText(link); } catch (error) { /* clipboard unavailable */ }
-      const copy = await openConfirm(
-        tr('✅ تم إنشاء الغرفة', '✅ Room Created'),
-        tr(`<p>رمز الغرفة: <b>${code}</b></p><p>إعدادات الغرفة: <b>${roomSettingsLine(pendingRoomSettings)}</b></p><p>رابط الدعوة: <b>${link}</b></p><p>أُرسل الرابط إلى صديقك ليفتحه في متصفحه.</p>`, `<p>Room Code: <b>${code}</b></p><p>Room settings: <b>${roomSettingsLine(pendingRoomSettings)}</b></p><p>Invite Link: <b>${link}</b></p><p>Share this link with your friend.</p>`),
-        tr('نسخ الرابط مجدداً', 'Copy Link Again'),
-        tr('👁️ مشاهدة الغرفة', '👁️ Watch Room'),
-      );
-      if (copy === true) {
-        try { await navigator.clipboard.writeText(link); showToast(tr('تم نسخ رابط الدعوة', 'Invite link copied')); } catch (error) { /* clipboard unavailable */ }
-      } else if (copy === 'secondary') {
-        startSpectatorMode(code);
-      }
-    } else if (choice === 'secondary') {
-      const rawCode = await openPrompt(
-        tr('🚪 الانضمام إلى غرفة', '🚪 Join a Room'),
-        tr('أدخل رمز الغرفة (6 أحرف):', 'Enter 6-character room code:'),
-        '',
-        'ABC123',
-        tr('انضمام', 'Join'),
-      );
-      const code = (rawCode || '').trim().toUpperCase();
-      if (code) joinRoomByCode(code);
+    if (copy === true) {
+      try { await navigator.clipboard.writeText(link); showToast(tr('تم نسخ رابط الدعوة', 'Invite link copied')); } catch (error) { /* clipboard unavailable */ }
+    } else if (copy === 'secondary') {
+      startSpectatorMode(code);
     }
     return;
   }
@@ -4553,45 +4609,26 @@ async function openRoom() {
   }
   const signedIn = await ensureSupabaseSignedIn('room');
   if (!signedIn) { showToast(tr('سجّل الدخول بـ Google أولاً لإنشاء غرفة أو الانضمام إليها', 'Sign in with Google first to create or join a room')); return; }
-  pendingRoomSettings = { ...DEFAULT_ROOM_SETTINGS };
-  const choice = await openConfirm(
-    tr('🚪 غرف الأصدقاء', '🚪 Friends Rooms'),
-    `${tr('<p>أنشئ غرفة خاصة برمز ورابط دعوة عبر Supabase، أو انضم إلى غرفة صديق برمزها.</p>', '<p>Create a private room with a code & invite link via Supabase, or join a friend’s room.</p>')}<div style="margin-top:8px"><button type="button" class="ghost-button" data-action="spectate-room">👁️ ${tr('مشاهدة سباق مباشر', 'Watch a Live Race')}</button></div>${roomSettingsPickerHtml()}`,
-    tr('إنشاء غرفة', 'Create Room'),
-    tr('الانضمام برمز', 'Join with Code'),
+  const created = await sbCreateRoom('friend', pendingRoomSettings);
+  if (!created.ok) { openModal(tr('🚪 تعذّر إنشاء الغرفة', '🚪 Room Creation Failed'), `<p>${created.reason || tr('حاول مجدداً', 'Try again')}</p>`, 'info'); return; }
+  const code = created.room.code;
+  const link = buildRoomInviteLink(code);
+  try { await navigator.clipboard.writeText(link); } catch (error) { /* clipboard unavailable */ }
+  const copy = await openConfirm(
+    tr('✅ تم إنشاء الغرفة', '✅ Room Created'),
+    tr(`<p>رمز الغرفة: <b>${code}</b></p><p>إعدادات الغرفة: <b>${roomSettingsLine(roomRaceSettings(created.room))}</b></p><p>رابط الدعوة: <b>${link}</b></p><p>${isNativeCapacitorApp() ? 'أرسل الرابط إلى صديقك — سيفتح التطبيق ويدخله الغرفة مباشرة. ستبدأ المباراة فور انضمامه (بانتظار حتى دقيقتين).' : 'أُرسل الرابط إلى صديقك. ستبدأ المباراة فور انضمامه (بانتظار حتى دقيقتين).'}</p>`, `<p>Room Code: <b>${code}</b></p><p>Room settings: <b>${roomSettingsLine(roomRaceSettings(created.room))}</b></p><p>Invite Link: <b>${link}</b></p><p>${isNativeCapacitorApp() ? 'Share the link with your friend — it opens the app and joins the room directly. The race starts once they join (waiting up to 2 minutes).' : 'Share the link with your friend. The race starts once they join (waiting up to 2 minutes).'}</p>`),
+    tr('نسخ الرابط مجدداً', 'Copy Link Again'),
+    tr('إغلاق', 'Close'),
   );
-  if (choice === true) {
-    const created = await sbCreateRoom('friend', pendingRoomSettings);
-    if (!created.ok) { openModal(tr('🚪 تعذّر إنشاء الغرفة', '🚪 Room Creation Failed'), `<p>${created.reason || tr('حاول مجدداً', 'Try again')}</p>`, 'info'); return; }
-    const code = created.room.code;
-    const link = buildRoomInviteLink(code);
-    try { await navigator.clipboard.writeText(link); } catch (error) { /* clipboard unavailable */ }
-    const copy = await openConfirm(
-      tr('✅ تم إنشاء الغرفة', '✅ Room Created'),
-      tr(`<p>رمز الغرفة: <b>${code}</b></p><p>إعدادات الغرفة: <b>${roomSettingsLine(roomRaceSettings(created.room))}</b></p><p>رابط الدعوة: <b>${link}</b></p><p>${isNativeCapacitorApp() ? 'أرسل الرابط إلى صديقك — سيفتح التطبيق ويدخله الغرفة مباشرة. ستبدأ المباراة فور انضمامه (بانتظار حتى دقيقتين).' : 'أُرسل الرابط إلى صديقك. ستبدأ المباراة فور انضمامه (بانتظار حتى دقيقتين).'}</p>`, `<p>Room Code: <b>${code}</b></p><p>Room settings: <b>${roomSettingsLine(roomRaceSettings(created.room))}</b></p><p>Invite Link: <b>${link}</b></p><p>${isNativeCapacitorApp() ? 'Share the link with your friend — it opens the app and joins the room directly. The race starts once they join (waiting up to 2 minutes).' : 'Share the link with your friend. The race starts once they join (waiting up to 2 minutes).'}</p>`),
-      tr('نسخ الرابط مجدداً', 'Copy Link Again'),
-      tr('إغلاق', 'Close'),
-    );
-    if (copy === true) {
-      try { await navigator.clipboard.writeText(link); showToast(tr('تم نسخ رابط الدعوة', 'Invite link copied')); } catch (error) { /* clipboard unavailable */ }
-    }
-    openModal(tr('🚪 بانتظار صديقك…', '🚪 Waiting for Friend…'), `<div class="modal-loading"><span class="modal-spinner" aria-hidden="true"></span><p>${tr(`الغرفة <b>${code}</b> جاهزة — ${roomSettingsLine(roomRaceSettings(created.room))}. بانتظار انضمام صديقك (حتى دقيقتين)…`, `Room <b>${code}</b> is ready — ${roomSettingsLine(roomRaceSettings(created.room))}. Waiting for your friend to join (up to 2 min)…`)}</p></div>`, 'info');
-    const waited = await waitForOpponent(created.room, 120);
-    if (!waited.ok || !waited.match) { closeModal(); showToast(tr('لم ينضم أحد إلى الغرفة بعد', 'No one joined the room yet')); return; }
-    const oppName = await sbDisplayName(waited.match.player2_id);
-    closeModal();
-    startOnlineRace(created.room, waited.match, oppName, true);
-  } else if (choice === 'secondary') {
-    const rawCode = await openPrompt(
-      tr('🚪 الانضمام إلى غرفة', '🚪 Join a Room'),
-      tr('أدخل رمز الغرفة (6 أحرف):', 'Enter 6-character room code:'),
-      '',
-      'ABC123',
-      tr('انضمام', 'Join'),
-    );
-    const code = (rawCode || '').trim().toUpperCase();
-    if (code) joinRoomByCode(code);
+  if (copy === true) {
+    try { await navigator.clipboard.writeText(link); showToast(tr('تم نسخ رابط الدعوة', 'Invite link copied')); } catch (error) { /* clipboard unavailable */ }
   }
+  openModal(tr('🚪 بانتظار صديقك…', '🚪 Waiting for Friend…'), `<div class="modal-loading"><span class="modal-spinner" aria-hidden="true"></span><p>${tr(`الغرفة <b>${code}</b> جاهزة — ${roomSettingsLine(roomRaceSettings(created.room))}. بانتظار انضمام صديقك (حتى دقيقتين)…`, `Room <b>${code}</b> is ready — ${roomSettingsLine(roomRaceSettings(created.room))}. Waiting for your friend to join (up to 2 min)…`)}</p></div>`, 'info');
+  const waited = await waitForOpponent(created.room, 120);
+  if (!waited.ok || !waited.match) { closeModal(); showToast(tr('لم ينضم أحد إلى الغرفة بعد', 'No one joined the room yet')); return; }
+  const oppName = await sbDisplayName(waited.match.player2_id);
+  closeModal();
+  startOnlineRace(created.room, waited.match, oppName, true);
 }
 let roomJoinInFlight = null;
 async function joinRoomByCode(code) {
@@ -4744,7 +4781,7 @@ function openProfile() {
   `;
   openModal(
     tr('👤 ملف اللاعب واللغة', '👤 Player Profile & Settings'),
-    `<div class="profile-sheet">${statusBadge}<p><b>${escapeHtml(displayProfileName())}</b> · ${tr('اللقب', 'Title')}: ${title} · ${tr('المستوى', 'Level')} ${level}</p>${kpiGrid}${enCounterBox}${avatarPicker}${companionPicker}${leagueBox}<div class="ach-grid">${ach}</div><div class="update-section" id="updateSection"><h3>${tr('🔄 التحديثات', '🔄 Updates')}</h3><p>${tr('الإصدار الحالي', 'Current version')}: <b>v1.5.8</b></p><p class="update-status" id="updateStatus"></p><button type="button" class="ghost-button" data-action="check-update">${tr('التحقق من وجود تحديث', 'Check for updates')}</button></div><div class="profile-actions">${accountBtn}<button type="button" class="ghost-button" data-action="edit-name">${tr('تعديل الاسم', 'Edit Name')}</button><button type="button" class="ghost-button" data-action="enable-notifications">${tr('تفعيل الإشعارات', 'Enable Notifications')}</button><button type="button" class="ghost-button" data-action="open-our-apps">${tr('📱 تطبيقاتنا', '📱 Our Apps')}</button></div><p class="app-version-footer"><small>${tr('الإصدار v1.5.8', 'Version v1.5.8')}</small></p></div>`,
+    `<div class="profile-sheet">${statusBadge}<p><b>${escapeHtml(displayProfileName())}</b> · ${tr('اللقب', 'Title')}: ${title} · ${tr('المستوى', 'Level')} ${level}</p>${kpiGrid}${enCounterBox}${avatarPicker}${companionPicker}${leagueBox}<div class="ach-grid">${ach}</div><div class="update-section" id="updateSection"><h3>${tr('🔄 التحديثات', '🔄 Updates')}</h3><p>${tr('الإصدار الحالي', 'Current version')}: <b>v1.5.9</b></p><p class="update-status" id="updateStatus"></p><button type="button" class="ghost-button" data-action="check-update">${tr('التحقق من وجود تحديث', 'Check for updates')}</button></div><div class="profile-actions">${accountBtn}<button type="button" class="ghost-button" data-action="edit-name">${tr('تعديل الاسم', 'Edit Name')}</button><button type="button" class="ghost-button" data-action="enable-notifications">${tr('تفعيل الإشعارات', 'Enable Notifications')}</button><button type="button" class="ghost-button" data-action="open-our-apps">${tr('📱 تطبيقاتنا', '📱 Our Apps')}</button></div><p class="app-version-footer"><small>${tr('الإصدار v1.5.9', 'Version v1.5.9')}</small></p></div>`,
     'info',
   );
 }
@@ -4980,7 +5017,12 @@ function bindEvents() {
       } else if (action === 'answer-teacher-question') {
         submitStudentAnswer(Number(actionTarget.dataset.answerIndex));
       } else if (action === 'spectate-room') openSpectatorModal();
-      else if (action === 'room-set-count') { pendingRoomSettings.count = Number(actionTarget.dataset.value) || 10; refreshRoomSettingsChips(); }
+      else if (action === 'room-set-count') {
+        pendingRoomSettings.count = Number(actionTarget.dataset.value) || 10;
+        // مباراة طويلة (100 سؤال فأكثر) لا يمكن أن تنتهي داخل سقف وقت المباراة الكلي (5 دقائق كحد أقصى) — يعود الوقت الكلي إلى «بلا حد» تلقائياً.
+        if (pendingRoomSettings.count >= ROOM_QUESTION_COUNT_LARGE && pendingRoomSettings.totalSeconds !== null) pendingRoomSettings.totalSeconds = null;
+        refreshRoomSettingsChips();
+      }
       else if (action === 'room-set-seconds') { pendingRoomSettings.seconds = Number(actionTarget.dataset.value) || 15; refreshRoomSettingsChips(); }
       else if (action === 'room-set-total') { pendingRoomSettings.totalSeconds = actionTarget.dataset.value === 'none' ? null : (Number(actionTarget.dataset.value) || null); refreshRoomSettingsChips(); }
       else if (action === 'open-leagues') openLeaguesModal();
