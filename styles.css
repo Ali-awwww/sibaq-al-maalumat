@@ -552,11 +552,28 @@ svg {
   height: 17px;
 }
 
-.room-settings { display: grid; gap: 10px; margin-top: 14px; text-align: start; }
-.room-settings-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.room-settings-label { font-weight: 800; min-width: 118px; font-size: 0.88rem; }
-.room-opt { min-height: 36px; padding: 0 12px; border-radius: 999px; font-size: 0.85rem; }
+.room-settings { display: grid; gap: 12px; margin-top: 14px; text-align: start; }
+/* كل صف: التسمية سطر كامل فوق الخيارات، فلا يزاحمها عرض الشاشة أبداً */
+.room-settings-row { display: grid; gap: 8px; }
+.room-settings-label { font-weight: 800; font-size: 0.88rem; }
+/* حاوية عدد الأسئلة: شبكة متساوية الأعمدة تملأ كل صف بالتساوي — لا صف فيه زر وحيد ولا زر مقصوص */
+.room-count-box {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(54px, 1fr));
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.03);
+}
+.room-opt-group { display: flex; flex-wrap: wrap; gap: 6px; }
+/* أزرار صفوف الخيارات تتمدد لتملأ الصف — فلا يبقى زر وحيد صغير على سطر ثانٍ (نفس مشكلة «20» في صف العدد) */
+.room-opt-group .room-opt { flex: 1 1 auto; }
+.room-opt { min-height: 38px; padding: 0 12px; border-radius: 999px; font-size: 0.85rem; white-space: nowrap; flex: 0 0 auto; }
+.room-count-box .room-opt { width: 100%; padding: 0 6px; }
+.room-opt-all { grid-column: span 2; }
 .room-opt.selected { background: linear-gradient(135deg, var(--emerald-bright), var(--emerald)); color: #042217; border-color: transparent; }
+.room-settings-hint { font-size: 0.8rem; color: var(--muted); line-height: 1.6; margin: 0; }
 
 [dir="rtl"] .primary-button svg path[d*="M5 12h14"] {
   transform-origin: center;
@@ -582,6 +599,19 @@ svg {
 
 [data-theme="light"] .ghost-button:hover:not(:disabled) {
   background: rgba(14, 62, 43, 0.08);
+}
+
+/* A selected room chip must STAY green while it is hovered/focused: on a phone a
+   tap leaves :hover stuck on the chip (sticky hover), and .ghost-button:hover
+   (0,3,0) outranks .room-opt.selected (0,2,0) — its `background` shorthand
+   wipes the gradient, so the tapped chip looked unselected/dimmed even though
+   it WAS selected (the earlier bug: host saw no selection and the settings looked
+   unapplied). This (0,5,0) rule beats both hover rules, dark and light. */
+.ghost-button.room-opt.selected:hover:not(:disabled),
+.ghost-button.room-opt.selected:focus-visible:not(:disabled) {
+  background: linear-gradient(135deg, var(--emerald-bright), var(--emerald));
+  color: #042217;
+  border-color: transparent;
 }
 
 /* Hero Visual Showcase */
@@ -2713,6 +2743,24 @@ svg {
   .nav-main {
     min-width: 62px;
     padding: 0 10px;
+  }
+  /* الحوارات على الشاشات الضيقة: هوامش أقل وحشو أقل ليبقى المحتوى كاملاً داخل الشاشة */
+  .modal-backdrop {
+    padding: 12px;
+  }
+  .modal-card {
+    padding: 22px 16px 18px;
+  }
+}
+
+@media (max-width: 480px) {
+  .room-count-box {
+    grid-template-columns: repeat(auto-fill, minmax(48px, 1fr));
+    padding: 8px;
+  }
+  .room-opt {
+    min-height: 36px;
+    font-size: 0.82rem;
   }
 }
 
