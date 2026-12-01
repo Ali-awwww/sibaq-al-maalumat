@@ -279,16 +279,21 @@ async function main() {
   assert('host boots', host.get('typeof boot') === 'function' || true, '');
   // --- version strings (reviewer found three missed 1.5.7s) ---
   const UPDATE_CHECK_JS = fs.readFileSync(path.join(ROOT, 'update-check.js'), 'utf8');
-  assert('update-check CURRENT_VERSION is 1.5.8', UPDATE_CHECK_JS.includes("CURRENT_VERSION = '1.5.8'"), '');
+  assert('update-check CURRENT_VERSION is 1.5.9', UPDATE_CHECK_JS.includes("CURRENT_VERSION = '1.5.9'"), '');
   assert('no v1.5.7 left anywhere in app.js', !APP_JS.includes('v1.5.7'), '');
   assert('no v1.5.7 left in update-check.js', !UPDATE_CHECK_JS.includes('1.5.7'), '');
-  assert('runtime footer shows v1.5.8', host.get(`document.getElementById('appVersionFooter').textContent`).includes('v1.5.8'), host.get(`document.getElementById('appVersionFooter').textContent`));
+  assert('runtime footer shows v1.5.9', host.get(`document.getElementById('appVersionFooter').textContent`).includes('v1.5.9'), host.get(`document.getElementById('appVersionFooter').textContent`));
   assert('bank has >= 20 questions', host.get('QUESTION_BANK.length') >= 20, `bank=${host.get('QUESTION_BANK.length')}`);
   assert('seededPick(20) returns 20 unique questions', host.get(`(() => { const p = seededPick(roomSeed('ABC123'), 20); return p.length === 20 && new Set(p.map(q => q.question)).size === 20; })()`), '');
 
-  // --- 1. deep-link build (native vs web)
-  console.log('-- deep link build --');
-  assert('native invite link is a deep link', host.get(`buildRoomInviteLink('ABC123')`) === 'sibaqalmaalumat://?room=ABC123', host.get(`buildRoomInviteLink('ABC123')`));
+  // --- 1. invite-link build (native vs web) + deep-link parse (incoming) ---
+  // v1.5.9: the native app shares a tappable https showcase link (WhatsApp
+  // cannot tap a raw sibaqalmaalumat:// link); the deep link itself is only
+  // ever INCOMING (appUrlOpen / getLaunchUrl) and is still parsed below.
+  console.log('-- invite link build --');
+  assert('native invite link is the tappable https showcase link', host.get(`buildRoomInviteLink('ABC123')`) === 'https://apps-showcase.pages.dev/sibaq/?room=ABC123', host.get(`buildRoomInviteLink('ABC123')`));
+  assert('native invite link carries the room code', host.get(`buildRoomInviteLink('WC96HB')`).endsWith('?room=WC96HB'), '');
+  assert('native invite link contains NO raw custom scheme', !host.get(`buildRoomInviteLink('ABC123')`).includes('sibaqalmaalumat://'), '');
   assert('web invite link stays https', web.get(`buildRoomInviteLink('ABC123')`) === 'https://sibaq.example.com/?room=ABC123', web.get(`buildRoomInviteLink('ABC123')`));
   // The localhost URL now lives ONLY in buildRoomInviteLink's web branch (openRoom no longer builds it).
   assert('localhost link occurs exactly once (web branch of buildRoomInviteLink)', APP_JS.split('`${location.origin}${location.pathname}?room=').length - 1 === 1, '');
@@ -299,6 +304,7 @@ async function main() {
     ['sibaqalmaalumat://?room=ABC123', 'ABC123'],
     ['sibaqalmaalumat://auth/callback?room=ABC123', 'ABC123'],
     ['https://localhost/?room=ABC123', 'ABC123'],
+    ['https://apps-showcase.pages.dev/sibaq/?room=ABC123', 'ABC123'],
     ['sibaqalmaalumat://?room=abc123', 'ABC123'],
     ['sibaqalmaalumat://?foo=bar', null],
     ['sibaqalmaalumat://', null],
