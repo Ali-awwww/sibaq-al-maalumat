@@ -22,6 +22,8 @@ let supabaseUser = null;
 let supabaseClientPromise = null;
 let authListenerRegistered = false;
 let onlineMatch = null;
+let onlineEyebrowBase = '';
+let pendingRoomSettings = { count: 10, seconds: 15, totalSeconds: null };
 let remoteQuestionsMerged = false;
 
 const CACHED_QUESTIONS_KEY = 'sibaq-cached-questions-v1';
@@ -146,7 +148,7 @@ async function handleIncomingAuthTokens(rawUrl) {
 if (typeof window !== 'undefined' && window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
   try {
     window.Capacitor.Plugins.App.addListener('appUrlOpen', (event) => {
-      if (event && event.url) handleIncomingAuthTokens(event.url);
+      if (event && event.url) { handleIncomingAuthTokens(event.url); handleIncomingRoomLink(event.url); }
     });
   } catch (e) { /* ignore */ }
 }
@@ -407,6 +409,87 @@ function roomSeed(code) {
   return [...code].reduce((sum, ch) => (sum * 31 + ch.charCodeAt(0)) >>> 0, 7);
 }
 
+// إعدادات غرفة السباق — يحددها منشئ الغرفة: عدد الأسئلة، وقت كل سؤال (قيمة واحدة عامة لكل الأسئلة)، وقت المباراة كلها
+const ROOM_QUESTION_COUNTS = [5, 10, 15, 20];
+const ROOM_QUESTION_SECONDS = [10, 15, 20, 30];
+const ROOM_MATCH_SECONDS = [60, 120, 180, 300];
+const DEFAULT_ROOM_SETTINGS = { count: 10, seconds: 15, totalSeconds: null };
+function roomRaceSettings(room) {
+  const rawCount = room ? Number(room.question_count) : NaN;
+  const rawSeconds = room ? Number(room.question_seconds) : NaN;
+  const rawTotal = room ? Number(room.match_seconds) : NaN;
+  return {
+    count: ROOM_QUESTION_COUNTS.includes(rawCount) ? rawCount : 10,
+    seconds: ROOM_QUESTION_SECONDS.includes(rawSeconds) ? rawSeconds : 15,
+    totalSeconds: ROOM_MATCH_SECONDS.includes(rawTotal) ? rawTotal : null,
+  };
+}
+function formatTotalSecondsLabel(totalSeconds) {
+  if (!totalSeconds) return tr('بلا حد', 'No limit');
+  const mins = Math.round(totalSeconds / 60);
+  return tr(`${mins} ${mins === 1 ? 'دقيقة' : mins === 2 ? 'دقيقتان' : 'دقائق'}`, `${mins} min`);
+}
+function formatClock(totalSeconds) {
+  const s = Math.max(0, Math.ceil(totalSeconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+function roomSettingsLine(settings) {
+  const base = tr(`${settings.count} أسئلة · ${settings.seconds} ث/سؤال`, `${settings.count} questions · ${settings.seconds}s/question`);
+  if (!settings.totalSeconds) return base;
+  return `${base} · ⏱ ${tr('إجمالي', 'total')} ${formatTotalSecondsLabel(settings.totalSeconds)}`;
+}
+
+function buildRoomInviteLink(code) {
+  if (isNativeCapacitorApp()) return `sibaqalmaalumat://?room=${code}`;
+  return `${location.origin}${location.pathname}?room=${code}`;
+}
+
+function roomSettingsPickerHtml() {
+  const chip = (action, value, label, selected) => `<button type="button" class="ghost-button room-opt${selected ? ' selected' : ''}" data-action="${action}" data-value="${value}">${label}</button>`;
+  const countRow = ROOM_QUESTION_COUNTS.map((n) => chip('room-set-count', n, n, pendingRoomSettings.count === n)).join('');
+  const secRow = ROOM_QUESTION_SECONDS.map((n) => chip('room-set-seconds', n, tr(`${n} ث`, `${n}s`), pendingRoomSettings.seconds === n)).join('');
+  const totalRow = chip('room-set-total', 'none', tr('بلا حد', 'No limit'), pendingRoomSettings.totalSeconds === null)
+    + ROOM_MATCH_SECONDS.map((n) => chip('room-set-total', n, formatTotalSecondsLabel(n), pendingRoomSettings.totalSeconds === n)).join('');
+  return `<div class="room-settings">
+    <div class="room-settings-row"><span class="room-settings-label">${tr('عدد الأسئلة:', 'Questions:')}</span>${countRow}</div>
+    <div class="room-settings-row"><span class="room-settings-label">${tr('وقت كل سؤال:', 'Time per question:')}</span>${secRow}</div>
+    <div class="room-settings-row"><span class="room-settings-label">${tr('وقت المباراة كلها:', 'Total match time:')}</span>${totalRow}</div>
+  </div>`;
+}
+
+function refreshRoomSettingsChips() {
+  if (!ui.modal) return;
+  const mark = (action, value) => {
+    ui.modal.querySelectorAll(`[data-action="${action}"]`).forEach((el) => {
+      el.classList.toggle('selected', String(el.dataset.value) === String(value));
+    });
+  };
+  mark('room-set-count', pendingRoomSettings.count);
+  mark('room-set-seconds', pendingRoomSettings.seconds);
+  mark('room-set-total', pendingRoomSettings.totalSeconds === null ? 'none' : pendingRoomSettings.totalSeconds);
+}
+
+function extractRoomCodeFromUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  try {
+    const qIndex = rawUrl.indexOf('?');
+    if (qIndex === -1) return null;
+    let query = rawUrl.slice(qIndex + 1);
+    const hashIndex = query.indexOf('#');
+    if (hashIndex !== -1) query = query.slice(0, hashIndex);
+    const params = new URLSearchParams(query);
+    const code = (params.get('room') || params.get('code') || '').trim().toUpperCase();
+    return /^[A-Z0-9]{6}$/.test(code) ? code : null;
+  } catch (e) { return null; }
+}
+
+async function handleIncomingRoomLink(rawUrl) {
+  const code = extractRoomCodeFromUrl(rawUrl);
+  if (!code) return false;
+  await joinRoomByCode(code);
+  return true;
+}
+
 function seededPick(seed, count) {
   const rand = mulberry32(seed);
   const pool = [...QUESTION_BANK];
@@ -415,11 +498,19 @@ function seededPick(seed, count) {
   return picked;
 }
 
-async function sbCreateRoom(mode) {
+async function sbCreateRoom(mode, settings) {
   const client = await getSupabaseClient();
   if (!client || !supabaseUser) return { ok: false, reason: tr('سجّل الدخول بـ Google أولاً', 'Sign in with Google first') };
   const code = genRoomCode();
-  const { data, error } = await client.from('rooms').insert({ code, host_id: supabaseUser.id, status: 'waiting', mode, max_players: 2 }).select().single();
+  const clean = settings ? roomRaceSettings({ question_count: settings.count, question_seconds: settings.seconds, match_seconds: settings.totalSeconds }) : { count: 10, seconds: 15, totalSeconds: null };
+  const row = { code, host_id: supabaseUser.id, status: 'waiting', mode, max_players: 2, question_count: clean.count, question_seconds: clean.seconds, match_seconds: clean.totalSeconds };
+  let { data, error } = await client.from('rooms').insert(row).select().single();
+  if (error && /question_count|question_seconds|match_seconds/.test(error.message || '')) {
+    console.warn('تعذّر حفظ إعدادات الغرفة (أعمدة الإعدادات غير موجودة بعد)، أُنشئت الغرفة بالإعدادات الافتراضية', error);
+    const retry = await client.from('rooms').insert({ code, host_id: supabaseUser.id, status: 'waiting', mode, max_players: 2 }).select().single();
+    data = retry.data;
+    error = retry.error;
+  }
   if (error) return { ok: false, reason: error.message };
   return { ok: true, room: data };
 }
@@ -490,7 +581,7 @@ function sbSubscribeToMatch() {
       const row = payload.new || payload.old;
       if (!row || !supabaseUser || row.player_id === supabaseUser.id) return;
       state.opponentScore = row.score || 0;
-      state.opponentProgress = Math.min(10, row.correct_answers || 0);
+      state.opponentProgress = Math.min(10, ((row.correct_answers || 0) / (state.raceTotal || 10)) * 10);
       updateScoreboard();
     })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'matches', filter: `id=eq.${matchId}` }, (payload) => {
@@ -508,10 +599,13 @@ function sbSubscribeToMatch() {
 async function startOnlineRace(room, match, opponentName, isHost) {
   onlineMatch = { room, match, isHost, opponentId: isHost ? match.player2_id : match.player1_id, opponentName, channel: null };
   sbSubscribeToMatch();
-  const questions = seededPick(roomSeed(room.code), 10);
-  startRace(opponentName, 'online', questions);
-  if (ui.raceEyebrow) ui.raceEyebrow.textContent = tr('سباق مباشر عبر الإنترنت · 10 أسئلة', 'Live Online Race · 10 Questions');
-  showToast(tr('🌐 سباق مباشر — تقدّم خصمك يظهر لحظياً عبر Supabase Realtime', '🌐 Live Race — Opponent progress updates live via Supabase Realtime'));
+  const settings = roomRaceSettings(room);
+  const questions = seededPick(roomSeed(room.code), settings.count);
+  startRace(opponentName, 'online', questions, null, settings.seconds, settings.totalSeconds);
+  onlineEyebrowBase = tr(`سباق مباشر عبر الإنترنت · ${roomSettingsLine(settings)}`, `Live Online Race · ${roomSettingsLine(settings)}`);
+  if (ui.raceEyebrow) ui.raceEyebrow.textContent = onlineEyebrowBase;
+  startMatchClock();
+  showToast(tr(`🌐 سباق مباشر — ${roomSettingsLine(settings)} · تقدّم خصمك يظهر لحظياً عبر Supabase Realtime`, `🌐 Live Race — ${roomSettingsLine(settings)} · Opponent progress updates live via Supabase Realtime`));
 }
 
 async function sbFetchLeaderboard() {
@@ -1231,7 +1325,7 @@ function applyLanguageToDOM() {
   }
   const verFooter = document.getElementById('appVersionFooter');
   if (verFooter) {
-    verFooter.textContent = tr('سباق المعلومات · v1.5.7', 'Knowledge Race · v1.5.7');
+    verFooter.textContent = tr('سباق المعلومات · v1.5.8', 'Knowledge Race · v1.5.8');
   }
   updateHomeStats();
   applyKidsMode();
@@ -1279,6 +1373,11 @@ const state = {
   correct: 0,
   times: [],
   remaining: 15,
+  questionSeconds: 15,
+  matchSeconds: null,
+  matchEndsAt: null,
+  matchTimerId: null,
+  matchEndedByTotalTime: false,
   timerId: null,
   botTimer: null,
   pendingBotTimer: null,
@@ -2684,8 +2783,8 @@ function startSpectatorMode(roomCode = '') {
   if (ui.opponentName) ui.opponentName.textContent = tr('المتسابق ٢', 'Racer B');
   if (ui.opponentAvatar) ui.opponentAvatar.textContent = '٢';
   if (ui.raceEyebrow) ui.raceEyebrow.textContent = tr(`مشاهدة حية · غرفة ${code}`, `Live Spectate · Room ${code}`);
-  if (ui.questionTotal) ui.questionTotal.textContent = '10';
-  if (ui.answeredTotal) ui.answeredTotal.textContent = '10';
+  if (ui.questionTotal) ui.questionTotal.textContent = String(state.questions.length);
+  if (ui.answeredTotal) ui.answeredTotal.textContent = String(state.questions.length);
   if (ui.tiebreakBanner) ui.tiebreakBanner.hidden = true;
   showScreen('race');
   renderQuestion();
@@ -2699,12 +2798,13 @@ function startSpectatorMode(roomCode = '') {
     }
     const pHit = Math.random() < 0.72;
     const oHit = Math.random() < 0.68;
+    const spectatorStep = 10 / (state.raceTotal || 10);
     if (pHit) {
-      state.playerProgress = Math.min(10, state.playerProgress + 1);
+      state.playerProgress = Math.min(10, state.playerProgress + spectatorStep);
       state.playerScore += 10;
     }
     if (oHit) {
-      state.opponentProgress = Math.min(10, state.opponentProgress + 1);
+      state.opponentProgress = Math.min(10, state.opponentProgress + spectatorStep);
       state.opponentScore += 10;
     }
     triggerRunnerReaction(ui.playerRunner, pHit ? 'happy' : 'sad');
@@ -2723,6 +2823,9 @@ function startSpectatorMode(roomCode = '') {
       try {
         const { data: room } = await supabaseClient.from('rooms').select('*').eq('code', code).maybeSingle();
         if (!room || !state.spectating) return;
+        const liveSettings = roomRaceSettings(room);
+        state.raceTotal = liveSettings.count;
+        state.questions = seededPick(roomSeed(code), liveSettings.count);
         const { data: match } = await supabaseClient.from('matches').select('*').eq('room_id', room.id).order('created_at', { ascending: false }).limit(1).maybeSingle();
         if (!match || !state.spectating) return;
         clearInterval(state.spectatorTimer);
@@ -2735,8 +2838,9 @@ function startSpectatorMode(roomCode = '') {
             if (typeof row.player2_score === 'number') state.opponentScore = row.player2_score;
             if (typeof row.current_question_index === 'number') {
               state.index = Math.min(state.questions.length - 1, row.current_question_index);
-              state.playerProgress = Math.min(10, state.index + 1);
-              state.opponentProgress = Math.min(10, state.index + 1);
+              const liveTotal = state.raceTotal || 10;
+              state.playerProgress = Math.min(10, ((state.index + 1) / liveTotal) * 10);
+              state.opponentProgress = Math.min(10, ((state.index + 1) / liveTotal) * 10);
               renderQuestion();
             }
             updateScoreboard();
@@ -3141,7 +3245,7 @@ function getModeQuestionSource() {
   return shortEasy.length >= 15 ? shortEasy : easy;
 }
 
-function startRace(opponentName = 'سراج', mode = 'training', sharedQuestions = null, categoryFilter = null) {
+function startRace(opponentName = 'سراج', mode = 'training', sharedQuestions = null, categoryFilter = null, questionSeconds = 15, totalSeconds = null) {
   clearRoundTimers();
   state.mode = mode;
   state.spectating = false;
@@ -3155,6 +3259,10 @@ function startRace(opponentName = 'سراج', mode = 'training', sharedQuestions
   state.tiebreakRound = 0;
   state.raceTotal = 10;
   state.powers = applyWheelBonusPowers({ skip: 1, freeze: 1, double: 1 });
+  state.questionSeconds = questionSeconds || 15;
+  state.matchSeconds = totalSeconds || null;
+  state.matchEndsAt = null;
+  state.matchEndedByTotalTime = false;
   state.doubleNext = false;
   state.frozenUntil = 0;
   if (mode !== 'tournament') state.tournament = null;
@@ -3182,7 +3290,7 @@ function startRace(opponentName = 'سراج', mode = 'training', sharedQuestions
     picked.push(fallbackPool.splice(Math.floor(Math.random() * fallbackPool.length), 1)[0]);
   }
   state.questions = shuffle(picked);
-  if (sharedQuestions && sharedQuestions.length) state.questions = [...sharedQuestions];
+  if (sharedQuestions && sharedQuestions.length) { state.questions = [...sharedQuestions]; state.raceTotal = state.questions.length; }
   resetRaceState();
   const shownOpp = displayOpponent(opponentName);
   if (ui.opponentName) ui.opponentName.textContent = shownOpp;
@@ -3196,8 +3304,8 @@ function startRace(opponentName = 'سراج', mode = 'training', sharedQuestions
           ? tr('🧸 وضع الأطفال · أسئلة سهلة ومبسطة', '🧸 Kids Mode · Easy Questions')
           : tr('تدريب محلي · سباق جديد', 'Local Practice · New Race');
   }
-  if (ui.questionTotal) ui.questionTotal.textContent = '10';
-  if (ui.answeredTotal) ui.answeredTotal.textContent = '10';
+  if (ui.questionTotal) ui.questionTotal.textContent = String(state.questions.length);
+  if (ui.answeredTotal) ui.answeredTotal.textContent = String(state.questions.length);
   if (ui.tiebreakBanner) ui.tiebreakBanner.hidden = true;
   showScreen('race');
   renderQuestion();
@@ -3373,7 +3481,8 @@ function refreshRaceLanguage() {
     if (ui.raceEyebrow) ui.raceEyebrow.textContent = tr('تحدي اليوم · 5 أسئلة · محاولة واحدة يومياً', 'Daily Challenge · 5 Questions · Once a day');
   } else if (state.mode === 'online') {
     if (ui.opponentName) ui.opponentName.textContent = displayOpponent(state.opponentName);
-    if (ui.raceEyebrow) ui.raceEyebrow.textContent = tr('سباق مباشر عبر الإنترنت · 10 أسئلة', 'Live Online Race · 10 Questions');
+    if (ui.raceEyebrow) ui.raceEyebrow.textContent = onlineEyebrowBase || tr('سباق مباشر عبر الإنترنت · 10 أسئلة', 'Live Online Race · 10 Questions');
+    updateMatchClock();
   } else {
     if (ui.opponentName) ui.opponentName.textContent = displayOpponent(state.opponentName);
     if (ui.raceEyebrow) {
@@ -3415,7 +3524,7 @@ function renderQuestion() {
   state.botResponded = false;
   state.botCorrect = Math.random() < (BOT_ACCURACY[question.difficulty] || 0.65);
   state.startedAt = performance.now();
-  state.remaining = 15;
+  state.remaining = state.questionSeconds || 15;
   state.orderPicked = [];
   ui.questionNumber.textContent = state.index + 1;
   if (ui.questionTotal) ui.questionTotal.textContent = state.questions.length;
@@ -3493,7 +3602,7 @@ function startTimer() {
   const start = performance.now();
   state.timerId = window.setInterval(() => {
     const elapsed = (performance.now() - start) / 1000;
-    state.remaining = Math.max(0, 15 - elapsed);
+    state.remaining = Math.max(0, (state.questionSeconds || 15) - elapsed);
     updateTimer();
     if (state.remaining <= 0) {
       clearInterval(state.timerId);
@@ -3507,9 +3616,38 @@ function startTimer() {
 function updateTimer() {
   const value = Math.ceil(state.remaining);
   ui.timerValue.textContent = value;
-  ui.timerRing.style.setProperty('--timer-progress', `${(state.remaining / 15) * 100}%`);
+  ui.timerRing.style.setProperty('--timer-progress', `${(state.remaining / (state.questionSeconds || 15)) * 100}%`);
   ui.timerRing.classList.toggle('timer-urgent', state.remaining <= 5 && state.remaining > 0);
   ui.timerRing.classList.toggle('timer-done', state.remaining <= 0);
+}
+
+function startMatchClock() {
+  stopMatchClock();
+  if (!state.matchSeconds) return;
+  state.matchEndsAt = performance.now() + state.matchSeconds * 1000;
+  state.matchEndedByTotalTime = false;
+  updateMatchClock();
+  state.matchTimerId = window.setInterval(() => {
+    if (state.gameOver) { stopMatchClock(); return; }
+    if (state.matchEndsAt && performance.now() >= state.matchEndsAt) {
+      state.matchEndedByTotalTime = true;
+      stopMatchClock();
+      updateMatchClock();
+      finishRace();
+      return;
+    }
+    updateMatchClock();
+  }, 250);
+}
+
+function stopMatchClock() {
+  if (state.matchTimerId) { clearInterval(state.matchTimerId); state.matchTimerId = null; }
+}
+
+function updateMatchClock() {
+  if (!ui.raceEyebrow || !state.matchEndsAt) return;
+  const remainSec = Math.max(0, Math.ceil((state.matchEndsAt - performance.now()) / 1000));
+  ui.raceEyebrow.textContent = `${onlineEyebrowBase} · ⏱ ${formatClock(remainSec)}`;
 }
 
 function startBot() {
@@ -3622,7 +3760,7 @@ function showAnswerExplanationCard(question) {
 
 function scoreAnswer(isCorrect, wrongFeedback) {
   if (state.spectating) return;
-  const elapsed = Math.min(15, Math.max(0.1, (performance.now() - state.startedAt) / 1000));
+  const elapsed = Math.min(state.questionSeconds || 15, Math.max(0.1, (performance.now() - state.startedAt) / 1000));
   state.times.push(elapsed);
   if (state.currentQuestion && state.currentQuestion.category) recordCategoryPlay(state.currentQuestion.category);
   state.lastPlayerCorrect = isCorrect;
@@ -3753,7 +3891,7 @@ function finishRace() {
   if (state.mode === 'spectator' || state.spectating) {
     state.spectating = false;
     showAnimatedFinalScore(state.playerScore);
-    ui.finalCorrect.textContent = `${state.playerProgress}/10`;
+    ui.finalCorrect.textContent = `${Math.round((state.playerProgress / 10) * state.raceTotal)}/${state.raceTotal}`;
     ui.finalAccuracy.textContent = `${Math.round((state.playerProgress / 10) * 100)}%`;
     ui.finalSpeed.textContent = '—';
     ui.resultEyebrow.textContent = tr('وضع المشاهدة المباشر', 'Live Spectator Mode');
@@ -3895,7 +4033,7 @@ function finishRace() {
 
   const playerWon = state.playerProgress > state.opponentProgress || (state.playerProgress === state.opponentProgress && state.playerScore >= state.opponentScore);
   const tie = state.playerProgress === state.opponentProgress && state.playerScore === state.opponentScore;
-  if (tie && state.mode !== 'daily' && state.tiebreakRound < 3) { startTiebreakRound(); return; }
+  if (tie && !state.matchEndedByTotalTime && state.mode !== 'daily' && state.tiebreakRound < 3) { startTiebreakRound(); return; }
   const won = playerWon && !tie;
   profile.games += 1;
   profile.wins += won ? 1 : 0;
@@ -4017,6 +4155,7 @@ async function handleTournamentFinish(won) {
 }
 
 function clearRoundTimers() {
+  stopMatchClock();
   clearInterval(state.timerId);
   state.timerId = null;
   clearTimeout(state.botTimer);
@@ -4101,6 +4240,7 @@ function clearRunnerReactions() {
   });
 }
 
+// setProgress takes a 0–10 track value: progress = (correct / totalQuestions) * 10, so the track ratio is correct / totalQuestions.
 function setProgress(runner, progress) {
   if (!runner) return;
   const ratio = Math.max(0, Math.min(1, Number(progress || 0) / 10));
@@ -4266,8 +4406,8 @@ function openHowToPlay() {
   openModal(
     tr('كيف تُلعب؟', 'How to Play'),
     tr(
-      `<p>سباق من 10 أسئلة. لديك 15 ثانية لكل سؤال، وكل إجابة صحيحة تحركك خطوة على المضمار.</p><ul><li>أجب قبل الخصم لتحصل على 10 نقاط، وإلا 5 نقاط.</li><li>الإجابة الخاطئة توقف تقدمك في السؤال.</li><li>عند التعادل يُلعب سؤال فاصل مفاجئ حتى يحسم الفائز.</li><li>قدراتك (مرة في كل سباق): تخطّي سؤال صعب، تجميد الخصم 5 ثوانٍ، مضاعفة النقاط.</li><li>التحدي اليومي: 5 أسئلة جديدة كل يوم بمحاولة واحدة.</li><li>المراجع ظاهرة لكل سؤال حتى تبقى المعرفة دقيقة.</li></ul>`,
-      `<p>A 10-question race with 15 seconds per question. Every right answer moves you forward on the track.</p><ul><li>Answer before your opponent to earn 10 points, otherwise 5 points.</li><li>A wrong answer pauses your progress on that question.</li><li>Ties trigger sudden-death tiebreaker rounds until a winner emerges.</li><li>Boosters (once per race): Skip question, Freeze opponent for 5s, Double points.</li><li>Daily Challenge: 5 fresh questions each day with one attempt.</li><li>Authentic Arabic sources remain visible for every question.</li></ul>`,
+      `<p>سباق من 10 أسئلة افتراضياً. لديك 15 ثانية لكل سؤال افتراضياً، وكل إجابة صحيحة تحركك خطوة على المضمار. في غرف الأصدقاء يحدد منشئ الغرفة عدد الأسئلة ووقت كل سؤال ووقت المباراة كلها.</p><ul><li>أجب قبل الخصم لتحصل على 10 نقاط، وإلا 5 نقاط.</li><li>الإجابة الخاطئة توقف تقدمك في السؤال.</li><li>عند التعادل يُلعب سؤال فاصل مفاجئ حتى يحسم الفائز.</li><li>قدراتك (مرة في كل سباق): تخطّي سؤال صعب، تجميد الخصم 5 ثوانٍ، مضاعفة النقاط.</li><li>التحدي اليومي: 5 أسئلة جديدة كل يوم بمحاولة واحدة.</li><li>المراجع ظاهرة لكل سؤال حتى تبقى المعرفة دقيقة.</li></ul>`,
+      `<p>A 10-question race by default, with 15 seconds per question. Every right answer moves you forward on the track. In Friends Rooms the room host sets the question count, the time per question and the total match time.</p><ul><li>Answer before your opponent to earn 10 points, otherwise 5 points.</li><li>A wrong answer pauses your progress on that question.</li><li>Ties trigger sudden-death tiebreaker rounds until a winner emerges.</li><li>Boosters (once per race): Skip question, Freeze opponent for 5s, Double points.</li><li>Daily Challenge: 5 fresh questions each day with one attempt.</li><li>Authentic Arabic sources remain visible for every question.</li></ul>`,
     ),
     'info',
   );
@@ -4368,22 +4508,23 @@ async function openRoom() {
     return;
   }
   if (!SUPABASE_CONFIGURED) {
+    pendingRoomSettings = { ...DEFAULT_ROOM_SETTINGS };
     const choice = await openConfirm(
       tr('🚪 غرف الأصدقاء', '🚪 Friends Rooms'),
-      tr('<p>أنشئ غرفة خاصة برمز ورابط دعوة، أو انضم إلى غرفة برمز.</p><p>ملاحظة: الغرف عبر الإنترنت تحتاج بيانات مشروع Supabase؛ هذه الغرفة محلية على هذا الجهاز فقط.</p>', '<p>Create a private room with a code & invite link, or join with a code.</p><p>Note: Cross-device online rooms require Supabase credentials; this room is local to this device.</p>'),
+      tr('<p>أنشئ غرفة خاصة برمز ورابط دعوة، أو انضم إلى غرفة برمز.</p><p>ملاحظة: الغرف عبر الإنترنت تحتاج بيانات مشروع Supabase؛ هذه الغرفة محلية على هذا الجهاز فقط.</p>', '<p>Create a private room with a code & invite link, or join with a code.</p><p>Note: Cross-device online rooms require Supabase credentials; this room is local to this device.</p>') + roomSettingsPickerHtml(),
       tr('إنشاء غرفة', 'Create Room'),
       tr('الانضمام برمز', 'Join with Code'),
     );
     if (choice === true) {
       const code = genRoomCode();
       const rooms = JSON.parse(localStorage.getItem(ROOMS_KEY) || '[]');
-      rooms.push({ code, created: Date.now() });
+      rooms.push({ code, created: Date.now(), question_count: pendingRoomSettings.count, question_seconds: pendingRoomSettings.seconds, match_seconds: pendingRoomSettings.totalSeconds });
       localStorage.setItem(ROOMS_KEY, JSON.stringify(rooms));
-      const link = `${location.origin}${location.pathname}?room=${code}`;
+      const link = buildRoomInviteLink(code);
       try { await navigator.clipboard.writeText(link); } catch (error) { /* clipboard unavailable */ }
       const copy = await openConfirm(
         tr('✅ تم إنشاء الغرفة', '✅ Room Created'),
-        tr(`<p>رمز الغرفة: <b>${code}</b></p><p>رابط الدعوة: <b>${link}</b></p><p>أُرسل الرابط إلى صديقك ليفتحه في متصفحه.</p>`, `<p>Room Code: <b>${code}</b></p><p>Invite Link: <b>${link}</b></p><p>Share this link with your friend.</p>`),
+        tr(`<p>رمز الغرفة: <b>${code}</b></p><p>إعدادات الغرفة: <b>${roomSettingsLine(pendingRoomSettings)}</b></p><p>رابط الدعوة: <b>${link}</b></p><p>أُرسل الرابط إلى صديقك ليفتحه في متصفحه.</p>`, `<p>Room Code: <b>${code}</b></p><p>Room settings: <b>${roomSettingsLine(pendingRoomSettings)}</b></p><p>Invite Link: <b>${link}</b></p><p>Share this link with your friend.</p>`),
         tr('نسخ الرابط مجدداً', 'Copy Link Again'),
         tr('👁️ مشاهدة الغرفة', '👁️ Watch Room'),
       );
@@ -4412,28 +4553,29 @@ async function openRoom() {
   }
   const signedIn = await ensureSupabaseSignedIn('room');
   if (!signedIn) { showToast(tr('سجّل الدخول بـ Google أولاً لإنشاء غرفة أو الانضمام إليها', 'Sign in with Google first to create or join a room')); return; }
+  pendingRoomSettings = { ...DEFAULT_ROOM_SETTINGS };
   const choice = await openConfirm(
     tr('🚪 غرف الأصدقاء', '🚪 Friends Rooms'),
-    `${tr('<p>أنشئ غرفة خاصة برمز ورابط دعوة عبر Supabase، أو انضم إلى غرفة صديق برمزها.</p>', '<p>Create a private room with a code & invite link via Supabase, or join a friend’s room.</p>')}<div style="margin-top:8px"><button type="button" class="ghost-button" data-action="spectate-room">👁️ ${tr('مشاهدة سباق مباشر', 'Watch a Live Race')}</button></div>`,
+    `${tr('<p>أنشئ غرفة خاصة برمز ورابط دعوة عبر Supabase، أو انضم إلى غرفة صديق برمزها.</p>', '<p>Create a private room with a code & invite link via Supabase, or join a friend’s room.</p>')}<div style="margin-top:8px"><button type="button" class="ghost-button" data-action="spectate-room">👁️ ${tr('مشاهدة سباق مباشر', 'Watch a Live Race')}</button></div>${roomSettingsPickerHtml()}`,
     tr('إنشاء غرفة', 'Create Room'),
     tr('الانضمام برمز', 'Join with Code'),
   );
   if (choice === true) {
-    const created = await sbCreateRoom('friend');
+    const created = await sbCreateRoom('friend', pendingRoomSettings);
     if (!created.ok) { openModal(tr('🚪 تعذّر إنشاء الغرفة', '🚪 Room Creation Failed'), `<p>${created.reason || tr('حاول مجدداً', 'Try again')}</p>`, 'info'); return; }
     const code = created.room.code;
-    const link = `${location.origin}${location.pathname}?room=${code}`;
+    const link = buildRoomInviteLink(code);
     try { await navigator.clipboard.writeText(link); } catch (error) { /* clipboard unavailable */ }
     const copy = await openConfirm(
       tr('✅ تم إنشاء الغرفة', '✅ Room Created'),
-      tr(`<p>رمز الغرفة: <b>${code}</b></p><p>رابط الدعوة: <b>${link}</b></p><p>أُرسل الرابط إلى صديقك. ستبدأ المباراة فور انضمامه (بانتظار حتى دقيقتين).</p>`, `<p>Room Code: <b>${code}</b></p><p>Invite Link: <b>${link}</b></p><p>Share the link with your friend. The race starts once they join (waiting up to 2 minutes).</p>`),
+      tr(`<p>رمز الغرفة: <b>${code}</b></p><p>إعدادات الغرفة: <b>${roomSettingsLine(roomRaceSettings(created.room))}</b></p><p>رابط الدعوة: <b>${link}</b></p><p>${isNativeCapacitorApp() ? 'أرسل الرابط إلى صديقك — سيفتح التطبيق ويدخله الغرفة مباشرة. ستبدأ المباراة فور انضمامه (بانتظار حتى دقيقتين).' : 'أُرسل الرابط إلى صديقك. ستبدأ المباراة فور انضمامه (بانتظار حتى دقيقتين).'}</p>`, `<p>Room Code: <b>${code}</b></p><p>Room settings: <b>${roomSettingsLine(roomRaceSettings(created.room))}</b></p><p>Invite Link: <b>${link}</b></p><p>${isNativeCapacitorApp() ? 'Share the link with your friend — it opens the app and joins the room directly. The race starts once they join (waiting up to 2 minutes).' : 'Share the link with your friend. The race starts once they join (waiting up to 2 minutes).'}</p>`),
       tr('نسخ الرابط مجدداً', 'Copy Link Again'),
       tr('إغلاق', 'Close'),
     );
     if (copy === true) {
       try { await navigator.clipboard.writeText(link); showToast(tr('تم نسخ رابط الدعوة', 'Invite link copied')); } catch (error) { /* clipboard unavailable */ }
     }
-    openModal(tr('🚪 بانتظار صديقك…', '🚪 Waiting for Friend…'), `<div class="modal-loading"><span class="modal-spinner" aria-hidden="true"></span><p>${tr(`الغرفة <b>${code}</b> جاهزة. بانتظار انضمام صديقك (حتى دقيقتين)…`, `Room <b>${code}</b> is ready. Waiting for your friend to join (up to 2 min)…`)}</p></div>`, 'info');
+    openModal(tr('🚪 بانتظار صديقك…', '🚪 Waiting for Friend…'), `<div class="modal-loading"><span class="modal-spinner" aria-hidden="true"></span><p>${tr(`الغرفة <b>${code}</b> جاهزة — ${roomSettingsLine(roomRaceSettings(created.room))}. بانتظار انضمام صديقك (حتى دقيقتين)…`, `Room <b>${code}</b> is ready — ${roomSettingsLine(roomRaceSettings(created.room))}. Waiting for your friend to join (up to 2 min)…`)}</p></div>`, 'info');
     const waited = await waitForOpponent(created.room, 120);
     if (!waited.ok || !waited.match) { closeModal(); showToast(tr('لم ينضم أحد إلى الغرفة بعد', 'No one joined the room yet')); return; }
     const oppName = await sbDisplayName(waited.match.player2_id);
@@ -4451,7 +4593,15 @@ async function openRoom() {
     if (code) joinRoomByCode(code);
   }
 }
+let roomJoinInFlight = null;
 async function joinRoomByCode(code) {
+  code = (code || '').trim().toUpperCase();
+  if (!code) return;
+  if (roomJoinInFlight === code) return;
+  roomJoinInFlight = code;
+  try { await joinRoomByCodeInner(code); } finally { roomJoinInFlight = null; }
+}
+async function joinRoomByCodeInner(code) {
   if (!code) return;
   if (state.mode === 'online' && state.screen === 'race') return;
   if (!isAppOnline()) {
@@ -4461,7 +4611,7 @@ async function joinRoomByCode(code) {
   if (!SUPABASE_CONFIGURED) {
     const rooms = JSON.parse(localStorage.getItem(ROOMS_KEY) || '[]');
     const found = rooms.find((room) => room.code === code);
-    if (found) openModal(tr('🚪 الغرفة موجودة', '🚪 Room Found'), tr(`<p>وجدنا الغرفة <b>${code}</b> على هذا الجهاز. الانضمام الفعلي للاعبين عبر الإنترنت يحتاج بيانات مشروع Supabase.</p>`, `<p>Found room <b>${code}</b> on this device. Online multiplayer requires Supabase project configuration.</p>`), 'info');
+    if (found) openModal(tr('🚪 الغرفة موجودة', '🚪 Room Found'), tr(`<p>وجدنا الغرفة <b>${code}</b> على هذا الجهاز. الانضمام الفعلي للاعبين عبر الإنترنت يحتاج بيانات مشروع Supabase.</p><p>إعدادات الغرفة: ${roomSettingsLine(roomRaceSettings(found))}</p>`, `<p>Found room <b>${code}</b> on this device. Online multiplayer requires Supabase project configuration.</p><p>Room settings: ${roomSettingsLine(roomRaceSettings(found))}</p>`), 'info');
     else openModal(tr('🚪 الرمز غير موجود', '🚪 Room Not Found'), tr(`<p>لم نعثر على غرفة بالرمز <b>${code}</b> على هذا الجهاز. تأكد من الرمز وحاول مجدداً.</p>`, `<p>No room found with code <b>${code}</b> on this device. Please check the code.</p>`), 'info');
     return;
   }
@@ -4474,6 +4624,8 @@ async function joinRoomByCode(code) {
   if (!signedIn) { showToast(tr('سجّل الدخول بـ Google أولاً للانضمام إلى غرفة', 'Sign in with Google first to join a room')); return; }
   const res = await sbJoinRoom(code);
   if (!res.ok) { openModal(tr('🚪 تعذّر الانضمام', '🚪 Join Failed'), `<p>${res.reason || tr('تأكد من الرمز وحاول مجدداً', 'Check the code and try again')}</p>`, 'info'); return; }
+  const joinSettings = roomRaceSettings(res.room);
+  showToast(tr(`🚪 انضممت إلى غرفة ${code} — ${roomSettingsLine(joinSettings)}`, `🚪 Joined room ${code} — ${roomSettingsLine(joinSettings)}`));
   const matchRes = await sbCreateMatch(res.room, res.room.host_id, 'friend');
   if (!matchRes.ok) { openModal(tr('🚪 تعذّر بدء المباراة', '🚪 Match Failed to Start'), `<p>${matchRes.reason || tr('حاول مجدداً', 'Try again')}</p>`, 'info'); return; }
   const hostName = await sbDisplayName(res.room.host_id);
@@ -4592,7 +4744,7 @@ function openProfile() {
   `;
   openModal(
     tr('👤 ملف اللاعب واللغة', '👤 Player Profile & Settings'),
-    `<div class="profile-sheet">${statusBadge}<p><b>${escapeHtml(displayProfileName())}</b> · ${tr('اللقب', 'Title')}: ${title} · ${tr('المستوى', 'Level')} ${level}</p>${kpiGrid}${enCounterBox}${avatarPicker}${companionPicker}${leagueBox}<div class="ach-grid">${ach}</div><div class="update-section" id="updateSection"><h3>${tr('🔄 التحديثات', '🔄 Updates')}</h3><p>${tr('الإصدار الحالي', 'Current version')}: <b>v1.5.7</b></p><p class="update-status" id="updateStatus"></p><button type="button" class="ghost-button" data-action="check-update">${tr('التحقق من وجود تحديث', 'Check for updates')}</button></div><div class="profile-actions">${accountBtn}<button type="button" class="ghost-button" data-action="edit-name">${tr('تعديل الاسم', 'Edit Name')}</button><button type="button" class="ghost-button" data-action="enable-notifications">${tr('تفعيل الإشعارات', 'Enable Notifications')}</button><button type="button" class="ghost-button" data-action="open-our-apps">${tr('📱 تطبيقاتنا', '📱 Our Apps')}</button></div><p class="app-version-footer"><small>${tr('الإصدار v1.5.7', 'Version v1.5.7')}</small></p></div>`,
+    `<div class="profile-sheet">${statusBadge}<p><b>${escapeHtml(displayProfileName())}</b> · ${tr('اللقب', 'Title')}: ${title} · ${tr('المستوى', 'Level')} ${level}</p>${kpiGrid}${enCounterBox}${avatarPicker}${companionPicker}${leagueBox}<div class="ach-grid">${ach}</div><div class="update-section" id="updateSection"><h3>${tr('🔄 التحديثات', '🔄 Updates')}</h3><p>${tr('الإصدار الحالي', 'Current version')}: <b>v1.5.8</b></p><p class="update-status" id="updateStatus"></p><button type="button" class="ghost-button" data-action="check-update">${tr('التحقق من وجود تحديث', 'Check for updates')}</button></div><div class="profile-actions">${accountBtn}<button type="button" class="ghost-button" data-action="edit-name">${tr('تعديل الاسم', 'Edit Name')}</button><button type="button" class="ghost-button" data-action="enable-notifications">${tr('تفعيل الإشعارات', 'Enable Notifications')}</button><button type="button" class="ghost-button" data-action="open-our-apps">${tr('📱 تطبيقاتنا', '📱 Our Apps')}</button></div><p class="app-version-footer"><small>${tr('الإصدار v1.5.8', 'Version v1.5.8')}</small></p></div>`,
     'info',
   );
 }
@@ -4828,6 +4980,9 @@ function bindEvents() {
       } else if (action === 'answer-teacher-question') {
         submitStudentAnswer(Number(actionTarget.dataset.answerIndex));
       } else if (action === 'spectate-room') openSpectatorModal();
+      else if (action === 'room-set-count') { pendingRoomSettings.count = Number(actionTarget.dataset.value) || 10; refreshRoomSettingsChips(); }
+      else if (action === 'room-set-seconds') { pendingRoomSettings.seconds = Number(actionTarget.dataset.value) || 15; refreshRoomSettingsChips(); }
+      else if (action === 'room-set-total') { pendingRoomSettings.totalSeconds = actionTarget.dataset.value === 'none' ? null : (Number(actionTarget.dataset.value) || null); refreshRoomSettingsChips(); }
       else if (action === 'open-leagues') openLeaguesModal();
       else if (action === 'settle-season') { closeModal(); evaluateSeasonSettlement(true); }
       else if (action === 'start-online') openOnlineQuick();
@@ -4928,7 +5083,7 @@ function boot() {
   if (capApp && typeof capApp.getLaunchUrl === 'function') {
     capApp.getLaunchUrl()
       .then((launch) => {
-        if (launch && launch.url) handleIncomingAuthTokens(launch.url);
+        if (launch && launch.url) { handleIncomingAuthTokens(launch.url); handleIncomingRoomLink(launch.url); }
       })
       .catch(() => { /* ignore */ });
   }
