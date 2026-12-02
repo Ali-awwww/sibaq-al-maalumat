@@ -1052,6 +1052,7 @@ const EN_EXTRA_TRANSLATIONS = {
   212: {"question": "Which daughter of the Prophet ﷺ married Ali ibn Abi Talib?", "options": ["Ruqayyah", "Fatimah", "Zaynab", "Umm Kulthum"], "explanation": "Fatimah (may Allah be pleased with her) married Ali ibn Abi Talib."},
   234: {"question": "How many rak'ahs are in the obligatory Asr prayer?", "options": ["3 rak'ahs", "4 rak'ahs", "5 rak'ahs", "2 rak'ahs"], "explanation": "Asr prayer consists of 4 rak'ahs."},
   265: {"question": "Who was the first Caliph after the Prophet ﷺ?", "options": ["Abu Bakr as-Siddiq", "Umar ibn al-Khattab", "Ali ibn Abi Talib", "Uthman ibn Affan"], "explanation": "Abu Bakr as-Siddiq was the first adult man to accept Islam and the first Caliph after the Prophet ﷺ."},
+    274: {"question": "How many rak'ahs are in the Friday (Jumu'ah) prayer?", "options": ["1 rak'ah", "2 rak'ahs", "3 rak'ahs", "4 rak'ahs"], "explanation": "The Friday prayer is 2 rak'ahs following the two sermons."},
   321: {"question": "Obligatory fasting takes place during the month of Ramadan.", "options": ["True", "False"], "explanation": "Obligatory fasting is in the month of Ramadan."},
   330: {"question": "On which day does Eid al-Adha fall?", "options": ["15th of Dhul-Hijjah", "1st of Dhul-Hijjah", "10th of Dhul-Hijjah", "9th of Dhul-Hijjah"], "explanation": "Eid al-Adha falls on the 10th day of Dhul-Hijjah."},
   378: {"question": "Muslims face the Noble Ka'bah during their prayers.", "options": ["True", "False"], "explanation": "The Qiblah is the Noble Ka'bah in Makkah al-Mukarramah."},
@@ -1111,3 +1112,4 @@ for (const q of window.EXTRA_QUESTIONS) {
     q.en = EN_EXTRA_TRANSLATIONS[q.id];
   }
 }
+  274: {"question": "How many rak'ahs are in the Friday (Jumu'ah) prayer?", "options": ["1 rak'ah", "2 rak'ahs", "3 rak'ahs", "4 rak'ahs"], "explanation": 
