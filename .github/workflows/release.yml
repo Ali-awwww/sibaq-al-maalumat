@@ -33,6 +33,7 @@ jobs:
       - name: بناء الويب ومزامنة Capacitor
         run: |
           npm install
+          npm run lint
           npm run build
           npx cap sync android
       - name: استعادة keystore الإصدار والتحقق من سلامته
