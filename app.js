@@ -244,11 +244,19 @@ async function refreshSupabaseSession() {
 }
 
 async function resumePendingSupabaseAction() {
+  // الفرض بتكاسل للمهلة + شارة «دورك» عند كل استعادة جلسة (v1.5.12) — قبل
+  // إرجاع الإجراء المعلق، لأنها تعمل حتى بلا إجراء معلق.
+  if (supabaseUser && !supabaseUser.is_anonymous) {
+    sbExpireStaleAsyncMatches(null);
+    refreshAsyncTurnBadge(true);
+  }
   let pending = null;
   try { pending = sessionStorage.getItem('sibaq-pending-action'); sessionStorage.removeItem('sibaq-pending-action'); } catch (error) { /* no storage */ }
   if (!pending || !supabaseUser || supabaseUser.is_anonymous) return;
   if (pending === 'random') openOnlineQuick();
   else if (pending === 'room') openRoom();
+  else if (pending === 'async') openAsync();
+  else if (pending === 'async-list') openAsyncMatches();
   else if (pending === 'link-gmail') showToast(tr('تم ربط حساب Gmail وحفظ تقدّمك بنجاح ✓', 'Gmail account linked & progress saved ✓'));
   else if (pending.startsWith('join:')) joinRoomByCode(pending.slice(5));
 }
@@ -459,17 +467,23 @@ function buildRoomInviteLink(code) {
   return `${location.origin}${location.pathname}?room=${code}`;
 }
 
-function roomSettingsPickerHtml() {
+function roomSettingsPickerHtml(options = {}) {
   const chip = (action, value, label, selected, extraCls = '') => `<button type="button" class="ghost-button room-opt${extraCls}${selected ? ' selected' : ''}" data-action="${action}" data-value="${value}">${label}</button>`;
   const countRow = roomQuestionCountOptions().map((n) => chip('room-set-count', n, n === QUESTION_BANK.length ? tr(`الكل (${n})`, `All (${n})`) : n, pendingRoomSettings.count === n, n === QUESTION_BANK.length ? ' room-opt-all' : '')).join('');
   const secRow = ROOM_QUESTION_SECONDS.map((n) => chip('room-set-seconds', n, tr(`${n} ث`, `${n}s`), pendingRoomSettings.seconds === n)).join('');
   const totalRow = chip('room-set-total', 'none', tr('بلا حد', 'No limit'), pendingRoomSettings.totalSeconds === null)
     + ROOM_MATCH_SECONDS.map((n) => chip('room-set-total', n, formatTotalSecondsLabel(n), pendingRoomSettings.totalSeconds === n)).join('');
+  // الوضع غير المتزامن (v1.5.12): لا خيار «وقت المباراة كلها» — بلا معنى حين
+  // يلعب كل طرف على وقته؛ يُخفى الصف ويُحفظ match_seconds = NULL دائماً.
+  const totalRowHtml = options.hideTotal ? '' : `<div class="room-settings-row"><span class="room-settings-label">${tr('وقت المباراة كلها:', 'Total match time:')}</span><div class="room-opt-group">${totalRow}</div></div>`;
+  const hint = options.hideTotal
+    ? tr(`⏳ المهلة: 48 ساعة من الآن — يلعب كل منكما جولته على وقته. بنك الأسئلة فيه ${QUESTION_BANK.length} سؤالاً — اختر «الكل» لتلعبها كلها.`, `⏳ Deadline: 48 hours from now — each of you plays your round on your own time. The question bank has ${QUESTION_BANK.length} questions — pick “All” to play them all.`)
+    : tr(`بنك الأسئلة فيه ${QUESTION_BANK.length} سؤالاً — اختر «الكل» لتلعبها كلها. عند اختيار 100 سؤال فأكثر يعود وقت المباراة الكلي إلى «بلا حد» (ويمكنك تغييره بعدها إن أردت).`, `The question bank has ${QUESTION_BANK.length} questions — pick “All” to play them all. Picking 100+ questions resets the total match time to “No limit” (you can still change it afterwards if you want).`);
   return `<div class="room-settings">
     <div class="room-settings-row"><span class="room-settings-label">${tr('عدد الأسئلة:', 'Questions:')}</span><div class="room-count-box" role="group" aria-label="${tr('عدد الأسئلة', 'Question count')}">${countRow}</div></div>
     <div class="room-settings-row"><span class="room-settings-label">${tr('وقت كل سؤال:', 'Time per question:')}</span><div class="room-opt-group">${secRow}</div></div>
-    <div class="room-settings-row"><span class="room-settings-label">${tr('وقت المباراة كلها:', 'Total match time:')}</span><div class="room-opt-group">${totalRow}</div></div>
-    <p class="room-settings-hint">${tr(`بنك الأسئلة فيه ${QUESTION_BANK.length} سؤالاً — اختر «الكل» لتلعبها كلها. عند اختيار 100 سؤال فأكثر يعود وقت المباراة الكلي إلى «بلا حد» (ويمكنك تغييره بعدها إن أردت).`, `The question bank has ${QUESTION_BANK.length} questions — pick “All” to play them all. Picking 100+ questions resets the total match time to “No limit” (you can still change it afterwards if you want).`)}</p>
+    ${totalRowHtml}
+    <p class="room-settings-hint">${hint}</p>
   </div>`;
 }
 
@@ -629,6 +643,749 @@ async function startOnlineRace(room, match, opponentName, isHost) {
   showToast(tr(`🌐 سباق مباشر — ${roomSettingsLine(settings)} · تقدّم خصمك يظهر لحظياً عبر Supabase Realtime`, `🌐 Live Race — ${roomSettingsLine(settings)} · Opponent progress updates live via Supabase Realtime`));
 }
 
+
+// ===== المباريات غير المتزامنة (v1.5.12 — البند 58) =====
+// نموذج QuizDuel (التصميم §0): نفس المجموعة المزروعة للطرفين، كل طرف يلعب
+// جولته كاملة على وقته، مهلة 48 ساعة تُفرض بتكاسل من العميل (لا خادم ولا cron).
+// لا إشعارات دفع، لا قوى، لا جولات فاصلة، لا انسحاب — كلها خارج الشريحة (§7.2).
+//
+// ملاحظتان عن التنفيذ تختلفان عن نص التصميم حرفياً (موثقتان في التقرير):
+//  1) سياسة قراءة results تسمح أيضاً لمن أرسل جولته بقراءة صف خصمه، وإلا
+//     استحال حسم النتيجة (الحسم يحتاج صفي النتيجتين قبل كتابة finished).
+//  2) matches.current_question_index يُعاد توظيفه في الوضع غير المتزامن فقط
+//     كعدّاد للجولات المرسلة (0/1/2)، ليعرف المنضم هل لعب المنشئ دون قراءة
+//     نتيجته، وليعرف الفرض بتكاسل هل لعب أحد أصلاً دون قراءة صفوف محجوبة.
+let asyncMatch = null;
+let asyncModalContext = null;
+let asyncBadgeLastCheck = 0;
+const ASYNC_MATCH_EXPIRY_HOURS = 48;
+const ASYNC_MATCH_EXPIRY_MS = ASYNC_MATCH_EXPIRY_HOURS * 60 * 60 * 1000;
+const ASYNC_COUNTED_KEY_PREFIX = 'sibaq-async-counted-';
+
+// --- دوال نقية (بلا Supabase وبلا DOM — تُختبَر مباشرة في verify-async) ---
+function asyncPointsForAnswer(isCorrect, elapsedSeconds, questionSeconds) {
+  if (!isCorrect) return 0;
+  return elapsedSeconds <= (questionSeconds || 15) / 2 ? 10 : 5;
+}
+
+function asyncDecideWinner(myResult, oppResult) {
+  const myScore = myResult ? Number(myResult.score) || 0 : 0;
+  const oppScore = oppResult ? Number(oppResult.score) || 0 : 0;
+  const myDuration = myResult ? Number(myResult.duration_seconds) || 0 : 0;
+  const oppDuration = oppResult ? Number(oppResult.duration_seconds) || 0 : 0;
+  if (myScore !== oppScore) return { winner: myScore > oppScore ? 'me' : 'opponent', myScore, oppScore, myDuration, oppDuration };
+  if (myDuration !== oppDuration) return { winner: myDuration < oppDuration ? 'me' : 'opponent', myScore, oppScore, myDuration, oppDuration };
+  return { winner: 'tie', myScore, oppScore, myDuration, oppDuration };
+}
+
+function asyncMatchStatusForMe(match, myResult, oppResult, meId) {
+  if (!match) return 'unknown';
+  if (match.status === 'finished') return 'finished';
+  if (match.expires_at && Date.now() > new Date(match.expires_at).getTime()) return 'expired';
+  if (match.status === 'expired') return 'expired';
+  if (!match.player2_id) return 'created';
+  if (myResult) return 'awaiting-opponent';
+  return 'awaiting-you';
+}
+
+function formatAsyncCountdown(expiresAt, nowMs = Date.now()) {
+  if (!expiresAt) return tr('بلا مهلة', 'No deadline');
+  const remainMs = new Date(expiresAt).getTime() - nowMs;
+  if (remainMs <= 0) return tr('انتهت المهلة', 'Deadline passed');
+  const totalMinutes = Math.floor(remainMs / 60000);
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  const minutes = totalMinutes % 60;
+  if (days > 0) return tr(`${days} ${days === 1 ? 'يوم' : 'أيام'} و${hours} ${hours === 1 ? 'ساعة' : 'ساعات'}`, `${days}d ${hours}h`);
+  if (hours > 0) return tr(`${hours} ${hours === 1 ? 'ساعة' : hours === 2 ? 'ساعتان' : 'ساعات'} و${minutes} ${minutes === 1 ? 'دقيقة' : 'دقائق'}`, `${hours}h ${minutes}m`);
+  return tr(`${minutes} ${minutes === 1 ? 'دقيقة' : 'دقائق'}`, `${minutes}m`);
+}
+
+// يكمل إجابات الأسئلة التي لم تُجب (خروج مبكر) بإدخالات خاطئة بلا اختيار،
+// حتى تبقى مصفوفة answers بنفس ترتيب أسئلة المباراة (§4.2ب).
+function buildAsyncAnswers(questions, answers) {
+  const total = questions ? questions.length : 0;
+  const out = [];
+  for (let i = 0; i < total; i++) {
+    const found = (answers || []).find((a) => a && a.q === i);
+    out.push(found
+      ? { q: i, chosen: found.chosen === undefined ? null : found.chosen, correct: Boolean(found.correct), seconds: Number(found.seconds) || 0 }
+      : { q: i, chosen: null, correct: false, seconds: 0 });
+  }
+  return out;
+}
+
+// --- Supabase: إنشاء وانضمام ---
+async function sbCreateAsyncMatch(room) {
+  const client = await getSupabaseClient();
+  if (!client || !supabaseUser) return { ok: false, reason: tr('سجّل الدخول بـ Google أولاً', 'Sign in with Google first') };
+  // المهلة من وقت إنشاء الغرفة على الخادم (room.created_at)، لا من ساعة الجهاز (§5.2).
+  const baseMs = room && room.created_at ? new Date(room.created_at).getTime() : Date.now();
+  const expiresAt = new Date(baseMs + ASYNC_MATCH_EXPIRY_MS).toISOString();
+  const row = { room_id: room.id, player1_id: supabaseUser.id, player2_id: null, status: 'playing', match_type: 'async', current_question_index: 0, player1_score: 0, player2_score: 0, expires_at: expiresAt };
+  const { data, error } = await client.from('matches').insert(row).select().single();
+  if (error) return { ok: false, reason: error.message };
+  return { ok: true, match: data };
+}
+
+async function sbFetchAsyncMatchByRoom(roomId) {
+  const client = await getSupabaseClient();
+  if (!client) return { ok: false, reason: tr('مكتبة Supabase غير متاحة', 'Supabase library unavailable') };
+  const { data, error } = await client.from('matches').select('*').eq('room_id', roomId).eq('match_type', 'async').order('created_at', { ascending: false }).limit(1).maybeSingle();
+  if (error) return { ok: false, reason: error.message };
+  return { ok: true, match: data || null };
+}
+
+// يقرأ صف نتيجة لاعب واحد فقط. لا يُستدعى أبداً لصف الخصم قبل أن يرسل
+// القارئ جولته هو (§6.3) — والاستدعاءات أدناه تحترم ذلك.
+async function sbFetchAsyncResult(matchId, playerId) {
+  const client = await getSupabaseClient();
+  if (!client) return { ok: false, reason: tr('مكتبة Supabase غير متاحة', 'Supabase library unavailable') };
+  const { data, error } = await client.from('results').select('*').eq('match_id', matchId).eq('player_id', playerId).maybeSingle();
+  if (error) return { ok: false, reason: error.message };
+  return { ok: true, result: data || null };
+}
+
+async function sbJoinAsyncMatch(room) {
+  const client = await getSupabaseClient();
+  if (!client || !supabaseUser) return { ok: false, reason: tr('سجّل الدخول بـ Google أولاً', 'Sign in with Google first') };
+  const found = await sbFetchAsyncMatchByRoom(room.id);
+  if (!found.ok) return found;
+  const match = found.match;
+  if (!match) return { ok: false, reason: tr('لم نعثر على مباراة غير متزامنة في هذه الغرفة', 'No async match found in this room') };
+  if (match.player1_id === supabaseUser.id) return { ok: true, match, alreadyHost: true };
+  if (match.player2_id && match.player2_id !== supabaseUser.id) return { ok: false, reason: tr('هذه المباراة مكتملة بلاعبَين بالفعل', 'This match already has two players') };
+  if (!match.player2_id) {
+    const { data, error } = await client.from('matches').update({ player2_id: supabaseUser.id }).eq('id', match.id).is('player2_id', null).select().single();
+    if (error) {
+      // سباق انضمام: قد يكون لاعب آخر انضم للتو — أعد القراءة قبل إعلان الفشل.
+      const retry = await sbFetchAsyncMatchByRoom(room.id);
+      if (retry.ok && retry.match && retry.match.player2_id === supabaseUser.id) return { ok: true, match: retry.match };
+      return { ok: false, reason: error.message };
+    }
+    try { await client.from('rooms').update({ status: 'playing', started_at: new Date().toISOString() }).eq('id', room.id); } catch (error) { /* best-effort */ }
+    return { ok: true, match: data || match };
+  }
+  return { ok: true, match };
+}
+
+// --- Supabase: إرسال الجولة والحسم ---
+function maybeCountAsyncMatchLocally(match, myResult, oppResult, forcedWin = false) {
+  if (!match || !myResult || !supabaseUser) return false;
+  const key = ASYNC_COUNTED_KEY_PREFIX + match.id;
+  try { if (localStorage.getItem(key)) return false; } catch (error) { return false; }
+  const decision = forcedWin ? { winner: 'me' } : asyncDecideWinner(myResult, oppResult);
+  const won = decision.winner === 'me';
+  const total = (Number(myResult.correct_answers) || 0) + (Number(myResult.wrong_answers) || 0);
+  profile.games += 1;
+  profile.wins += won ? 1 : 0;
+  profile.totalAnswered += total;
+  profile.totalCorrect += Number(myResult.correct_answers) || 0;
+  profile.bestStreak = Math.max(profile.bestStreak, Number(myResult.best_streak) || 0);
+  profile.xp += (Number(myResult.score) || 0) + (won ? 15 : 5);
+  saveProfile();
+  recordDailyActivity({ raceCompleted: true, correctAdded: Number(myResult.correct_answers) || 0 });
+  saveRaceHistory({ date: new Date().toISOString(), mode: 'async', score: Number(myResult.score) || 0, correct: Number(myResult.correct_answers) || 0, total, won });
+  try { localStorage.setItem(key, '1'); } catch (error) { /* no storage */ }
+  if (isAppOnline() && supabaseClient) {
+    supabaseClient.from('profiles').update({ total_score: profile.xp, games_played: profile.games, games_won: profile.wins, best_streak: profile.bestStreak }).eq('id', supabaseUser.id).then(() => {}, () => {});
+  }
+  updateHomeStats();
+  return true;
+}
+
+async function sbFinalizeAsyncMatchIfComplete(match, myResult) {
+  const client = await getSupabaseClient();
+  if (!client || !supabaseUser) return { finalized: null, oppResult: null };
+  const isPlayer1 = match.player1_id === supabaseUser.id;
+  const otherId = isPlayer1 ? match.player2_id : match.player1_id;
+  if (!otherId || !myResult) return { finalized: null, oppResult: null };
+  const opp = await sbFetchAsyncResult(match.id, otherId);
+  const oppResult = opp.ok ? opp.result : null;
+  if (!oppResult) return { finalized: null, oppResult: null };
+  const decision = asyncDecideWinner(myResult, oppResult);
+  const winnerId = decision.winner === 'tie' ? null : (decision.winner === 'me' ? supabaseUser.id : otherId);
+  const { data, error } = await client.from('matches').update({ status: 'finished', winner_id: winnerId }).eq('id', match.id).eq('status', 'playing').select().single();
+  let fin = null;
+  if (!error && data) fin = data;
+  else {
+    const { data: reread } = await client.from('matches').select('*').eq('id', match.id).maybeSingle();
+    if (reread && reread.status === 'finished') fin = reread;
+  }
+  if (fin) {
+    try { await client.from('rooms').update({ status: 'finished', finished_at: new Date().toISOString() }).eq('id', match.room_id); } catch (error) { /* best-effort */ }
+    maybeCountAsyncMatchLocally(fin, myResult, oppResult);
+  }
+  return { finalized: fin, oppResult };
+}
+
+async function sbSubmitAsyncResult() {
+  if (!supabaseClient || !asyncMatch || !supabaseUser) return { ok: false, reason: tr('لا توجد مباراة غير متزامنة نشطة', 'No active async match') };
+  const match = asyncMatch.match;
+  const client = supabaseClient;
+  // جولة واحدة فقط لكل لاعب — فحص العميل أولاً، والقيد الفريد في قاعدة
+  // البيانات هو الضمان النهائي (§4.2ج).
+  const mine = await sbFetchAsyncResult(match.id, supabaseUser.id);
+  if (mine.ok && mine.result) return { ok: false, reason: 'already-submitted', already: true, myResult: mine.result };
+  if (mine.ok === false) return { ok: false, reason: mine.reason };
+  const answers = buildAsyncAnswers(state.questions, state.answers);
+  const duration = Math.round(state.times.reduce((sum, t) => sum + t, 0));
+  const row = { match_id: match.id, player_id: supabaseUser.id, score: state.playerScore, correct_answers: state.correct, wrong_answers: Math.max(0, state.raceTotal - state.correct), best_streak: state.streak, duration_seconds: duration, answers };
+  // submitted_at لا يُرسل عمداً: الترحيل يعطيه DEFAULT now() فيُختم بوقت الخادم (§4.4).
+  const { data: inserted, error } = await client.from('results').insert(row).select().single();
+  if (error) {
+    if (error.code === '23505' || /duplicate key|unique/i.test(error.message || '')) return { ok: false, reason: 'already-submitted', already: true };
+    return { ok: false, reason: error.message };
+  }
+  const myResult = inserted || { ...row, submitted_at: null };
+  // مرآة النتيجة في عمود اللاعب + عدّاد الجولات المرسلة (current_question_index).
+  const isPlayer1 = match.player1_id === supabaseUser.id;
+  const scoreColumn = isPlayer1 ? 'player1_score' : 'player2_score';
+  try {
+    await client.from('matches').update({ [scoreColumn]: state.playerScore }).eq('id', match.id);
+    const { data: fresh } = await client.from('matches').select('current_question_index').eq('id', match.id).maybeSingle();
+    const submittedCount = Math.min(2, (fresh && Number(fresh.current_question_index) || 0) + 1);
+    await client.from('matches').update({ current_question_index: submittedCount }).eq('id', match.id);
+  } catch (error) { /* best-effort */ }
+  const fin = await sbFinalizeAsyncMatchIfComplete(match, myResult);
+  const bothPlayed = Boolean(fin.oppResult);
+  return { ok: true, myResult, oppResult: fin.oppResult, bothPlayed, finalized: fin.finalized, match: fin.finalized || match };
+}
+
+// --- Supabase: القائمة والشارة والفرض بتكاسل ---
+async function sbFetchMyAsyncMatches() {
+  const client = await getSupabaseClient();
+  if (!client || !supabaseUser) return { ok: false, reason: tr('سجّل الدخول بـ Google أولاً', 'Sign in with Google first') };
+  const { data: matches, error } = await client.from('matches').select('*').eq('match_type', 'async').or(`player1_id.eq.${supabaseUser.id},player2_id.eq.${supabaseUser.id}`).order('created_at', { ascending: false }).limit(20);
+  if (error) return { ok: false, reason: error.message };
+  const list = matches || [];
+  if (!list.length) return { ok: true, matches: [] };
+  const roomIds = [...new Set(list.map((m) => m.room_id))];
+  const { data: rooms } = await client.from('rooms').select('*').in('id', roomIds);
+  const roomById = {};
+  (rooms || []).forEach((r) => { roomById[r.id] = r; });
+  const matchIds = list.map((m) => m.id);
+  const { data: myResults } = await client.from('results').select('*').in('match_id', matchIds).eq('player_id', supabaseUser.id);
+  const myResultByMatch = {};
+  (myResults || []).forEach((r) => { myResultByMatch[r.match_id] = r; });
+  return { ok: true, matches: list.map((m) => ({ match: m, room: roomById[m.room_id] || null, myResult: myResultByMatch[m.id] || null })) };
+}
+
+async function sbExpireStaleAsyncMatches(entries) {
+  const client = await getSupabaseClient();
+  if (!client || !supabaseUser) return { expired: 0 };
+  let list = entries;
+  if (!list) {
+    const res = await sbFetchMyAsyncMatches();
+    if (!res.ok) return { expired: 0 };
+    list = res.matches;
+  }
+  let expired = 0;
+  const now = Date.now();
+  for (const entry of list || []) {
+    const match = entry.match;
+    if (!match || match.status !== 'playing' || !match.expires_at) continue;
+    if (new Date(match.expires_at).getTime() > now) continue;
+    const mine = entry.myResult;
+    const otherId = match.player1_id === supabaseUser.id ? match.player2_id : match.player1_id;
+    let oppResult = null;
+    if (otherId) { const o = await sbFetchAsyncResult(match.id, otherId); if (o.ok) oppResult = o.result; }
+    // الطرفان لعبا ولم تُحسم النتيجة: حسمها كمنتهية لا كمنتهية الصلاحية (§5.1).
+    if (mine && oppResult) {
+      const fin = await sbFinalizeAsyncMatchIfComplete(match, mine);
+      if (fin.finalized) expired += 1;
+      continue;
+    }
+    // لعبتُ وحدي: فوز بالانسحاب لي.
+    if (mine && !oppResult) {
+      const { data } = await client.from('matches').update({ status: 'expired', winner_id: supabaseUser.id }).eq('id', match.id).eq('status', 'playing').select().single();
+      if (data) { expired += 1; maybeCountAsyncMatchLocally(data, mine, null, true); }
+      continue;
+    }
+    // لم ألعب: إن كان عدّاد المرسلين ≥1 فلعب الخصم — أترك كتابة الانسحاب
+    // لجهازه هو (صف نتيجته محجوب عني بـ RLS فلا أستطيع تمييزه)؛ وإن كان 0
+    // فلم يلعب أحد فتنتهي بصمت بلا فائز.
+    const submittedCount = Number(match.current_question_index) || 0;
+    if (submittedCount >= 1) continue;
+    const { data } = await client.from('matches').update({ status: 'expired', winner_id: null }).eq('id', match.id).eq('status', 'playing').select().single();
+    if (data) expired += 1;
+  }
+  return { expired };
+}
+
+async function refreshAsyncTurnBadge(force = false) {
+  const dot = document.getElementById('asyncTurnDot');
+  if (!dot) return;
+  if (!SUPABASE_CONFIGURED || !isAppOnline() || !supabaseUser || supabaseUser.is_anonymous) { dot.hidden = true; return; }
+  const now = Date.now();
+  if (!force && now - asyncBadgeLastCheck < 60000) return;
+  asyncBadgeLastCheck = now;
+  try {
+    const res = await sbFetchMyAsyncMatches();
+    if (!res.ok) { dot.hidden = true; return; }
+    const yourTurn = res.matches.some((e) => asyncMatchStatusForMe(e.match, e.myResult, null, supabaseUser.id) === 'awaiting-you');
+    dot.hidden = !yourTurn;
+  } catch (error) { dot.hidden = true; }
+}
+
+// --- بدء الجولة وإنهاؤها ---
+async function startAsyncRace(room, match, opponentName, isHost) {
+  // حارس جولة واحدة: إن أرسلت جولتك من قبل فلا تبدأ من جديد (§6.3).
+  const existing = await sbFetchAsyncResult(match.id, supabaseUser.id);
+  if (existing.ok && existing.result) {
+    showToast(tr('أرسلت جولتك في هذه المباراة بالفعل', 'You already submitted your round in this match'));
+    openAsyncMatchScreen(match, room);
+    return;
+  }
+  asyncMatch = { room, match, isHost, opponentId: isHost ? match.player2_id : match.player1_id, opponentName, channel: null };
+  const settings = roomRaceSettings(room);
+  const questions = seededPick(roomSeed(room.code), settings.count);
+  onlineEyebrowBase = tr(`⏳ مباراة غير متزامنة · ${roomSettingsLine(settings)}`, `⏳ Async Match · ${roomSettingsLine(settings)}`);
+  startRace(opponentName, 'async', questions, null, settings.seconds, null);
+  showToast(tr(`⏳ مباراة غير متزامنة — ${roomSettingsLine(settings)} · أجب في النصف الأول من وقت السؤال لتحصل على 10 نقاط`, `⏳ Async Match — ${roomSettingsLine(settings)} · Answer in the first half to earn 10 pts`));
+}
+
+async function finishAsyncRace() {
+  if (!asyncMatch) { showScreen('home'); return; }
+  const room = asyncMatch.room;
+  const res = await sbSubmitAsyncResult();
+  const match = (res && res.match) || asyncMatch.match;
+  asyncMatch = null;
+  if (!res || !res.ok) {
+    if (res && res.already) { openAsyncMatchScreen(match, room); return; }
+    openModal(
+      tr('⏳ تعذّر إرسال الجولة', '⏳ Could Not Submit Round'),
+      `<p>${escapeHtml(res && res.reason ? String(res.reason) : tr('حاول مجدداً', 'Try again'))}</p><p>${tr('لم تُحفظ نتيجتك — أعد فتح المباراة من «مبارياتي» وحاول مجدداً.', 'Your score was not saved — reopen the match from “My Matches” and try again.')}</p>`,
+      'info',
+    );
+    return;
+  }
+  if (res.bothPlayed) openAsyncMatchScreen(match, room);
+  else openAsyncWaitingScreen(match, room, res.myResult);
+  refreshAsyncTurnBadge(true);
+}
+
+async function quitAsyncRace() {
+  clearInterval(state.timerId);
+  state.timerId = null;
+  clearTimeout(state.nextTimer);
+  state.nextTimer = null;
+  const wasLocked = state.locked;
+  const go = await openConfirm(
+    tr('⚠️ إنهاء الجولة', '⚠️ End Round'),
+    tr('<p>إنهاء الجولة الآن يُرسل نتيجتك الحالية (الأسئلة المتبقية تُحسب خاطئة) ولا يمكن إعادتها — متابعة؟</p>', '<p>Ending the round now submits your current score (remaining questions count as wrong) and cannot be undone — continue?</p>'),
+    tr('إنهاء وإرسال', 'End & Submit'),
+    tr('أكمل اللعب', 'Keep Playing'),
+  );
+  if (go !== true) {
+    if (wasLocked) state.nextTimer = window.setTimeout(() => advanceQuestion(), 3000);
+    else { state.startedAt = performance.now(); startTimer(); }
+    return;
+  }
+  finishRace();
+}
+
+// --- شاشات الانتظار والنتيجة النهائية والمقارنة ---
+function asyncRemindText(match, room, oppName) {
+  const link = room ? buildRoomInviteLink(room.code) : '';
+  const deadline = match && match.expires_at
+    ? new Date(match.expires_at).toLocaleString(isEn() ? 'en' : 'ar', { dateStyle: 'medium', timeStyle: 'short' })
+    : tr('بعد يومين', 'in two days');
+  return tr(
+    `أرسلت لك تحدياً في سباق المعلومات، دورك تلعب جولتك قبل ${deadline} — الرابط: ${link}`,
+    `I sent you a Knowledge Race challenge — your turn to play your round before ${deadline} — Link: ${link}`,
+  );
+}
+
+async function openAsyncWaitingScreen(match, room, myResult) {
+  const oppId = match.player1_id === supabaseUser.id ? match.player2_id : match.player1_id;
+  const oppName = oppId ? await sbDisplayName(oppId) : tr('لم ينضم أحد بعد', 'No one joined yet');
+  const settings = room ? roomRaceSettings(room) : { count: 10, seconds: 15, totalSeconds: null };
+  const total = settings.count;
+  const myScore = myResult ? Number(myResult.score) || 0 : state.playerScore;
+  const myCorrect = myResult ? Number(myResult.correct_answers) || 0 : state.correct;
+  asyncModalContext = { match, room, myResult, oppResult: null, oppName };
+  const remainMs = match.expires_at ? new Date(match.expires_at).getTime() - Date.now() : 0;
+  const soon = remainMs > 0 && remainMs < 24 * 60 * 60 * 1000;
+  const actionBtn = oppId
+    ? `<button type="button" class="primary-button" data-action="async-remind">🔔 ${tr('ذكّر', 'Remind')} ${escapeHtml(oppName)}</button>`
+    : `<p>${tr('شارك رابط الدعوة مع صديقك لينضم ويلعب جولته.', 'Share the invite link with your friend so they can join and play.')}</p><button type="button" class="primary-button" data-action="async-copy-link">📋 ${tr('نسخ رابط الدعوة', 'Copy Invite Link')}</button>`;
+  openModal(
+    tr('⏳ بانتظار الخصم', '⏳ Waiting for Opponent'),
+    `<div class="async-waiting">
+      <p>${tr('بانتظار', 'Waiting for')} <b>${escapeHtml(oppName)}</b> ${tr('ليلعب جولته.', 'to play their round.')}</p>
+      <p>${tr('لعبْتَ جولتك:', 'You played your round:')} <b>${myScore} ${tr('نقطة', 'pts')}</b> · ${myCorrect}/${total} ${tr('إجابات صحيحة', 'correct')}</p>
+      <p class="async-countdown${soon ? ' soon' : ''}">⏰ ${tr('تنتهي المهلة بعد:', 'Deadline in:')} <b>${escapeHtml(formatAsyncCountdown(match.expires_at))}</b></p>
+      ${actionBtn}
+      <button type="button" class="ghost-button" data-action="async-home">${tr('العودة للرئيسية', 'Back to Home')}</button>
+    </div>`,
+    'info',
+  );
+}
+
+async function openAsyncExpiredScreen(match, room, myResult) {
+  const oppId = match.player1_id === supabaseUser.id ? match.player2_id : match.player1_id;
+  const oppName = oppId ? await sbDisplayName(oppId) : tr('الخصم', 'Opponent');
+  const iWon = Boolean(match.winner_id && supabaseUser && match.winner_id === supabaseUser.id);
+  const oppWon = Boolean(match.winner_id && match.winner_id !== supabaseUser.id);
+  if (iWon && myResult) maybeCountAsyncMatchLocally(match, myResult, null, true);
+  asyncModalContext = { match, room, myResult, oppResult: null, oppName };
+  const body = iWon
+    ? `<p>🏆 ${tr('فزتَ بالانسحاب — لم يلعب', 'Won by forfeit —')} <b>${escapeHtml(oppName)}</b> ${tr('جولته خلال 48 ساعة', 'did not play their round within 48 hours')}</p>`
+    : oppWon
+      ? `<p>😔 ${tr('انتهت المهلة — فاز', 'Deadline passed —')} <b>${escapeHtml(oppName)}</b> ${tr('بالانسحاب لأنك لم تلعب جولتك', 'won by forfeit because you did not play your round')}</p>`
+      : `<p>⏳ ${tr('انتهت مهلة هذه المباراة دون أن يلعب أحد', 'This match expired without anyone playing')}</p>`;
+  openModal(
+    tr('⏳ انتهت المهلة', '⏳ Deadline Passed'),
+    `<div class="async-waiting">${body}<button type="button" class="ghost-button" data-action="async-home">${tr('العودة للرئيسية', 'Back to Home')}</button></div>`,
+    'info',
+  );
+}
+
+async function openAsyncFinalScreen(match, room, myResult, oppResult) {
+  const oppId = match.player1_id === supabaseUser.id ? match.player2_id : match.player1_id;
+  const oppName = oppId ? await sbDisplayName(oppId) : tr('خصم', 'Opponent');
+  const myName = displayProfileName();
+  const settings = room ? roomRaceSettings(room) : { count: 10, seconds: 15, totalSeconds: null };
+  const total = settings.count;
+  const decision = asyncDecideWinner(myResult, oppResult);
+  if (myResult && match.status === 'finished') maybeCountAsyncMatchLocally(match, myResult, oppResult);
+  asyncModalContext = { match, room, myResult, oppResult, oppName };
+  const title = decision.winner === 'me'
+    ? tr('🏆 فزتَ!', '🏆 You Won!')
+    : decision.winner === 'opponent' ? tr('😔 خسرتَ', '😔 You Lost') : tr('🤝 تعادل', '🤝 Draw');
+  const avg = (r) => {
+    if (!r) return '—';
+    // المتوسط على الأسئلة المُجابة فعلاً (seconds > 0) لا على العدد الكلي،
+    // حتى لا يقلّل الخروج المبكر المتوسط ظلماً.
+    const answered = Array.isArray(r.answers) ? r.answers.filter((a) => a && Number(a.seconds) > 0).length : 0;
+    const n = answered || (Number(r.correct_answers) || 0) + (Number(r.wrong_answers) || 0) || 1;
+    return `${(Number(r.duration_seconds || 0) / n).toFixed(1)}${tr(' ث', 's')}`;
+  };
+  const myScore = myResult ? Number(myResult.score) || 0 : 0;
+  const oppScore = oppResult ? Number(oppResult.score) || 0 : 0;
+  const myCorrect = myResult ? Number(myResult.correct_answers) || 0 : 0;
+  const oppCorrect = oppResult ? Number(oppResult.correct_answers) || 0 : 0;
+  const walkoverNote = match.status === 'expired' && match.winner_id === supabaseUser.id
+    ? `<p>🏆 ${tr('فزتَ بالانسحاب — لم يلعب الخصم جولته خلال 48 ساعة', 'Won by forfeit — your opponent did not play within 48 hours')}</p>` : '';
+  openModal(
+    title,
+    `<div class="async-final">
+      <p class="async-final-score"><b>${escapeHtml(myName)}</b> ${myScore} — ${oppScore} <b>${escapeHtml(oppName)}</b></p>
+      <p>✅ ${tr('إجابات صحيحة:', 'Correct:')} ${myCorrect}/${total} ${tr('مقابل', 'vs')} ${oppCorrect}/${total}</p>
+      <p>⏱ ${tr('متوسط زمن الإجابة:', 'Avg answer time:')} ${avg(myResult)} ${tr('مقابل', 'vs')} ${avg(oppResult)}</p>
+      ${walkoverNote}
+      <button type="button" class="primary-button" data-action="async-compare">📊 ${tr('مقارنة سؤالاً بسؤال', 'Question-by-Question Comparison')}</button>
+      <button type="button" class="ghost-button" data-action="async-new-challenge">🔁 ${tr('تحدٍّ جديد ضد', 'New challenge vs')} ${escapeHtml(oppName)}</button>
+      <button type="button" class="ghost-button" data-action="async-home">${tr('العودة للرئيسية', 'Back to Home')}</button>
+    </div>`,
+    'info',
+  );
+}
+
+// شاشة «مقارنة سؤالاً بسؤال» (البند 75) — تُبنى هنا لأنها صغيرة: قراءة
+// answers من صفي results وعرضهما. ممكنة لأن ترتيب الخيارات لا يُخلط عند
+// العرض (renderQuestionContent يعرض question.options بترتيبها المخزن)،
+// ففهرس chosen المختار مطابق بين اللاعبَين.
+async function openAsyncCompareScreen() {
+  const ctx = asyncModalContext;
+  if (!ctx || !ctx.myResult || !ctx.oppResult || !ctx.room) return;
+  const questions = seededPick(roomSeed(ctx.room.code), roomRaceSettings(ctx.room).count);
+  const myAnswers = Array.isArray(ctx.myResult.answers) ? ctx.myResult.answers : [];
+  const oppAnswers = Array.isArray(ctx.oppResult.answers) ? ctx.oppResult.answers : [];
+  const byQ = (arr, i) => arr.find((a) => a && a.q === i);
+  const cell = (q, a) => {
+    if (!a) return '<span class="async-cmp-none">—</span>';
+    if (a.chosen === null || a.chosen === undefined) return `<span class="async-cmp-wrong">⏱ ${tr('انتهى الوقت', 'Time up')}</span>`;
+    if (q.type === 'order' && Array.isArray(a.chosen)) {
+      const pickedText = a.chosen.map((ci) => q.options[ci]).join(' ← ');
+      return a.correct ? `<span class="async-cmp-right">✓ ${escapeHtml(pickedText)}</span>` : `<span class="async-cmp-wrong">✗ ${escapeHtml(pickedText)}</span>`;
+    }
+    const txt = q.options[a.chosen];
+    const safe = txt === null || txt === undefined ? '' : txt;
+    return a.correct ? `<span class="async-cmp-right">✓ ${escapeHtml(safe)}</span>` : `<span class="async-cmp-wrong">✗ ${escapeHtml(safe)}</span>`;
+  };
+  const rows = questions.map((q, i) => {
+    const mine = byQ(myAnswers, i);
+    const theirs = byQ(oppAnswers, i);
+    const correctText = q.type === 'order' && Array.isArray(q.correctOrder)
+      ? q.correctOrder.map((ci) => q.options[ci]).join(' ← ')
+      : q.options[q.correct];
+    return `<div class="async-cmp-row"><p class="async-cmp-q"><b>${i + 1}.</b> ${escapeHtml(q.question)}</p><p class="async-cmp-a">${tr('أنت:', 'You:')} ${cell(q, mine)} · ${escapeHtml(ctx.oppName)}: ${cell(q, theirs)}</p><p class="async-cmp-correct">${tr('الصحيحة:', 'Correct:')} ${escapeHtml(correctText || '')}</p></div>`;
+  }).join('');
+  openModal(
+    tr('📊 مقارنة سؤالاً بسؤال', '📊 Question-by-Question Comparison'),
+    `<div class="async-compare">${rows}</div>`,
+    'info',
+  );
+}
+
+// موجّه واحد: يقرأ الحالة الحالية ويعرض الشاشة المناسبة — دون قراءة نتيجة
+// الخصم قبل اللعب (يقرأ صف الخصم فقط بعد انتهاء المباراة أو بعد إرسالي).
+async function openAsyncMatchScreen(match, room) {
+  const client = await getSupabaseClient();
+  if (!client || !supabaseUser) return;
+  let roomRow = room;
+  if (!roomRow) {
+    const { data } = await client.from('rooms').select('*').eq('id', match.room_id).maybeSingle();
+    roomRow = data || null;
+  }
+  const mine = await sbFetchAsyncResult(match.id, supabaseUser.id);
+  const myResult = mine.ok ? mine.result : null;
+  const status = asyncMatchStatusForMe(match, myResult, null, supabaseUser.id);
+  if (status === 'expired') { openAsyncExpiredScreen(match, roomRow, myResult); return; }
+  if (status === 'finished') {
+    const otherId = match.player1_id === supabaseUser.id ? match.player2_id : match.player1_id;
+    let oppResult = null;
+    if (otherId) { const o = await sbFetchAsyncResult(match.id, otherId); if (o.ok) oppResult = o.result; }
+    openAsyncFinalScreen(match, roomRow, myResult, oppResult);
+    return;
+  }
+  if (!myResult) {
+    const oppId = match.player1_id === supabaseUser.id ? match.player2_id : match.player1_id;
+    const oppName = oppId ? await sbDisplayName(oppId) : tr('صديق', 'Friend');
+    startAsyncRace(roomRow, match, oppName, match.player1_id === supabaseUser.id);
+    return;
+  }
+  // لعبتُ والطرف الآخر لم يكمل بعد: إن اكتمل الطرفان دون حسم (عطل سابق)
+  // حسمها الآن، وإلا شاشة الانتظار.
+  const fin = await sbFinalizeAsyncMatchIfComplete(match, myResult);
+  if (fin.finalized) { openAsyncFinalScreen(fin.finalized, roomRow, myResult, fin.oppResult); return; }
+  openAsyncWaitingScreen(match, roomRow, myResult);
+}
+
+// --- إنشاء/انضمام وقائمة «مبارياتي» ---
+async function openAsyncChoiceStep() {
+  const choice = await openConfirm(
+    tr('🚪 تحدَّ صديقاً على وقتك', '🚪 Challenge a Friend on Your Time'),
+    tr('<p>أنشئ تحدياً غير متزامن برمز ورابط دعوة، أو انضم إلى تحدٍّ برمز. كل منكما يلعب جولته على وقته خلال 48 ساعة.</p>', '<p>Create an async challenge with a code & invite link, or join one with a code. Each of you plays your round on your own time within 48 hours.</p>'),
+    tr('إنشاء تحدٍّ', 'Create Challenge'),
+    tr('الانضمام برمز', 'Join with Code'),
+  );
+  return choice === true ? 'create' : choice === 'secondary' ? 'join' : null;
+}
+
+async function openAsyncSettingsStep() {
+  pendingRoomSettings = { ...DEFAULT_ROOM_SETTINGS, totalSeconds: null };
+  const go = await openConfirm(
+    tr('⚙️ إعدادات المباراة', '⚙️ Match Settings'),
+    roomSettingsPickerHtml({ hideTotal: true }),
+    tr('إنشاء التحدي', 'Create Challenge'),
+    tr('إلغاء', 'Cancel'),
+  );
+  return go === true ? { ...pendingRoomSettings, totalSeconds: null } : null;
+}
+
+async function openAsync() {
+  if (!isAppOnline()) {
+    showOfflineRequiredMessage();
+    return;
+  }
+  const choice = await openAsyncChoiceStep();
+  if (!choice) return;
+  if (choice === 'join') { await openAsyncJoinStep(); return; }
+  const settings = await openAsyncSettingsStep();
+  if (!settings) return;
+  pendingRoomSettings = { ...settings };
+  const signedIn = await ensureSupabaseSignedIn('async');
+  if (!signedIn) { showToast(tr('سجّل الدخول بـ Google أولاً للمباريات غير المتزامنة', 'Sign in with Google first for async matches')); return; }
+  const created = await sbCreateRoom('async', pendingRoomSettings);
+  if (!created.ok) { openModal(tr('🚪 تعذّر إنشاء التحدي', '🚪 Challenge Creation Failed'), `<p>${escapeHtml(created.reason || '')}</p>`, 'info'); return; }
+  const matchRes = await sbCreateAsyncMatch(created.room);
+  if (!matchRes.ok) { openModal(tr('🚪 تعذّر إنشاء التحدي', '🚪 Challenge Creation Failed'), `<p>${escapeHtml(matchRes.reason || '')}</p>`, 'info'); return; }
+  const code = created.room.code;
+  const link = buildRoomInviteLink(code);
+  try { await navigator.clipboard.writeText(link); } catch (error) { /* clipboard unavailable */ }
+  const play = await openConfirm(
+    tr('✅ تم إنشاء التحدي', '✅ Challenge Created'),
+    tr(`<p>رمز التحدي: <b>${code}</b></p><p>الإعدادات: <b>${roomSettingsLine(roomRaceSettings(created.room))}</b></p><p>⏳ المهلة: 48 ساعة من الآن — يلعب كل منكما جولته على وقته.</p><p>رابط الدعوة: <b>${link}</b></p><p>أُرسل الرابط إلى صديقك، ويمكنك أن تلعب جولتك الآن دون انتظاره.</p>`, `<p>Challenge Code: <b>${code}</b></p><p>Settings: <b>${roomSettingsLine(roomRaceSettings(created.room))}</b></p><p>⏳ Deadline: 48 hours from now — each of you plays your round on your own time.</p><p>Invite Link: <b>${link}</b></p><p>Share the link with your friend — you can play your round now without waiting for them.</p>`),
+    tr('🎮 العب جولتك الآن', '🎮 Play Your Round Now'),
+    tr('نسخ الرابط مجدداً', 'Copy Link Again'),
+  );
+  if (play === true) startAsyncRace(created.room, matchRes.match, tr('صديق', 'Friend'), true);
+  else if (play === 'secondary') {
+    try { await navigator.clipboard.writeText(link); showToast(tr('تم نسخ رابط الدعوة', 'Invite link copied')); } catch (error) { /* clipboard unavailable */ }
+  }
+}
+
+async function openAsyncJoinStep() {
+  const rawCode = await openPrompt(
+    tr('🚪 الانضمام إلى تحدٍّ', '🚪 Join a Challenge'),
+    tr('أدخل رمز التحدي (6 أحرف):', 'Enter the 6-character challenge code:'),
+    '',
+    'ABC123',
+    tr('انضمام', 'Join'),
+  );
+  const code = (rawCode || '').trim().toUpperCase();
+  if (code) joinAsyncByCode(code);
+}
+
+async function joinAsyncByCode(code) {
+  code = (code || '').trim().toUpperCase();
+  if (!code) return;
+  if (!isAppOnline()) {
+    showOfflineRequiredMessage();
+    return;
+  }
+  const signedIn = await ensureSupabaseSignedIn(`join:${code}`);
+  if (!signedIn) { showToast(tr('سجّل الدخول بـ Google أولاً للانضمام إلى تحدٍّ', 'Sign in with Google first to join a challenge')); return; }
+  const res = await sbJoinRoom(code);
+  if (!res.ok) { openModal(tr('🚪 تعذّر الانضمام', '🚪 Join Failed'), `<p>${escapeHtml(res.reason || '')}</p>`, 'info'); return; }
+  if (res.room.mode !== 'async') {
+    // رمز غرفة حية أُدخل في حوار التحدي — يُحوَّل إلى المسار الحي الحالي دون تغيير.
+    joinRoomByCode(code);
+    return;
+  }
+  await joinAsyncRoom(res.room);
+}
+
+async function joinAsyncRoom(room) {
+  const joined = await sbJoinAsyncMatch(room);
+  if (!joined.ok) { openModal(tr('🚪 تعذّر الانضمام', '🚪 Join Failed'), `<p>${escapeHtml(joined.reason || '')}</p>`, 'info'); return; }
+  const match = joined.match;
+  const settings = roomRaceSettings(room);
+  const hostName = await sbDisplayName(room.host_id);
+  // هل لعب المنشئ جولته؟ من عدّاد المرسلين — دون قراءة نتيجته (§6.3).
+  const hostPlayed = Number(match.current_question_index || 0) >= 1;
+  const mine = await sbFetchAsyncResult(match.id, supabaseUser.id);
+  const myResult = mine.ok ? mine.result : null;
+  if (myResult) { openAsyncMatchScreen(match, room); return; }
+  const play = await openConfirm(
+    tr(`📩 تحدٍّ من ${hostName}`, `📩 Challenge from ${hostName}`),
+    tr(
+      `<p><b>${escapeHtml(hostName)}</b> ${tr('تحدّاك في مباراة غير متزامنة.', 'challenged you to an async match.')}</p><p>${tr('الإعدادات:', 'Settings:')} <b>${roomSettingsLine(settings)}</b></p><p>⏰ ${tr('تنتهي المهلة بعد:', 'Deadline in:')} <b>${escapeHtml(formatAsyncCountdown(match.expires_at))}</b></p><p>${hostPlayed ? '✅ لعب المنشئ جولته — دورك الآن.' : 'المنشئ لم يلعب جولته بعد — يمكنك أن تلعب قبله.'}</p><p>${tr('لا تظهر نتيجة الخصم قبل أن تلعب جولتك.', 'Your opponent’s score stays hidden until you play your round.')}</p>`,
+      `<p><b>${escapeHtml(hostName)}</b> challenged you to an async match.</p><p>Settings: <b>${roomSettingsLine(settings)}</b></p><p>⏰ Deadline in: <b>${escapeHtml(formatAsyncCountdown(match.expires_at))}</b></p><p>${hostPlayed ? '✅ The host played their round — your turn now.' : 'The host has not played yet — you can play first.'}</p><p>Your opponent’s score stays hidden until you play your round.</p>`,
+    ),
+    tr('🎮 العب جولتك الآن', '🎮 Play Your Round Now'),
+    tr('لاحقاً', 'Later'),
+  );
+  if (play === true) startAsyncRace(room, match, hostName, false);
+}
+
+async function asyncMatchRowHtml(entry) {
+  const { match, room, myResult } = entry;
+  const meId = supabaseUser.id;
+  const isPlayer1 = match.player1_id === meId;
+  const oppId = isPlayer1 ? match.player2_id : match.player1_id;
+  const oppName = oppId ? await sbDisplayName(oppId) : tr('لم ينضم أحد بعد', 'No one joined yet');
+  const status = asyncMatchStatusForMe(match, myResult, null, meId);
+  const badge = status === 'awaiting-you'
+    ? `<span class="async-badge async-badge-your-turn">🔴 ${tr('دورك', 'Your turn')}</span>`
+    : status === 'awaiting-opponent'
+      ? `<span class="async-badge async-badge-waiting">${tr('بانتظار الخصم', 'Waiting for opponent')}</span>`
+      : status === 'created'
+        ? `<span class="async-badge async-badge-created">${tr('أُنشئت — بانتظار انضمام', 'Created — awaiting join')}</span>`
+        : status === 'finished'
+          ? `<span class="async-badge async-badge-finished">${match.winner_id === meId ? tr('🏆 فزتَ', '🏆 You won') : match.winner_id ? tr('😔 خسرتَ', '😔 You lost') : tr('🤝 تعادل', '🤝 Draw')}</span>`
+          : `<span class="async-badge async-badge-expired">${match.winner_id === meId ? tr('🏆 فوز بالانسحاب', '🏆 Forfeit win') : match.winner_id ? tr('انتهت — فاز الخصم بالانسحاب', 'Expired — opponent won by forfeit') : tr('⏳ انتهت المهلة', '⏳ Expired')}</span>`;
+  const settings = room ? roomRaceSettings(room) : { count: 10, seconds: 15, totalSeconds: null };
+  const remain = match.status === 'playing' && match.expires_at
+    ? `<span class="async-remain">⏰ ${escapeHtml(formatAsyncCountdown(match.expires_at))}</span>` : '';
+  const code = room ? room.code : '';
+  let actionBtn = '';
+  if (status === 'awaiting-you' || status === 'created') {
+    actionBtn = `<button type="button" class="primary-button" data-action="play-async-match" data-match-id="${match.id}">🎮 ${tr('العب جولتك', 'Play Your Round')}</button>`;
+  } else if (status === 'awaiting-opponent' || status === 'finished' || status === 'expired') {
+    actionBtn = `<button type="button" class="ghost-button" data-action="open-async-match" data-match-id="${match.id}">${tr('عرض', 'View')}</button>`;
+  }
+  const copyBtn = status === 'created'
+    ? `<button type="button" class="ghost-button" data-action="async-copy-link" data-room-code="${code}">📋 ${tr('نسخ الرابط', 'Copy Link')}</button>` : '';
+  return `<div class="async-match-row"><div class="async-match-info"><strong>${escapeHtml(oppName)}</strong> ${badge}<span class="async-match-meta">${roomSettingsLine(settings)}${code ? ` · ${code}` : ''}</span>${remain}</div><div class="async-match-actions">${actionBtn}${copyBtn}</div></div>`;
+}
+
+async function openAsyncMatches() {
+  if (!isAppOnline()) {
+    showOfflineRequiredMessage();
+    return;
+  }
+  const client = await getSupabaseClient();
+  if (!client) {
+    showOfflineRequiredMessage();
+    return;
+  }
+  if (!supabaseUser || supabaseUser.is_anonymous) {
+    const signedIn = await ensureSupabaseSignedIn('async-list');
+    if (!signedIn) return;
+  }
+  openModal(
+    tr('⏳ مبارياتي', '⏳ My Matches'),
+    `<div class="modal-loading"><span class="modal-spinner" aria-hidden="true"></span><p>${tr('جارٍ تحميل مبارياتك…', 'Loading your matches…')}</p></div>`,
+    'info',
+  );
+  const res = await sbFetchMyAsyncMatches();
+  if (!res.ok) { openModal(tr('⏳ مبارياتي', '⏳ My Matches'), `<p>${escapeHtml(res.reason || '')}</p>`, 'info'); return; }
+  await sbExpireStaleAsyncMatches(res.matches);
+  let entries = (await sbFetchMyAsyncMatches()).matches || res.matches;
+  // حسم أي مباراة اكتمل طرفاها دون كتابة finished (عطل سابق) قبل العرض.
+  let finalizedAny = false;
+  for (const entry of entries) {
+    if (entry.myResult && entry.match.status === 'playing') {
+      const fin = await sbFinalizeAsyncMatchIfComplete(entry.match, entry.myResult);
+      if (fin.finalized) finalizedAny = true;
+    }
+  }
+  if (finalizedAny) entries = (await sbFetchMyAsyncMatches()).matches || entries;
+  if (!entries.length) {
+    openModal(tr('⏳ مبارياتي', '⏳ My Matches'), `<div class="empty-state">${tr('لا مباريات غير متزامنة بعد — أنشئ تحدياً من البطاقة الرئيسية.', 'No async matches yet — create a challenge from the home card.')}</div>`, 'info');
+    return;
+  }
+  const withStatus = entries.map((e) => ({ entry: e, status: asyncMatchStatusForMe(e.match, e.myResult, null, supabaseUser.id) }));
+  const activeList = withStatus.filter((x) => x.status !== 'finished' && x.status !== 'expired');
+  const doneList = withStatus.filter((x) => x.status === 'finished' || x.status === 'expired').slice(0, 5);
+  const rows = [];
+  for (const x of activeList) rows.push(await asyncMatchRowHtml(x.entry));
+  if (doneList.length) {
+    rows.push(`<p class="async-list-heading">${tr('آخر المباريات المنتهية:', 'Recent finished matches:')}</p>`);
+    for (const x of doneList) rows.push(await asyncMatchRowHtml(x.entry));
+  }
+  openModal(tr('⏳ مبارياتي', '⏳ My Matches'), `<div class="async-list">${rows.join('')}</div>`, 'info');
+  refreshAsyncTurnBadge(true);
+}
+
+async function findMyAsyncEntry(matchId) {
+  const res = await sbFetchMyAsyncMatches();
+  if (!res.ok) return null;
+  return res.matches.find((e) => e.match.id === matchId) || null;
+}
+
+async function playAsyncMatchById(matchId) {
+  const entry = await findMyAsyncEntry(matchId);
+  if (!entry) return;
+  closeModal();
+  if (entry.myResult) { openAsyncMatchScreen(entry.match, entry.room); return; }
+  const oppId = entry.match.player1_id === supabaseUser.id ? entry.match.player2_id : entry.match.player1_id;
+  const oppName = oppId ? await sbDisplayName(oppId) : tr('صديق', 'Friend');
+  startAsyncRace(entry.room, entry.match, oppName, entry.match.player1_id === supabaseUser.id);
+}
+
+async function openAsyncMatchById(matchId) {
+  const entry = await findMyAsyncEntry(matchId);
+  if (!entry) return;
+  closeModal();
+  openAsyncMatchScreen(entry.match, entry.room);
+}
+
+async function copyAsyncRemind() {
+  const ctx = asyncModalContext;
+  if (!ctx || !ctx.match) return;
+  const text = asyncRemindText(ctx.match, ctx.room, ctx.oppName || tr('صديقك', 'Your friend'));
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(tr('تم نسخ رسالة التذكير — شاركها مع صديقك في واتساب', 'Reminder copied — share it with your friend on WhatsApp'));
+  } catch (error) {
+    openModal(tr('🔔 تذكير', '🔔 Reminder'), `<p>${escapeHtml(text)}</p>`, 'info');
+  }
+}
+
+async function copyAsyncInviteLink(code) {
+  const linkCode = code || (asyncModalContext && asyncModalContext.room ? asyncModalContext.room.code : '');
+  if (!linkCode) return;
+  try {
+    await navigator.clipboard.writeText(buildRoomInviteLink(linkCode));
+    showToast(tr('تم نسخ رابط الدعوة', 'Invite link copied'));
+  } catch (error) { /* clipboard unavailable */ }
+}
+
 async function sbFetchLeaderboard() {
   const client = await getSupabaseClient();
   if (!client || !supabaseUser) return { ok: false, reason: tr('سجّل الدخول بـ Google أولاً', 'Sign in with Google first') };
@@ -740,6 +1497,17 @@ window.sibaqSupabase = {
   fetchRemoteQuestions: sbFetchRemoteQuestions,
   mergeRemoteQuestions,
   startOnlineRace,
+  createAsyncMatch: sbCreateAsyncMatch,
+  joinAsyncMatch: sbJoinAsyncMatch,
+  submitAsyncResult: sbSubmitAsyncResult,
+  fetchMyAsyncMatches: sbFetchMyAsyncMatches,
+  expireStaleAsyncMatches: sbExpireStaleAsyncMatches,
+  finalizeAsyncMatchIfComplete: sbFinalizeAsyncMatchIfComplete,
+  asyncStatusForMe: asyncMatchStatusForMe,
+  asyncDecideWinner,
+  asyncPointsForAnswer,
+  formatAsyncCountdown,
+  buildAsyncAnswers,
   get user() { return supabaseUser; },
   get match() { return onlineMatch; },
 };
@@ -1348,7 +2116,7 @@ function applyLanguageToDOM() {
   }
   const verFooter = document.getElementById('appVersionFooter');
   if (verFooter) {
-    verFooter.textContent = tr('سباق المعلومات · v1.5.11', 'Knowledge Race · v1.5.11');
+    verFooter.textContent = tr('سباق المعلومات · v1.5.12', 'Knowledge Race · v1.5.12');
   }
   updateHomeStats();
   applyKidsMode();
@@ -1395,6 +2163,7 @@ const state = {
   streak: 0,
   correct: 0,
   times: [],
+  answers: [],
   remaining: 15,
   questionSeconds: 15,
   matchSeconds: null,
@@ -3188,6 +3957,7 @@ function showScreen(name) {
     item.classList.toggle('active', item.dataset.nav === name);
   });
   window.scrollTo({ top: 0, behavior: 'smooth' });
+  if (name === 'home') refreshAsyncTurnBadge();
 }
 
 function shuffle(list) {
@@ -3241,6 +4011,7 @@ function resetRaceState() {
   state.streak = 0;
   state.correct = 0;
   state.times = [];
+  state.answers = [];
   state.gameOver = false;
   state.locked = false;
   clearRunnerReactions();
@@ -3278,6 +4049,7 @@ function startRace(opponentName = 'سراج', mode = 'training', sharedQuestions
   state.categoryFilter = categoryFilter;
   if (mode !== 'team') state.teamBattle = null;
   if (ui.race) ui.race.classList.remove('is-spectating');
+  if (ui.race) ui.race.classList.toggle('is-async', mode === 'async');
   if (ui.spectatorBanner) ui.spectatorBanner.hidden = true;
   if (ui.teamBattleBanner) ui.teamBattleBanner.hidden = mode !== 'team';
   state.campaignLevel = null;
@@ -3285,6 +4057,7 @@ function startRace(opponentName = 'سراج', mode = 'training', sharedQuestions
   state.tiebreakRound = 0;
   state.raceTotal = 10;
   state.powers = applyWheelBonusPowers({ skip: 1, freeze: 1, double: 1 });
+  if (mode === 'async') state.powers = { skip: 0, freeze: 0, double: 0 }; // القوى مخفية في الوضع غير المتزامن (§6.4)
   state.questionSeconds = questionSeconds || 15;
   state.matchSeconds = totalSeconds || null;
   state.matchEndsAt = null;
@@ -3322,13 +4095,21 @@ function startRace(opponentName = 'سراج', mode = 'training', sharedQuestions
   if (ui.opponentName) ui.opponentName.textContent = shownOpp;
   if (ui.opponentAvatar) ui.opponentAvatar.textContent = shownOpp.charAt(0);
   if (ui.raceEyebrow) {
-    ui.raceEyebrow.textContent = mode === 'tournament' && state.tournament
+    ui.raceEyebrow.textContent = mode === 'async'
+      ? (onlineEyebrowBase || tr('⏳ مباراة غير متزامنة', '⏳ Async Match'))
+      : mode === 'tournament' && state.tournament
       ? tr(`بطولة الموسم · الجولة ${state.tournament.round + 1} من 3`, `Season Tournament · Round ${state.tournament.round + 1} of 3`)
       : categoryFilter
         ? tr(`اكتشف · سباق ${categoryFilter}`, `Discover · ${CAT_EN[categoryFilter] || categoryFilter} Race`)
         : kidsMode
           ? tr('🧸 وضع الأطفال · أسئلة سهلة ومبسطة', '🧸 Kids Mode · Easy Questions')
           : tr('تدريب محلي · سباق جديد', 'Local Practice · New Race');
+  }
+  const raceTipEl = document.querySelector('.race-tip');
+  if (raceTipEl) {
+    raceTipEl.textContent = mode === 'async'
+      ? tr('أجب في النصف الأول من وقت السؤال لتحصل على 10 نقاط بدلاً من 5.', 'Answer in the first half of the question time to earn 10 points instead of 5.')
+      : tr('أجب قبل الخصم لتحصل على 10 نقاط بدلاً من 5.', 'Answer before your opponent to earn 10 points instead of 5.');
   }
   if (ui.questionTotal) ui.questionTotal.textContent = String(state.questions.length);
   if (ui.answeredTotal) ui.answeredTotal.textContent = String(state.questions.length);
@@ -3502,6 +4283,9 @@ function refreshRaceLanguage() {
     const modeLabel = modeMeta ? tr(modeMeta.ar, modeMeta.en) : tr('تدريب شامل', 'Mixed Practice');
     if (ui.opponentName) ui.opponentName.textContent = tr('الحفظ القرآني', 'Quran Hifz');
     if (ui.raceEyebrow) ui.raceEyebrow.textContent = tr(`اختبر حفظك · ${modeLabel}`, `Test Your Hifz · ${modeLabel}`);
+  } else if (state.mode === 'async') {
+    if (ui.opponentName) ui.opponentName.textContent = displayOpponent(state.opponentName);
+    if (ui.raceEyebrow) ui.raceEyebrow.textContent = onlineEyebrowBase || tr('⏳ مباراة غير متزامنة', '⏳ Async Match');
   } else if (state.mode === 'daily') {
     if (ui.opponentName) ui.opponentName.textContent = tr('تحدي اليوم', 'Daily Challenge');
     if (ui.raceEyebrow) ui.raceEyebrow.textContent = tr('تحدي اليوم · 5 أسئلة · محاولة واحدة يومياً', 'Daily Challenge · 5 Questions · Once a day');
@@ -3620,7 +4404,7 @@ function answerOrder() {
     `الترتيب الصحيح: ${correctOrderText} · المرجع: ${question.source}`,
     `Correct order: ${correctOrderText} · Source: ${question.source}`,
   );
-  scoreAnswer(isCorrect, wrongFeedback);
+  scoreAnswer(isCorrect, wrongFeedback, [...state.orderPicked]);
 }
 
 function startTimer() {
@@ -3677,7 +4461,7 @@ function updateMatchClock() {
 }
 
 function startBot() {
-  if (state.mode === 'daily' || state.mode === 'online' || state.mode === 'campaign' || state.mode === 'hifz') return;
+  if (state.mode === 'daily' || state.mode === 'online' || state.mode === 'campaign' || state.mode === 'hifz' || state.mode === 'async') return;
   const delay = 2200 + Math.random() * 3900;
   state.botTimer = window.setTimeout(botRespond, delay);
 }
@@ -3784,17 +4568,26 @@ function showAnswerExplanationCard(question) {
   }, 1000);
 }
 
-function scoreAnswer(isCorrect, wrongFeedback) {
+function scoreAnswer(isCorrect, wrongFeedback, chosen = null) {
   if (state.spectating) return;
   const elapsed = Math.min(state.questionSeconds || 15, Math.max(0.1, (performance.now() - state.startedAt) / 1000));
   state.times.push(elapsed);
+  // تسجيل إجابة كل سؤال لعمود results.answers (شاشة المقارنة، §4.2ب) — في
+  // الوضع غير المتزامن فقط؛ الأوضاع الأخرى لا تتأثر.
+  if (state.mode === 'async') {
+    state.answers.push({ q: state.index, chosen: chosen === undefined ? null : chosen, correct: isCorrect, seconds: Math.round(elapsed * 10) / 10 });
+  }
   if (state.currentQuestion && state.currentQuestion.category) recordCategoryPlay(state.currentQuestion.category);
   state.lastPlayerCorrect = isCorrect;
-  const hasOpponent = state.mode !== 'daily' && state.mode !== 'campaign' && state.mode !== 'hifz';
+  const hasOpponent = state.mode !== 'daily' && state.mode !== 'campaign' && state.mode !== 'hifz' && state.mode !== 'async';
   if (isCorrect) {
     const faster = !hasOpponent || !state.botResponded;
-    let points = faster ? 10 : 5;
-    if (state.doubleNext) { points *= 2; state.doubleNext = false; }
+    // الوضع غير المتزامن (§6.2): 10 نقاط في النصف الأول من وقت السؤال، 5 في
+    // النصف الثاني — لا «قبل الخصم» لحظياً ولا مضاعفة.
+    let points = state.mode === 'async'
+      ? asyncPointsForAnswer(isCorrect, elapsed, state.questionSeconds)
+      : (faster ? 10 : 5);
+    if (state.doubleNext && state.mode !== 'async') { points *= 2; state.doubleNext = false; }
     if (state.mode === 'team' && state.teamBattle) {
       const allyBoost = 3;
       points += allyBoost;
@@ -3855,7 +4648,7 @@ function handleAnswer(answerIndex) {
     markOrderButtons();
     const isCorrect = state.orderPicked.join(',') === question.correctOrder.join(',');
     const correctOrderText = formatCorrectAnswerText(question);
-    scoreAnswer(isCorrect, tr(`الترتيب الصحيح: ${correctOrderText} · المرجع: ${question.source}`, `Correct order: ${correctOrderText} · Source: ${question.source}`));
+    scoreAnswer(isCorrect, tr(`الترتيب الصحيح: ${correctOrderText} · المرجع: ${question.source}`, `Correct order: ${correctOrderText} · Source: ${question.source}`), [...state.orderPicked]);
     return;
   }
   buttons.forEach((button) => {
@@ -3869,7 +4662,7 @@ function handleAnswer(answerIndex) {
   const wrongFeedback = answerIndex === null
     ? tr(`انتهى الوقت! الإجابة الصحيحة: ${correctOpt} · المرجع: ${question.source}`, `Time up! Correct answer: ${correctOpt} · Source: ${question.source}`)
     : tr(`ليست الإجابة الصحيحة. المرجع: ${question.source}`, `Incorrect. Source: ${question.source}`);
-  scoreAnswer(isCorrect, wrongFeedback);
+  scoreAnswer(isCorrect, wrongFeedback, answerIndex);
 }
 
 function advanceQuestion() {
@@ -3913,6 +4706,13 @@ function finishRace() {
   if (ui.race) ui.race.classList.remove('is-spectating');
   if (ui.spectatorBanner) ui.spectatorBanner.hidden = true;
   if (ui.teamBattleBanner) ui.teamBattleBanner.hidden = true;
+
+  // الوضع غير المتزامن: إرسال واحد في results + حسم عند اكتمال الطرفين، ثم
+  // شاشة الانتظار أو النتيجة — لا نتيجة محلية عامة ولا recordOnlineResult الحي.
+  if (state.mode === 'async') {
+    finishAsyncRace();
+    return;
+  }
 
   if (state.mode === 'spectator' || state.spectating) {
     state.spectating = false;
@@ -4182,6 +4982,7 @@ async function handleTournamentFinish(won) {
 
 function clearRoundTimers() {
   stopMatchClock();
+  if (ui.race) ui.race.classList.remove('is-async');
   clearInterval(state.timerId);
   state.timerId = null;
   clearTimeout(state.botTimer);
@@ -4799,6 +5600,7 @@ async function joinRoomByCodeInner(code) {
   if (!signedIn) { showToast(tr('سجّل الدخول بـ Google أولاً للانضمام إلى غرفة', 'Sign in with Google first to join a room')); return; }
   const res = await sbJoinRoom(code);
   if (!res.ok) { openModal(tr('🚪 تعذّر الانضمام', '🚪 Join Failed'), `<p>${res.reason || tr('تأكد من الرمز وحاول مجدداً', 'Check the code and try again')}</p>`, 'info'); return; }
+  if (res.room.mode === 'async') { await joinAsyncRoom(res.room); return; }
   const joinSettings = roomRaceSettings(res.room);
   showToast(tr(`🚪 انضممت إلى غرفة ${code} — ${roomSettingsLine(joinSettings)}`, `🚪 Joined room ${code} — ${roomSettingsLine(joinSettings)}`));
   const matchRes = await sbCreateMatch(res.room, res.room.host_id, 'friend');
@@ -4919,7 +5721,7 @@ function openProfile() {
   `;
   openModal(
     tr('👤 ملف اللاعب واللغة', '👤 Player Profile & Settings'),
-    `<div class="profile-sheet">${statusBadge}<p><b>${escapeHtml(displayProfileName())}</b> · ${tr('اللقب', 'Title')}: ${title} · ${tr('المستوى', 'Level')} ${level}</p>${kpiGrid}${enCounterBox}${avatarPicker}${companionPicker}${leagueBox}<div class="ach-grid">${ach}</div><div class="update-section" id="updateSection"><h3>${tr('🔄 التحديثات', '🔄 Updates')}</h3><p>${tr('الإصدار الحالي', 'Current version')}: <b>v1.5.11</b></p><p class="update-status" id="updateStatus"></p><button type="button" class="ghost-button" data-action="check-update">${tr('التحقق من وجود تحديث', 'Check for updates')}</button></div><div class="profile-actions">${accountBtn}<button type="button" class="ghost-button" data-action="edit-name">${tr('تعديل الاسم', 'Edit Name')}</button><button type="button" class="ghost-button" data-action="enable-notifications">${tr('تفعيل الإشعارات', 'Enable Notifications')}</button><button type="button" class="ghost-button" data-action="open-our-apps">${tr('📱 تطبيقاتنا', '📱 Our Apps')}</button></div><p class="app-version-footer"><small>${tr('الإصدار v1.5.11', 'Version v1.5.11')}</small></p></div>`,
+    `<div class="profile-sheet">${statusBadge}<p><b>${escapeHtml(displayProfileName())}</b> · ${tr('اللقب', 'Title')}: ${title} · ${tr('المستوى', 'Level')} ${level}</p>${kpiGrid}${enCounterBox}${avatarPicker}${companionPicker}${leagueBox}<div class="ach-grid">${ach}</div><div class="update-section" id="updateSection"><h3>${tr('🔄 التحديثات', '🔄 Updates')}</h3><p>${tr('الإصدار الحالي', 'Current version')}: <b>v1.5.12</b></p><p class="update-status" id="updateStatus"></p><button type="button" class="ghost-button" data-action="check-update">${tr('التحقق من وجود تحديث', 'Check for updates')}</button></div><div class="profile-actions">${accountBtn}<button type="button" class="ghost-button" data-action="edit-name">${tr('تعديل الاسم', 'Edit Name')}</button><button type="button" class="ghost-button" data-action="enable-notifications">${tr('تفعيل الإشعارات', 'Enable Notifications')}</button><button type="button" class="ghost-button" data-action="open-our-apps">${tr('📱 تطبيقاتنا', '📱 Our Apps')}</button></div><p class="app-version-footer"><small>${tr('الإصدار v1.5.12', 'Version v1.5.12')}</small></p></div>`,
     'info',
   );
 }
@@ -5167,6 +5969,15 @@ function bindEvents() {
       else if (action === 'settle-season') { closeModal(); evaluateSeasonSettlement(true); }
       else if (action === 'start-online') openOnlineQuick();
       else if (action === 'start-room') openRoom();
+      else if (action === 'start-async') openAsync();
+      else if (action === 'open-async-matches') openAsyncMatches();
+      else if (action === 'play-async-match') playAsyncMatchById(actionTarget.dataset.matchId);
+      else if (action === 'open-async-match') openAsyncMatchById(actionTarget.dataset.matchId);
+      else if (action === 'async-remind') copyAsyncRemind();
+      else if (action === 'async-copy-link') copyAsyncInviteLink(actionTarget.dataset.roomCode);
+      else if (action === 'async-compare') openAsyncCompareScreen();
+      else if (action === 'async-new-challenge') { closeModal(); openAsync(); }
+      else if (action === 'async-home') { closeModal(); showScreen('home'); }
       else if (action === 'start-tournament') startTournament();
       else if (action === 'start-daily') startDaily();
       else if (action === 'home') { clearRoundTimers(); showScreen('home'); }
@@ -5179,11 +5990,15 @@ function bindEvents() {
       else if (action === 'confirm-primary') closeModal(true);
       else if (action === 'confirm-secondary') closeModal('secondary');
       else if (action === 'quit-race') {
-        clearRoundTimers();
-        state.spectating = false;
-        if (ui.race) ui.race.classList.remove('is-spectating');
-        if (ui.spectatorBanner) ui.spectatorBanner.hidden = true;
-        showScreen(state.mode === 'campaign' ? 'campaign' : state.mode === 'hifz' ? 'hifz' : 'home');
+        if (state.mode === 'async' && !state.gameOver && state.screen === 'race') {
+          quitAsyncRace();
+        } else {
+          clearRoundTimers();
+          state.spectating = false;
+          if (ui.race) ui.race.classList.remove('is-spectating');
+          if (ui.spectatorBanner) ui.spectatorBanner.hidden = true;
+          showScreen(state.mode === 'campaign' ? 'campaign' : state.mode === 'hifz' ? 'hifz' : 'home');
+        }
       }
       else if (action === 'locked-mode') showToast(tr('هذا النمط جزء من المرحلة الثانية — جرّب نمط التدريب الآن', 'This mode unlocks soon — try Practice now'));
       else if (action === 'open-leaderboard') openLeaderboard();

@@ -269,6 +269,20 @@
               </div>
             </article>
 
+            <article class="mode-card" data-action="start-async" tabindex="0" role="button" aria-label="مباراة غير متزامنة">
+              <div class="mode-top">
+                <span class="mode-icon mode-icon-async"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span>
+                <span class="mode-status">48 ساعة · على وقتك</span>
+              </div>
+              <h3>مباراة غير متزامنة</h3>
+              <p>تحدَّ صديقاً: كل منكما يلعب جولته على وقته خلال 48 ساعة — نفس الأسئلة للطرفين.</p>
+              <div class="mode-card-footer">
+                <span class="mode-action">إنشاء / انضمام <b>←</b></span>
+                <span class="async-turn-dot" id="asyncTurnDot" hidden>🔴 دورك</span>
+                <button type="button" class="spectate-inline-btn" data-action="open-async-matches">⏳ مبارياتي</button>
+              </div>
+            </article>
+
             <article class="mode-card teams-mode-card" data-action="open-teams" tabindex="0" role="button" aria-label="الفرق والتحالفات">
               <div class="mode-top">
                 <span class="mode-icon mode-icon-teams"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 7v6c0 5 3.4 8.5 8 10 4.6-1.5 8-5 8-10V7Z" /><path d="M9 12l2 2 4-4" /></svg></span>
@@ -321,7 +335,7 @@
             <button type="button" class="ghost-button" data-action="open-sources" data-i18n="usedSources">المصادر المستخدمة</button>
           </div>
 
-          <footer class="app-version-footer" id="appVersionFooter">سباق المعلومات · v1.5.11</footer>
+          <footer class="app-version-footer" id="appVersionFooter">سباق المعلومات · v1.5.12</footer>
         </section>
 
         <section class="screen campaign-screen" id="campaignScreen" hidden aria-labelledby="campaignTitle">

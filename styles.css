@@ -2880,3 +2880,82 @@ svg {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ===== المباريات غير المتزامنة (v1.5.12 — البند 58) =====
+   إعادة استخدام مكونات الغرف الحية (room-settings / ghost-button / modal)؛
+   لا تصميم جديد من الصفر. */
+.mode-icon-async {
+  color: #c4b5fd;
+  background: rgba(124, 92, 255, 0.16);
+  border-color: rgba(124, 92, 255, 0.34);
+}
+
+/* نقطة «دورك» الحمراء على بطاقة الوضع غير المتزامن (الإشعار الهادئ). */
+.async-turn-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #ff6b6b;
+  font-size: 0.78rem;
+  font-weight: 800;
+  animation: async-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes async-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+/* في الوضع غير المتزامن: لا مسار خصم ولا تعزيزات على شاشة السباق (§2.4/§6.4). */
+.race-screen.is-async .opponent-lane { display: none; }
+.race-screen.is-async .booster-area { display: none; }
+
+/* شارات حالات المباراة في قائمة «مبارياتي» (§2.7). */
+.async-badge {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.async-badge-your-turn { background: #14532d; color: #bbf7d0; animation: async-pulse 1.6s ease-in-out infinite; }
+.async-badge-waiting { background: #713f12; color: #fde68a; }
+.async-badge-created { background: #1e3a8a; color: #bfdbfe; }
+.async-badge-finished { background: #3f3f46; color: #e4e4e7; }
+.async-badge-expired { background: #52525b; color: #d4d4d8; opacity: 0.75; }
+
+.async-list { display: grid; gap: 10px; text-align: start; }
+.async-list-heading { margin: 6px 0 0; font-size: 0.82rem; font-weight: 800; color: var(--muted); }
+.async-match-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+}
+.async-match-info { display: grid; gap: 4px; min-width: 0; }
+.async-match-meta { font-size: 0.8rem; color: var(--muted); }
+.async-remain { font-size: 0.8rem; font-weight: 700; color: var(--muted); }
+.async-match-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* شاشتا الانتظار والنتيجة النهائية (§2.5/§2.6). */
+.async-waiting,
+.async-final { display: grid; gap: 12px; text-align: start; }
+.async-countdown.soon { color: #fb923c; }
+.async-final-score { font-size: 1.15rem; text-align: center; }
+
+/* شاشة «مقارنة سؤالاً بسؤال» (البند 75). */
+.async-compare { display: grid; gap: 4px; text-align: start; }
+.async-cmp-row { padding: 10px 0; border-top: 1px solid var(--line); }
+.async-cmp-row:first-child { border-top: 0; }
+.async-cmp-q { margin: 0 0 4px; font-weight: 700; line-height: 1.6; }
+.async-cmp-a { margin: 0 0 4px; line-height: 1.7; font-size: 0.9rem; }
+.async-cmp-correct { margin: 0; font-size: 0.85rem; color: var(--muted); }
+.async-cmp-right { color: #4ade80; font-weight: 700; }
+.async-cmp-wrong { color: #f87171; font-weight: 700; }
+.async-cmp-none { color: var(--muted); }
