@@ -1393,7 +1393,7 @@ async function openAsyncChoiceStep() {
   const choice = await openConfirm(
     tr('🚪 تحدَّ صديقاً على وقتك', '🚪 Challenge a Friend on Your Time'),
     tr('<p>أنشئ تحدياً غير متزامن برمز ورابط دعوة، أو انضم إلى تحدٍّ برمز. كل منكما يلعب جولته على وقته خلال 48 ساعة.</p>', '<p>Create an async challenge with a code & invite link, or join one with a code. Each of you plays your round on your own time within 48 hours.</p>'),
-    tr('إنشاء تحدٍّ', '🚪 Challenge a Friend on Your Time'),
+tr('إنشاء تحدٍّ', 'Create Challenge'),
     tr('الانضمام برمز', 'Join with Code'),
   );
   return choice === true ? 'create' : choice === 'secondary' ? 'join' : null;
