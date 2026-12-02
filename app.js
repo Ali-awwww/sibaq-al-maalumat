@@ -594,14 +594,16 @@ async function sbPushScore() {
   if (!supabaseClient || !onlineMatch || !supabaseUser) return;
   const isPlayer1 = onlineMatch.match.player1_id === supabaseUser.id;
   const column = isPlayer1 ? 'player1_score' : 'player2_score';
-  try { await supabaseClient.from('matches').update({ [column]: state.playerScore, current_question_index: state.index }).eq('id', onlineMatch.match.id); } catch (error) { /* قد تمنع RLS تحديث صف المباراة — تُزامن النتيجة عبر جدول results */ }
-  try {
-    const duration = Math.round(state.times.reduce((sum, t) => sum + t, 0));
-    const row = { score: state.playerScore, correct_answers: state.correct, wrong_answers: Math.max(0, state.index + 1 - state.correct), best_streak: state.streak, duration_seconds: duration };
-    const { data: existing } = await supabaseClient.from('results').select('id').eq('match_id', onlineMatch.match.id).eq('player_id', supabaseUser.id).limit(1).maybeSingle();
-    if (existing) await supabaseClient.from('results').update(row).eq('id', existing.id);
-    else await supabaseClient.from('results').insert({ match_id: onlineMatch.match.id, player_id: supabaseUser.id, ...row });
-  } catch (error) { /* best-effort */ }
+  // N1 (v1.5.13): the live race syncs ONLY through this matches UPDATE
+  // (score + current_question_index). The old results upsert is gone: no
+  // UPDATE policy exists on results (confirmed live), so its UPDATE was
+  // silently denied and the opponent's progress bar froze after the first
+  // push — while the score kept moving via matches. The finish-time
+  // results row for a live race is written nowhere else and read nowhere
+  // (recordOnlineResult touches matches/rooms/profiles only), so nothing
+  // is lost by dropping the upsert; progress is now derived from this
+  // same matches UPDATE in sbSubscribeToMatch below.
+  try { await supabaseClient.from('matches').update({ [column]: state.playerScore, current_question_index: state.index }).eq('id', onlineMatch.match.id); } catch (error) { /* best-effort — the next push retries */ }
 }
 
 function pushOnlineScore() {
@@ -612,19 +614,24 @@ function sbSubscribeToMatch() {
   if (!supabaseClient || !onlineMatch) return () => {};
   const matchId = onlineMatch.match.id;
   const channel = supabaseClient.channel(`match-${matchId}`)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'results', filter: `match_id=eq.${matchId}` }, (payload) => {
-      const row = payload.new || payload.old;
-      if (!row || !supabaseUser || row.player_id === supabaseUser.id) return;
-      state.opponentScore = row.score || 0;
-      state.opponentProgress = Math.min(10, ((row.correct_answers || 0) / (state.raceTotal || 10)) * 10);
-      updateScoreboard();
-    })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'matches', filter: `id=eq.${matchId}` }, (payload) => {
       const row = payload.new || {};
       if (!supabaseUser) return;
       const iAmP1 = onlineMatch.match.player1_id === supabaseUser.id;
       const oppScore = iAmP1 ? row.player2_score : row.player1_score;
       if (typeof oppScore === 'number') { state.opponentScore = oppScore; updateScoreboard(); }
+      // N1 (v1.5.13): the opponent's progress bar is derived from the
+      // shared current_question_index, which sbPushScore writes with every
+      // answered question. The old Realtime listener on results is gone
+      // with the upsert (see sbPushScore). Note the meaning change: the bar
+      // now tracks questions passed, not correct answers — closer to what a
+      // progress runner means. Caveat: the column is shared (last writer
+      // wins), so immediately after my own push the bar briefly reflects
+      // my index until the opponent's next push arrives.
+      if (typeof row.current_question_index === 'number') {
+        state.opponentProgress = Math.min(10, ((row.current_question_index + 1) / (state.raceTotal || 10)) * 10);
+        updateScoreboard();
+      }
     })
     .subscribe();
   onlineMatch.channel = channel;
@@ -770,10 +777,28 @@ async function sbJoinAsyncMatch(room) {
 }
 
 // --- Supabase: إرسال الجولة والحسم ---
-function maybeCountAsyncMatchLocally(match, myResult, oppResult, forcedWin = false) {
+// N5 (v1.5.13): the double-count guard is server-side now. Before counting
+// anything, mark_async_counted() (SECURITY DEFINER) atomically appends this
+// match id to profiles.async_counted_match_ids and returns true ONLY the
+// first time for this account — so a reinstall or a second device on the
+// same account can never recount XP/wins/games on re-viewing a finished
+// match. localStorage is kept only as a fast-path SKIP: a key is written
+// solely after the RPC returned true (or by v1.5.12, which also means the
+// match was already counted), so a present key can only skip a count that
+// already happened — it can never cause a double count on its own.
+// If the RPC call itself fails (offline, or the v1.5.13 migration not
+// applied yet), do NOT count: a missed count is deferred, not lost — the
+// next online view of the match calls the RPC again and counts then —
+// while an inflated leaderboard total would be corruption.
+async function maybeCountAsyncMatchLocally(match, myResult, oppResult, forcedWin = false) {
   if (!match || !myResult || !supabaseUser) return false;
   const key = ASYNC_COUNTED_KEY_PREFIX + match.id;
-  try { if (localStorage.getItem(key)) return false; } catch (error) { return false; }
+  try { if (localStorage.getItem(key)) return false; } catch (error) { /* no storage — fall through to the RPC gate */ }
+  if (!supabaseClient) return false;
+  try {
+    const { data, error } = await supabaseClient.rpc('mark_async_counted', { p_match_id: match.id });
+    if (error || data !== true) return false;
+  } catch (error) { return false; }
   const decision = forcedWin ? { winner: 'me' } : asyncDecideWinner(myResult, oppResult);
   const won = decision.winner === 'me';
   const total = (Number(myResult.correct_answers) || 0) + (Number(myResult.wrong_answers) || 0);
@@ -814,7 +839,7 @@ async function sbFinalizeAsyncMatchIfComplete(match, myResult) {
   }
   if (fin) {
     try { await client.from('rooms').update({ status: 'finished', finished_at: new Date().toISOString() }).eq('id', match.room_id); } catch (error) { /* best-effort */ }
-    maybeCountAsyncMatchLocally(fin, myResult, oppResult);
+    await maybeCountAsyncMatchLocally(fin, myResult, oppResult);
   }
   return { finalized: fin, oppResult };
 }
@@ -828,6 +853,14 @@ async function sbSubmitAsyncResult() {
   const mine = await sbFetchAsyncResult(match.id, supabaseUser.id);
   if (mine.ok && mine.result) return { ok: false, reason: 'already-submitted', already: true, myResult: mine.result };
   if (mine.ok === false) return { ok: false, reason: mine.reason };
+  // N3 (v1.5.13): re-read the match status before inserting. A round
+  // started before the deadline can finish after the other device wrote
+  // the forfeit — the DB policy now also rejects inserts unless
+  // status='playing', but a clear 'expired' outcome (routed to the
+  // expired screen by finishAsyncRace) beats a raw RLS error. If this
+  // re-read itself fails, proceed and let RLS decide.
+  const statusRow = await client.from('matches').select('status').eq('id', match.id).maybeSingle();
+  if (statusRow.data && statusRow.data.status !== 'playing') return { ok: false, reason: 'expired' };
   const answers = buildAsyncAnswers(state.questions, state.answers);
   const duration = Math.round(state.times.reduce((sum, t) => sum + t, 0));
   const row = { match_id: match.id, player_id: supabaseUser.id, score: state.playerScore, correct_answers: state.correct, wrong_answers: Math.max(0, state.raceTotal - state.correct), best_streak: state.streak, duration_seconds: duration, answers };
@@ -899,14 +932,24 @@ async function sbExpireStaleAsyncMatches(entries) {
     // لعبتُ وحدي: فوز بالانسحاب لي.
     if (mine && !oppResult) {
       const { data } = await client.from('matches').update({ status: 'expired', winner_id: supabaseUser.id }).eq('id', match.id).eq('status', 'playing').select().single();
-      if (data) { expired += 1; maybeCountAsyncMatchLocally(data, mine, null, true); }
+      if (data) { expired += 1; await maybeCountAsyncMatchLocally(data, mine, null, true); }
       continue;
     }
-    // لم ألعب: إن كان عدّاد المرسلين ≥1 فلعب الخصم — أترك كتابة الانسحاب
-    // لجهازه هو (صف نتيجته محجوب عني بـ RLS فلا أستطيع تمييزه)؛ وإن كان 0
-    // فلم يلعب أحد فتنتهي بصمت بلا فائز.
+    // لم ألعب: إن كان عدّاد المرسلين ≥1 فلعب الخصم حتماً — العدّاد لا يزيد
+    // إلا بعد إدخال ناجح (sbSubmitAsyncResult)، وأنا بلا نتيجة هنا (وإلا
+    // عالجتني الفروع السابقة)، فالمُرسل هو الخصم. أكتب الانسحاب له (فائزاً)
+    // هنا بدل انتظار جهازه (N4، v1.5.13)، وإلا بقيت المباراة «playing» في
+    // قاعدة البيانات للأبد إن لم يفتح التطبيق أبداً. لا عدّ هنا: الخاسر
+    // أنا، وفوز الخصم يُحصى على جهازه عند عرض شاشة الانتهاء (:1031).
+    // (التعليق القديم زعم أن صف الخصم المحجوب يمنع الكتابة — لكن تعيين
+    // winner_id لا يحتاج قراءة صفه إطلاقاً.)
     const submittedCount = Number(match.current_question_index) || 0;
-    if (submittedCount >= 1) continue;
+    if (submittedCount >= 1 && otherId) {
+      const { data } = await client.from('matches').update({ status: 'expired', winner_id: otherId }).eq('id', match.id).eq('status', 'playing').select().single();
+      if (data) expired += 1;
+      continue;
+    }
+    // العدّاد 0 (أو بلا خصم أصلاً): لم يلعب أحد فتنتهي بصمت بلا فائز.
     const { data } = await client.from('matches').update({ status: 'expired', winner_id: null }).eq('id', match.id).eq('status', 'playing').select().single();
     if (data) expired += 1;
   }
@@ -953,6 +996,10 @@ async function finishAsyncRace() {
   asyncMatch = null;
   if (!res || !res.ok) {
     if (res && res.already) { openAsyncMatchScreen(match, room); return; }
+    // N3 (v1.5.13): submitted after the forfeit was written — show the
+    // expired screen (openAsyncMatchScreen routes by expires_at/status),
+    // not a raw error modal.
+    if (res && res.reason === 'expired') { openAsyncMatchScreen(match, room); return; }
     openModal(
       tr('⏳ تعذّر إرسال الجولة', '⏳ Could Not Submit Round'),
       `<p>${escapeHtml(res && res.reason ? String(res.reason) : tr('حاول مجدداً', 'Try again'))}</p><p>${tr('لم تُحفظ نتيجتك — أعد فتح المباراة من «مبارياتي» وحاول مجدداً.', 'Your score was not saved — reopen the match from “My Matches” and try again.')}</p>`,
@@ -1028,7 +1075,7 @@ async function openAsyncExpiredScreen(match, room, myResult) {
   const oppName = oppId ? await sbDisplayName(oppId) : tr('الخصم', 'Opponent');
   const iWon = Boolean(match.winner_id && supabaseUser && match.winner_id === supabaseUser.id);
   const oppWon = Boolean(match.winner_id && match.winner_id !== supabaseUser.id);
-  if (iWon && myResult) maybeCountAsyncMatchLocally(match, myResult, null, true);
+  if (iWon && myResult) await maybeCountAsyncMatchLocally(match, myResult, null, true);
   asyncModalContext = { match, room, myResult, oppResult: null, oppName };
   const body = iWon
     ? `<p>🏆 ${tr('فزتَ بالانسحاب — لم يلعب', 'Won by forfeit —')} <b>${escapeHtml(oppName)}</b> ${tr('جولته خلال 48 ساعة', 'did not play their round within 48 hours')}</p>`
@@ -1049,7 +1096,7 @@ async function openAsyncFinalScreen(match, room, myResult, oppResult) {
   const settings = room ? roomRaceSettings(room) : { count: 10, seconds: 15, totalSeconds: null };
   const total = settings.count;
   const decision = asyncDecideWinner(myResult, oppResult);
-  if (myResult && match.status === 'finished') maybeCountAsyncMatchLocally(match, myResult, oppResult);
+  if (myResult && match.status === 'finished') await maybeCountAsyncMatchLocally(match, myResult, oppResult);
   asyncModalContext = { match, room, myResult, oppResult, oppName };
   const title = decision.winner === 'me'
     ? tr('🏆 فزتَ!', '🏆 You Won!')
@@ -1540,7 +1587,7 @@ const BASE_QUESTIONS = [
   { id: 25, category: 'الحديث', difficulty: 'سهل', type: 'boolean', question: 'حديث «إنما الأعمال بالنيات» رواه البخاري ومسلم.', options: ['صحيح', 'خطأ'], correct: 0, source: 'صحيح البخاري، حديث 1؛ صحيح مسلم، حديث 1907' },
   { id: 26, category: 'الحديث', difficulty: 'متوسط', type: 'mcq', question: 'ما العمل الذي وُصف بأنه من الإيمان في حديث شعب الإيمان؟', options: ['إماطة الأذى عن الطريق', 'كثرة المال', 'جمع الصدقة', 'السفر'], correct: 0, source: 'صحيح مسلم، حديث 35' },
   { id: 27, category: 'التاريخ', difficulty: 'سهل', type: 'mcq', question: 'ما الاسم القديم للمدينة المنورة؟', options: ['مكة', 'يثرب', 'بدر', 'الطائف'], correct: 1, source: 'سورة الأحزاب، الآية 13' },
-  { id: 28, category: 'التاريخ', difficulty: 'متوسط', type: 'mcq', question: 'في أي سنة هجرية وقعت غزوة بدر الكبرى؟', options: ['1 هـ', '2 هـ', '3 هـ', '4 هـ'], correct: 1, source: 'كتب السيرة، التاريخ الإسلامي، غزوة بدر' },
+  { id: 28, category: 'التاريخ', difficulty: 'متوسط', type: 'mcq', question: 'في أي سنة هجرية وقعت غزوة بدر الكبرى؟', options: ['1 هـ', '2 هـ', '3 هـ', '4 هـ'], correct: 1, source: 'سورة التوبة، الآية 40؛ كتب السيرة النبوية' },
   { id: 29, category: 'التاريخ', difficulty: 'متوسط', type: 'mcq', question: 'ماذا سُمّي المسلمون الذين هاجروا من مكة إلى المدينة؟', options: ['الأنصار', 'المهاجرون', 'التابعون', 'الأعراب'], correct: 1, source: 'سورة الحشر، الآية 8' },
   { id: 30, category: 'التاريخ', difficulty: 'متوسط', type: 'mcq', question: 'ماذا سُمّي أهل المدينة الذين نصروا النبي ﷺ؟', options: ['المهاجرون', 'الأعراب', 'الأنصار', 'الأحزاب'], correct: 2, source: 'سورة الحشر، الآية 9' },
   { id: 31, category: 'التاريخ', difficulty: 'سهل', type: 'mcq', question: 'من أول الخلفاء الراشدين؟', options: ['عمر بن الخطاب', 'أبو بكر الصديق', 'عثمان بن عفان', 'علي بن أبي طالب'], correct: 1, source: 'التاريخ الإسلامي، الخلافة الراشدة' },
@@ -2116,7 +2163,7 @@ function applyLanguageToDOM() {
   }
   const verFooter = document.getElementById('appVersionFooter');
   if (verFooter) {
-    verFooter.textContent = tr('سباق المعلومات · v1.5.12', 'Knowledge Race · v1.5.12');
+    verFooter.textContent = tr('سباق المعلومات · v1.5.13', 'Knowledge Race · v1.5.13');
   }
   updateHomeStats();
   applyKidsMode();
@@ -5721,7 +5768,7 @@ function openProfile() {
   `;
   openModal(
     tr('👤 ملف اللاعب واللغة', '👤 Player Profile & Settings'),
-    `<div class="profile-sheet">${statusBadge}<p><b>${escapeHtml(displayProfileName())}</b> · ${tr('اللقب', 'Title')}: ${title} · ${tr('المستوى', 'Level')} ${level}</p>${kpiGrid}${enCounterBox}${avatarPicker}${companionPicker}${leagueBox}<div class="ach-grid">${ach}</div><div class="update-section" id="updateSection"><h3>${tr('🔄 التحديثات', '🔄 Updates')}</h3><p>${tr('الإصدار الحالي', 'Current version')}: <b>v1.5.12</b></p><p class="update-status" id="updateStatus"></p><button type="button" class="ghost-button" data-action="check-update">${tr('التحقق من وجود تحديث', 'Check for updates')}</button></div><div class="profile-actions">${accountBtn}<button type="button" class="ghost-button" data-action="edit-name">${tr('تعديل الاسم', 'Edit Name')}</button><button type="button" class="ghost-button" data-action="enable-notifications">${tr('تفعيل الإشعارات', 'Enable Notifications')}</button><button type="button" class="ghost-button" data-action="open-our-apps">${tr('📱 تطبيقاتنا', '📱 Our Apps')}</button></div><p class="app-version-footer"><small>${tr('الإصدار v1.5.12', 'Version v1.5.12')}</small></p></div>`,
+    `<div class="profile-sheet">${statusBadge}<p><b>${escapeHtml(displayProfileName())}</b> · ${tr('اللقب', 'Title')}: ${title} · ${tr('المستوى', 'Level')} ${level}</p>${kpiGrid}${enCounterBox}${avatarPicker}${companionPicker}${leagueBox}<div class="ach-grid">${ach}</div><div class="update-section" id="updateSection"><h3>${tr('🔄 التحديثات', '🔄 Updates')}</h3><p>${tr('الإصدار الحالي', 'Current version')}: <b>v1.5.13</b></p><p class="update-status" id="updateStatus"></p><button type="button" class="ghost-button" data-action="check-update">${tr('التحقق من وجود تحديث', 'Check for updates')}</button></div><div class="profile-actions">${accountBtn}<button type="button" class="ghost-button" data-action="edit-name">${tr('تعديل الاسم', 'Edit Name')}</button><button type="button" class="ghost-button" data-action="enable-notifications">${tr('تفعيل الإشعارات', 'Enable Notifications')}</button><button type="button" class="ghost-button" data-action="open-our-apps">${tr('📱 تطبيقاتنا', '📱 Our Apps')}</button></div><p class="app-version-footer"><small>${tr('الإصدار v1.5.13', 'Version v1.5.13')}</small></p></div>`,
     'info',
   );
 }
