@@ -434,10 +434,15 @@ function roomRaceSettings(room) {
   const rawCount = room ? Number(room.question_count) : NaN;
   const rawSeconds = room ? Number(room.question_seconds) : NaN;
   const rawTotal = room ? Number(room.match_seconds) : NaN;
+  // 216 (v1.5.14 fix round): the match language, stored in the room at
+  // creation (rooms.question_lang). Pre-1.5.14 rooms have no such column,
+  // so they default to 'ar' — the full bank, unchanged behaviour.
+  const rawLang = room ? room.question_lang : undefined;
   return {
     count: Number.isInteger(rawCount) && rawCount >= 1 && rawCount <= QUESTION_BANK.length ? rawCount : 10,
     seconds: ROOM_QUESTION_SECONDS.includes(rawSeconds) ? rawSeconds : 15,
     totalSeconds: ROOM_MATCH_SECONDS.includes(rawTotal) ? rawTotal : null,
+    lang: rawLang === 'en' ? 'en' : 'ar',
   };
 }
 function formatTotalSecondsLabel(totalSeconds) {
@@ -520,9 +525,9 @@ async function handleIncomingRoomLink(rawUrl) {
   return true;
 }
 
-function seededPick(seed, count) {
+function seededPick(seed, count, source) {
   const rand = mulberry32(seed);
-  const pool = [...QUESTION_BANK];
+  const pool = [...(source || QUESTION_BANK)];
   const picked = [];
   while (picked.length < count && pool.length) picked.push(pool.splice(Math.floor(rand() * pool.length), 1)[0]);
   return picked;
@@ -533,7 +538,7 @@ async function sbCreateRoom(mode, settings) {
   if (!client || !supabaseUser) return { ok: false, reason: tr('سجّل الدخول بـ Google أولاً', 'Sign in with Google first') };
   const code = genRoomCode();
   const clean = settings ? roomRaceSettings({ question_count: settings.count, question_seconds: settings.seconds, match_seconds: settings.totalSeconds }) : { count: 10, seconds: 15, totalSeconds: null };
-  const row = { code, host_id: supabaseUser.id, status: 'waiting', mode, max_players: 2, question_count: clean.count, question_seconds: clean.seconds, match_seconds: clean.totalSeconds };
+  const row = { code, host_id: supabaseUser.id, status: 'waiting', mode, max_players: 2, question_count: clean.count, question_seconds: clean.seconds, match_seconds: clean.totalSeconds, question_lang: isEn() ? 'en' : 'ar' };
   const { data, error } = await client.from('rooms').insert(row).select().single();
   if (error) {
     // NEVER silently create a default room when the settings insert fails:
@@ -542,7 +547,7 @@ async function sbCreateRoom(mode, settings) {
     // playing a 10-question race they did not ask for. A missing-column
     // error means the room-settings migration was not applied to the project yet.
     console.warn('تعذّر إنشاء الغرفة بإعداداتها — لم تُنشأ أي غرفة', error);
-    if (/question_count|question_seconds|match_seconds/.test(error.message || '')) {
+    if (/question_count|question_seconds|match_seconds|question_lang/.test(error.message || '')) {
       return { ok: false, reason: tr('تعذّر حفظ إعدادات الغرفة — أعمدة الإعدادات غير موجودة في قاعدة البيانات بعد. حدّث قاعدة البيانات ثم أعد المحاولة.', 'Could not save the room settings — the settings columns are not in the database yet. Update the database and try again.') };
     }
     return { ok: false, reason: error.message };
@@ -695,6 +700,43 @@ function asyncMatchStatusForMe(match, myResult, oppResult, meId) {
   return 'awaiting-you';
 }
 
+// 206 (v1.5.14): pure deadline test — the same `>` rule as
+// asyncMatchStatusForMe above. Boundary: expires_at exactly now is NOT
+// expired yet; a missing/unparsable expires_at means "no deadline" and
+// cannot be enforced from the client (the DB policy is the backstop).
+function isAsyncMatchExpired(match, nowMs = Date.now()) {
+  if (!match || !match.expires_at) return false;
+  const t = new Date(match.expires_at).getTime();
+  if (Number.isNaN(t)) return false;
+  return nowMs > t;
+}
+
+function asyncExpiredMessage() {
+  return tr('انتهت مهلة هذه المباراة — لم يعد بالإمكان لعبها', 'This match has expired — it can no longer be played');
+}
+
+// 206 fix round (v1.5.14): a finished match is not an expired one — the
+// guard routes both to the match screen, but the toast must say so.
+function asyncFinishedMessage() {
+  return tr('انتهت هذه المباراة بالفعل — لا يمكن لعب جولة فيها', 'This match has already finished — no more rounds can be played');
+}
+
+// 216 (v1.5.14 fix round): the async question pool is per MATCH language,
+// stored in the room at creation (rooms.question_lang) — never the local UI
+// language. The set is shared by both players through the room seed, so the
+// pool must be identical for both: a per-player local-language filter would
+// make the two players play different sets and the question-by-question
+// comparison would map answers onto the wrong questions.
+// EN match → the 170 questions carrying an English translation (35 base +
+// 135 extra; BASE_QUESTIONS has 35 questions — id 12 is missing — and
+// EN_EXTRA has 135 entries (orphan id 230 deleted).
+// AR match, and any pre-1.5.14 room (no question_lang) → the full
+// 1000-question bank, unchanged behaviour.
+function asyncQuestionPool(lang) {
+  if (lang === 'en') return QUESTION_BANK.filter((q) => Boolean(q && q.en && q.en.question));
+  return QUESTION_BANK;
+}
+
 function formatAsyncCountdown(expiresAt, nowMs = Date.now()) {
   if (!expiresAt) return tr('بلا مهلة', 'No deadline');
   const remainMs = new Date(expiresAt).getTime() - nowMs;
@@ -760,6 +802,10 @@ async function sbJoinAsyncMatch(room) {
   if (!found.ok) return found;
   const match = found.match;
   if (!match) return { ok: false, reason: tr('لم نعثر على مباراة غير متزامنة في هذه الغرفة', 'No async match found in this room') };
+  // 206 (v1.5.14): deadline guard — never claim a seat on an expired or
+  // finished match. Reuses the :691 helper via isAsyncMatchExpired.
+  if (isAsyncMatchExpired(match) || match.status === 'expired') return { ok: false, reason: asyncExpiredMessage() };
+  if (match.status === 'finished') return { ok: false, reason: tr('هذه المباراة منتهية بالفعل', 'This match has already finished') };
   if (match.player1_id === supabaseUser.id) return { ok: true, match, alreadyHost: true };
   if (match.player2_id && match.player2_id !== supabaseUser.id) return { ok: false, reason: tr('هذه المباراة مكتملة بلاعبَين بالفعل', 'This match already has two players') };
   if (!match.player2_id) {
@@ -808,6 +854,20 @@ async function maybeCountAsyncMatchLocally(match, myResult, oppResult, forcedWin
   profile.totalCorrect += Number(myResult.correct_answers) || 0;
   profile.bestStreak = Math.max(profile.bestStreak, Number(myResult.best_streak) || 0);
   profile.xp += (Number(myResult.score) || 0) + (won ? 15 : 5);
+  // 221 (v1.5.14): league points ride the SAME mark_async_counted gate —
+  // this code runs only when the RPC returned true (first count for this
+  // account), so re-viewing a finished match can never re-award.
+  // awardLeaguePoints reads state.mode/correct/raceTotal for the win bonus,
+  // so lend it this round's numbers, then restore the caller's state.
+  {
+    const prevMode = state.mode;
+    const prevCorrect = state.correct;
+    const prevRaceTotal = state.raceTotal;
+    state.mode = 'async';
+    state.correct = Number(myResult.correct_answers) || 0;
+    state.raceTotal = total;
+    try { awardLeaguePoints({ won, tie: decision.winner === 'tie' }); } finally { state.mode = prevMode; state.correct = prevCorrect; state.raceTotal = prevRaceTotal; }
+  }
   saveProfile();
   recordDailyActivity({ raceCompleted: true, correctAdded: Number(myResult.correct_answers) || 0 });
   saveRaceHistory({ date: new Date().toISOString(), mode: 'async', score: Number(myResult.score) || 0, correct: Number(myResult.correct_answers) || 0, total, won });
@@ -848,6 +908,9 @@ async function sbSubmitAsyncResult() {
   if (!supabaseClient || !asyncMatch || !supabaseUser) return { ok: false, reason: tr('لا توجد مباراة غير متزامنة نشطة', 'No active async match') };
   const match = asyncMatch.match;
   const client = supabaseClient;
+  // 206 (v1.5.14): deadline guard on the in-memory match — a round that
+  // runs past the deadline must not submit at all.
+  if (isAsyncMatchExpired(match)) return { ok: false, reason: 'expired' };
   // جولة واحدة فقط لكل لاعب — فحص العميل أولاً، والقيد الفريد في قاعدة
   // البيانات هو الضمان النهائي (§4.2ج).
   const mine = await sbFetchAsyncResult(match.id, supabaseUser.id);
@@ -859,8 +922,11 @@ async function sbSubmitAsyncResult() {
   // status='playing', but a clear 'expired' outcome (routed to the
   // expired screen by finishAsyncRace) beats a raw RLS error. If this
   // re-read itself fails, proceed and let RLS decide.
-  const statusRow = await client.from('matches').select('status').eq('id', match.id).maybeSingle();
+  const statusRow = await client.from('matches').select('status,expires_at').eq('id', match.id).maybeSingle();
   if (statusRow.data && statusRow.data.status !== 'playing') return { ok: false, reason: 'expired' };
+  // 206 (v1.5.14): the status re-read above also carries the deadline —
+  // refuse a late submit even while status is still 'playing'.
+  if (statusRow.data && isAsyncMatchExpired(statusRow.data)) return { ok: false, reason: 'expired' };
   const answers = buildAsyncAnswers(state.questions, state.answers);
   const duration = Math.round(state.times.reduce((sum, t) => sum + t, 0));
   const row = { match_id: match.id, player_id: supabaseUser.id, score: state.playerScore, correct_answers: state.correct, wrong_answers: Math.max(0, state.raceTotal - state.correct), best_streak: state.streak, duration_seconds: duration, answers };
@@ -904,6 +970,15 @@ async function sbFetchMyAsyncMatches() {
   return { ok: true, matches: list.map((m) => ({ match: m, room: roomById[m.room_id] || null, myResult: myResultByMatch[m.id] || null })) };
 }
 
+// 206 (v1.5.14): lazy expiry used to update `matches` only, leaving the
+// room `waiting` forever. Every expiry path below also closes the room.
+// (The both-played path goes through sbFinalizeAsyncMatchIfComplete, which
+// already closes the room — so it is not repeated there.)
+async function sbMarkAsyncRoomFinished(client, roomId) {
+  if (!client || !roomId) return;
+  try { await client.from('rooms').update({ status: 'finished', finished_at: new Date().toISOString() }).eq('id', roomId); } catch (error) { /* best-effort */ }
+}
+
 async function sbExpireStaleAsyncMatches(entries) {
   const client = await getSupabaseClient();
   if (!client || !supabaseUser) return { expired: 0 };
@@ -932,7 +1007,7 @@ async function sbExpireStaleAsyncMatches(entries) {
     // لعبتُ وحدي: فوز بالانسحاب لي.
     if (mine && !oppResult) {
       const { data } = await client.from('matches').update({ status: 'expired', winner_id: supabaseUser.id }).eq('id', match.id).eq('status', 'playing').select().single();
-      if (data) { expired += 1; await maybeCountAsyncMatchLocally(data, mine, null, true); }
+      if (data) { expired += 1; await sbMarkAsyncRoomFinished(client, match.room_id); await maybeCountAsyncMatchLocally(data, mine, null, true); }
       continue;
     }
     // لم ألعب: إن كان عدّاد المرسلين ≥1 فلعب الخصم حتماً — العدّاد لا يزيد
@@ -946,12 +1021,12 @@ async function sbExpireStaleAsyncMatches(entries) {
     const submittedCount = Number(match.current_question_index) || 0;
     if (submittedCount >= 1 && otherId) {
       const { data } = await client.from('matches').update({ status: 'expired', winner_id: otherId }).eq('id', match.id).eq('status', 'playing').select().single();
-      if (data) expired += 1;
+      if (data) { expired += 1; await sbMarkAsyncRoomFinished(client, match.room_id); }
       continue;
     }
     // العدّاد 0 (أو بلا خصم أصلاً): لم يلعب أحد فتنتهي بصمت بلا فائز.
     const { data } = await client.from('matches').update({ status: 'expired', winner_id: null }).eq('id', match.id).eq('status', 'playing').select().single();
-    if (data) expired += 1;
+    if (data) { expired += 1; await sbMarkAsyncRoomFinished(client, match.room_id); }
   }
   return { expired };
 }
@@ -972,7 +1047,80 @@ async function refreshAsyncTurnBadge(force = false) {
 }
 
 // --- بدء الجولة وإنهاؤها ---
+// 208 (v1.5.14): «جاهز؟» ready screen. The race timer must never start
+// the moment a match opens — the player confirms, watches 3-2-1, and only
+// then does startRace run. Cancel returns to the match screen; closing the
+// modal any other way cancels too (the tick checks ui.modal.hidden).
+let asyncReadyResolve = null;
+let asyncReadyTimer = null;
+
+function finishAsyncReady(value) {
+  if (asyncReadyTimer) { window.clearInterval(asyncReadyTimer); asyncReadyTimer = null; }
+  const resolve = asyncReadyResolve;
+  asyncReadyResolve = null;
+  if (!ui.modal.hidden && document.getElementById('asyncReadyCount')) closeModal();
+  if (resolve) resolve(value);
+}
+
+function showAsyncReadyScreen({ match, room, opponentName, settings, questionCount, enShortfall }) {
+  return new Promise((resolve) => {
+    if (asyncReadyResolve) { const prev = asyncReadyResolve; asyncReadyResolve = null; prev(false); }
+    asyncReadyResolve = resolve;
+    let left = 3;
+    const shortfallHtml = enShortfall
+      ? `<p class="async-ready-note">⚠️ ${tr(`عدد الأسئلة المتاحة لهذه المباراة ${enShortfall.have} من ${enShortfall.wanted} — ستلعب ${enShortfall.have} أسئلة فقط (أسئلة بلا ترجمة إنجليزية بعد لا تدخل المباراة).`, `Only ${enShortfall.have} of ${enShortfall.wanted} questions are available for this match — you'll play ${enShortfall.have} (questions without an English translation yet are left out).`)}</p>`
+      : '';
+    openModal(
+      tr('🏁 جاهز؟', '🏁 Ready?'),
+      `<div class="async-ready">
+        <p>${tr('مباراتك ضد', 'Your match vs')} <b>${escapeHtml(opponentName)}</b></p>
+        <p>${roomSettingsLine(settings)} · ${questionCount} ${tr('أسئلة', 'questions')}</p>
+        <p class="async-countdown">⏰ ${tr('تنتهي المهلة بعد:', 'Deadline in:')} <b>${escapeHtml(formatAsyncCountdown(match.expires_at))}</b></p>
+        ${shortfallHtml}
+        <p class="async-ready-count" id="asyncReadyCount">3</p>
+        <p>${tr('يبدأ السباق عند انتهاء العدّ التنازلي — ركّز!', 'The race starts when the countdown ends — focus!')}</p>
+        <button type="button" class="primary-button" data-action="async-ready-now">▶ ${tr('ابدأ الآن', 'Start Now')}</button>
+        <button type="button" class="ghost-button" data-action="async-ready-cancel">${tr('إلغاء', 'Cancel')}</button>
+      </div>`,
+      'info',
+    );
+    ui.modalPrimary.textContent = tr('إلغاء', 'Cancel');
+    ui.modalPrimary.dataset.action = 'async-ready-cancel';
+    const tick = () => {
+      // Fix round (v1.5.14): cancel if the ready content itself is gone —
+      // another modal may have replaced it while this modal stayed open.
+      // The tick must never resolve true and close the top modal then.
+      if (ui.modal.hidden || !asyncReadyResolve || !document.getElementById('asyncReadyCount')) { finishAsyncReady(false); return; }
+      left -= 1;
+      if (left <= 0) { finishAsyncReady(true); return; }
+      const el = document.getElementById('asyncReadyCount');
+      if (el) el.textContent = String(left);
+    };
+    asyncReadyTimer = window.setInterval(tick, 1000);
+  });
+}
+
 async function startAsyncRace(room, match, opponentName, isHost) {
+  // 206 (v1.5.14): deadline guard — re-read status+deadline first: the
+  // match object passed in may be stale (from a list), and a round must
+  // never start on an expired match. A failed re-read falls back to the
+  // passed-in match; the submit-time guard + DB policy are the backstops.
+  try {
+    const guardClient = await getSupabaseClient();
+    if (guardClient) {
+      const { data: fresh } = await guardClient.from('matches').select('status,expires_at').eq('id', match.id).maybeSingle();
+      const row = fresh || match;
+      if (row.status !== 'playing' || isAsyncMatchExpired(row)) {
+        showToast(row.status === 'finished' ? asyncFinishedMessage() : asyncExpiredMessage());
+        openAsyncMatchScreen(fresh ? { ...match, status: fresh.status, expires_at: fresh.expires_at } : match, room);
+        return;
+      }
+    } else if (match.status !== 'playing' || isAsyncMatchExpired(match)) {
+      showToast(match.status === 'finished' ? asyncFinishedMessage() : asyncExpiredMessage());
+      openAsyncMatchScreen(match, room);
+      return;
+    }
+  } catch (error) { /* guard re-read failed — proceed, submit-time checks decide */ }
   // حارس جولة واحدة: إن أرسلت جولتك من قبل فلا تبدأ من جديد (§6.3).
   const existing = await sbFetchAsyncResult(match.id, supabaseUser.id);
   if (existing.ok && existing.result) {
@@ -982,8 +1130,19 @@ async function startAsyncRace(room, match, opponentName, isHost) {
   }
   asyncMatch = { room, match, isHost, opponentId: isHost ? match.player2_id : match.player1_id, opponentName, channel: null };
   const settings = roomRaceSettings(room);
-  const questions = seededPick(roomSeed(room.code), settings.count);
+  // 216 (v1.5.14 fix round): the pool comes from the MATCH language
+  // (roomRaceSettings → rooms.question_lang), so both players draw the
+  // identical set from the shared seed. EN match → en-carrying only;
+  // AR match (or a pre-1.5.14 room) → the full bank.
+  const questions = seededPick(roomSeed(room.code), settings.count, asyncQuestionPool(settings.lang));
   onlineEyebrowBase = tr(`⏳ مباراة غير متزامنة · ${roomSettingsLine(settings)}`, `⏳ Async Match · ${roomSettingsLine(settings)}`);
+  // 208 (v1.5.14): ready screen — the first-question timer starts only
+  // after the player confirms and the 3-2-1 countdown runs out.
+  const enShortfall = questions.length < settings.count
+    ? { wanted: settings.count, have: questions.length }
+    : null;
+  const ready = await showAsyncReadyScreen({ match, room, opponentName, settings, questionCount: questions.length, enShortfall });
+  if (!ready) { asyncMatch = null; openAsyncMatchScreen(match, room); return; }
   startRace(opponentName, 'async', questions, null, settings.seconds, null);
   showToast(tr(`⏳ مباراة غير متزامنة — ${roomSettingsLine(settings)} · أجب في النصف الأول من وقت السؤال لتحصل على 10 نقاط`, `⏳ Async Match — ${roomSettingsLine(settings)} · Answer in the first half to earn 10 pts`));
 }
@@ -1137,7 +1296,10 @@ async function openAsyncFinalScreen(match, room, myResult, oppResult) {
 async function openAsyncCompareScreen() {
   const ctx = asyncModalContext;
   if (!ctx || !ctx.myResult || !ctx.oppResult || !ctx.room) return;
-  const questions = seededPick(roomSeed(ctx.room.code), roomRaceSettings(ctx.room).count);
+  // 216 (v1.5.14 fix round): the comparison must re-derive the SAME set
+  // the race used — the pool of the MATCH language (rooms.question_lang),
+  // not the local UI language and not the full bank for an EN match.
+  const questions = seededPick(roomSeed(ctx.room.code), roomRaceSettings(ctx.room).count, asyncQuestionPool(roomRaceSettings(ctx.room).lang));
   const myAnswers = Array.isArray(ctx.myResult.answers) ? ctx.myResult.answers : [];
   const oppAnswers = Array.isArray(ctx.oppResult.answers) ? ctx.oppResult.answers : [];
   const byQ = (arr, i) => arr.find((a) => a && a.q === i);
@@ -1167,6 +1329,31 @@ async function openAsyncCompareScreen() {
   );
 }
 
+// 208 (v1.5.14): match-details screen for a match awaiting the player.
+// Shows opponent, settings, deadline and status — and nothing else the
+// player has not earned yet (the opponent's score stays hidden until the
+// player plays). One explicit «العب جولتك» button starts the round.
+async function openAsyncMatchDetailsScreen(match, room) {
+  const oppId = match.player1_id === supabaseUser.id ? match.player2_id : match.player1_id;
+  const oppName = oppId ? await sbDisplayName(oppId) : tr('لم ينضم أحد بعد', 'No one joined yet');
+  const settings = room ? roomRaceSettings(room) : { count: 10, seconds: 15, totalSeconds: null };
+  const hostPlayed = Number(match.current_question_index || 0) >= 1;
+  asyncModalContext = { match, room, myResult: null, oppResult: null, oppName };
+  openModal(
+    tr('⏳ تفاصيل المباراة', '⏳ Match Details'),
+    `<div class="async-waiting">
+      <p>${tr('مباراة غير متزامنة ضد', 'Async match vs')} <b>${escapeHtml(oppName)}</b></p>
+      <p>${tr('الإعدادات:', 'Settings:')} <b>${roomSettingsLine(settings)}</b></p>
+      <p class="async-countdown">⏰ ${tr('تنتهي المهلة بعد:', 'Deadline in:')} <b>${escapeHtml(formatAsyncCountdown(match.expires_at))}</b></p>
+      <p>${hostPlayed ? tr('✅ لعب المنشئ جولته — دورك الآن.', '✅ The host played their round — your turn now.') : tr('المنشئ لم يلعب جولته بعد — يمكنك أن تلعب قبله.', 'The host has not played yet — you can play first.')}</p>
+      <p>${tr('لا تظهر نتيجة الخصم قبل أن تلعب جولتك.', 'Your opponent’s score stays hidden until you play your round.')}</p>
+      <button type="button" class="primary-button" data-action="async-play-round">🎮 ${tr('العب جولتك', 'Play Your Round')}</button>
+      <button type="button" class="ghost-button" data-action="async-home">${tr('العودة للرئيسية', 'Back to Home')}</button>
+    </div>`,
+    'info',
+  );
+}
+
 // موجّه واحد: يقرأ الحالة الحالية ويعرض الشاشة المناسبة — دون قراءة نتيجة
 // الخصم قبل اللعب (يقرأ صف الخصم فقط بعد انتهاء المباراة أو بعد إرسالي).
 async function openAsyncMatchScreen(match, room) {
@@ -1189,9 +1376,9 @@ async function openAsyncMatchScreen(match, room) {
     return;
   }
   if (!myResult) {
-    const oppId = match.player1_id === supabaseUser.id ? match.player2_id : match.player1_id;
-    const oppName = oppId ? await sbDisplayName(oppId) : tr('صديق', 'Friend');
-    startAsyncRace(roomRow, match, oppName, match.player1_id === supabaseUser.id);
+    // 208 (v1.5.14): never auto-start — show the match details first; the
+    // player starts the round explicitly from there («العب جولتك»).
+    openAsyncMatchDetailsScreen(match, roomRow);
     return;
   }
   // لعبتُ والطرف الآخر لم يكمل بعد: إن اكتمل الطرفان دون حسم (عطل سابق)
@@ -1206,7 +1393,7 @@ async function openAsyncChoiceStep() {
   const choice = await openConfirm(
     tr('🚪 تحدَّ صديقاً على وقتك', '🚪 Challenge a Friend on Your Time'),
     tr('<p>أنشئ تحدياً غير متزامن برمز ورابط دعوة، أو انضم إلى تحدٍّ برمز. كل منكما يلعب جولته على وقته خلال 48 ساعة.</p>', '<p>Create an async challenge with a code & invite link, or join one with a code. Each of you plays your round on your own time within 48 hours.</p>'),
-    tr('إنشاء تحدٍّ', 'Create Challenge'),
+    tr('إنشاء تحدٍّ', '🚪 Challenge a Friend on Your Time'),
     tr('الانضمام برمز', 'Join with Code'),
   );
   return choice === true ? 'create' : choice === 'secondary' ? 'join' : null;
@@ -1290,6 +1477,9 @@ async function joinAsyncRoom(room) {
   const joined = await sbJoinAsyncMatch(room);
   if (!joined.ok) { openModal(tr('🚪 تعذّر الانضمام', '🚪 Join Failed'), `<p>${escapeHtml(joined.reason || '')}</p>`, 'info'); return; }
   const match = joined.match;
+  // 206 (v1.5.14): the match may have expired between the join and this
+  // screen — route to the expired screen instead of offering a round.
+  if (isAsyncMatchExpired(match) || match.status !== 'playing') { openAsyncMatchScreen(match, room); return; }
   const settings = roomRaceSettings(room);
   const hostName = await sbDisplayName(room.host_id);
   // هل لعب المنشئ جولته؟ من عدّاد المرسلين — دون قراءة نتيجته (§6.3).
@@ -1610,7 +1800,6 @@ const EN_BASE_TRANSLATIONS = {
   9: { question: 'Which month do Muslims fast as an obligation?', options: ['Muharram', 'Ramadan', 'Shawwal', 'Dhul-Qi\'dah'], explanation: 'Fasting the month of Ramadan is the fourth pillar of Islam.' },
   10: { question: 'Friday (Jumu\'ah) prayer is performed in congregation on Friday.', options: ['True', 'False'], explanation: 'Jumu\'ah prayer is an obligatory congregational prayer on Friday.' },
   11: { question: 'Which act of worship is generally preceded by ritual purification (Taharah/Wudu)?', options: ['Hajj', 'Fasting', 'Prayer (Salah)', 'Charity'], explanation: 'Ritual purity (Wudu) is a condition for the validity of prayer.' },
-  12: { question: 'What is the fourth pillar of Islam in the famous hadith?', options: ['Giving Zakah', 'Fasting Ramadan', 'Pilgrimage (Hajj)', 'Establishing Prayer'], explanation: 'In the hadith of Ibn Umar: testimony, prayer, Zakah, fasting Ramadan, and Hajj.' },
   13: { question: 'Where did the first revelation descend upon Prophet Muhammad ﷺ?', options: ['In Cave Thawr', 'In Cave Hira', 'In Quba Mosque', 'On Mount Arafat'], explanation: 'The first revelation came to the Prophet ﷺ in Cave Hira on Jabal an-Nur.' },
   14: { question: 'What was the first word revealed from the revelation?', options: ['Say (Qul)', 'Read (Iqra\')', 'Glorify (Sabbih)', 'Seek forgiveness'], explanation: 'The first word revealed was "Iqra\'" (Read) from Surah Al-Alaq.' },
   15: { question: 'In which city was Prophet Muhammad ﷺ born?', options: ['Al-Madinah al-Munawwarah', 'Ta\'if', 'Makkah al-Mukarramah', 'Jerusalem'], explanation: 'Prophet Muhammad ﷺ was born in Makkah al-Mukarramah.' },
@@ -2163,7 +2352,7 @@ function applyLanguageToDOM() {
   }
   const verFooter = document.getElementById('appVersionFooter');
   if (verFooter) {
-    verFooter.textContent = tr('سباق المعلومات · v1.5.13', 'Knowledge Race · v1.5.13');
+    verFooter.textContent = tr('سباق المعلومات · v1.5.14', 'Knowledge Race · v1.5.14');
   }
   updateHomeStats();
   applyKidsMode();
@@ -4118,7 +4307,6 @@ function startRace(opponentName = 'سراج', mode = 'training', sharedQuestions
   const filteredSource = categoryFilter ? baseSource.filter((q) => q.category === categoryFilter) : baseSource;
   const effectiveSource = filteredSource.length >= 10 ? filteredSource : baseSource;
   const pool = isEn() ? effectiveSource.filter((q) => Boolean(q.en && q.en.question)) : [...effectiveSource];
-  const fallbackPool = effectiveSource.filter((q) => !pool.includes(q));
   if (!categoryFilter) {
     for (const category of categories) {
       const candidates = pool.filter((question) => question.category === category);
@@ -4132,11 +4320,23 @@ function startRace(opponentName = 'سراج', mode = 'training', sharedQuestions
   while (picked.length < 10 && pool.length) {
     picked.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
   }
-  while (picked.length < 10 && fallbackPool.length) {
-    picked.push(fallbackPool.splice(Math.floor(Math.random() * fallbackPool.length), 1)[0]);
+  // 216 (v1.5.14): NO silent Arabic backfill in EN mode. The old
+  // fallback loop filled a short EN race with untranslated questions
+  // without telling the player. Now the race is simply shorter, the total
+  // stays honest, and the existing in-race translation notice (see
+  // renderQuestionContent) tells the player on the first question.
+  // (In AR mode pool IS the full source, so nothing changes there.)
+  state.enShortfall = null;
+  if (isEn() && picked.length < 10) state.enShortfall = { wanted: 10, have: picked.length };
+  if (!picked.length && !sharedQuestions) {
+    showToast(tr('لا توجد أسئلة إنجليزية متاحة في هذا النمط بعد — جرّب نمطاً آخر أو بدّل إلى العربية.', 'No English questions are available in this mode yet — try another mode or switch to Arabic.'));
+    return;
   }
   state.questions = shuffle(picked);
-  if (sharedQuestions && sharedQuestions.length) { state.questions = [...sharedQuestions]; state.raceTotal = state.questions.length; }
+  if (sharedQuestions && sharedQuestions.length) { state.questions = [...sharedQuestions]; state.raceTotal = state.questions.length; state.enShortfall = null; }
+  // Keep the total honest when the EN pool ran out (finishRace, progress
+  // and the perfect-race check all read raceTotal, not questions.length).
+  if (isEn() && !sharedQuestions && state.questions.length < state.raceTotal) state.raceTotal = state.questions.length;
   resetRaceState();
   const shownOpp = displayOpponent(opponentName);
   if (ui.opponentName) ui.opponentName.textContent = shownOpp;
@@ -4241,8 +4441,15 @@ function renderQuestionContent(question) {
   ui.questionType.textContent = isEn() ? (TYPE_EN[question.type] || 'Multiple Choice') : (TYPE_LABELS[question.type] || 'اختيار من متعدد');
 
   if (ui.questionTranslationNotice) {
+    // 216 (v1.5.14): the same notice slot also carries the short-race
+    // honesty — on the first question only, when the EN pool ran out in
+    // startRace (no second notice UI anywhere).
+    const shortfall = isEn() && state.enShortfall && state.index === 0 ? state.enShortfall : null;
     if (isEn() && !enData) {
       ui.questionTranslationNotice.textContent = 'Notice: This question is not yet translated and appears in Arabic — it will be translated later. · ملاحظة: هذا السؤال بالعربية وسيُترجم لاحقاً.';
+      ui.questionTranslationNotice.hidden = false;
+    } else if (shortfall) {
+      ui.questionTranslationNotice.textContent = `Notice: Only ${shortfall.have} of ${shortfall.wanted} questions are available in English — playing ${shortfall.have}. More translations are coming. · ملاحظة: الأسئلة المتاحة بالإنجليزية ${shortfall.have} من ${shortfall.wanted} فقط — ستلعب ${shortfall.have} أسئلة، والمزيد من الترجمات قادم.`;
       ui.questionTranslationNotice.hidden = false;
     } else {
       ui.questionTranslationNotice.hidden = true;
@@ -5768,7 +5975,7 @@ function openProfile() {
   `;
   openModal(
     tr('👤 ملف اللاعب واللغة', '👤 Player Profile & Settings'),
-    `<div class="profile-sheet">${statusBadge}<p><b>${escapeHtml(displayProfileName())}</b> · ${tr('اللقب', 'Title')}: ${title} · ${tr('المستوى', 'Level')} ${level}</p>${kpiGrid}${enCounterBox}${avatarPicker}${companionPicker}${leagueBox}<div class="ach-grid">${ach}</div><div class="update-section" id="updateSection"><h3>${tr('🔄 التحديثات', '🔄 Updates')}</h3><p>${tr('الإصدار الحالي', 'Current version')}: <b>v1.5.13</b></p><p class="update-status" id="updateStatus"></p><button type="button" class="ghost-button" data-action="check-update">${tr('التحقق من وجود تحديث', 'Check for updates')}</button></div><div class="profile-actions">${accountBtn}<button type="button" class="ghost-button" data-action="edit-name">${tr('تعديل الاسم', 'Edit Name')}</button><button type="button" class="ghost-button" data-action="enable-notifications">${tr('تفعيل الإشعارات', 'Enable Notifications')}</button><button type="button" class="ghost-button" data-action="open-our-apps">${tr('📱 تطبيقاتنا', '📱 Our Apps')}</button></div><p class="app-version-footer"><small>${tr('الإصدار v1.5.13', 'Version v1.5.13')}</small></p></div>`,
+    `<div class="profile-sheet">${statusBadge}<p><b>${escapeHtml(displayProfileName())}</b> · ${tr('اللقب', 'Title')}: ${title} · ${tr('المستوى', 'Level')} ${level}</p>${kpiGrid}${enCounterBox}${avatarPicker}${companionPicker}${leagueBox}<div class="ach-grid">${ach}</div><div class="update-section" id="updateSection"><h3>${tr('🔄 التحديثات', '🔄 Updates')}</h3><p>${tr('الإصدار الحالي', 'Current version')}: <b>v1.5.14</b></p><p class="update-status" id="updateStatus"></p><button type="button" class="ghost-button" data-action="check-update">${tr('التحقق من وجود تحديث', 'Check for updates')}</button></div><div class="profile-actions">${accountBtn}<button type="button" class="ghost-button" data-action="edit-name">${tr('تعديل الاسم', 'Edit Name')}</button><button type="button" class="ghost-button" data-action="enable-notifications">${tr('تفعيل الإشعارات', 'Enable Notifications')}</button><button type="button" class="ghost-button" data-action="open-our-apps">${tr('📱 تطبيقاتنا', '📱 Our Apps')}</button></div><p class="app-version-footer"><small>${tr('الإصدار v1.5.14', 'Version v1.5.14')}</small></p></div>`,
     'info',
   );
 }
@@ -6025,6 +6232,12 @@ function bindEvents() {
       else if (action === 'async-compare') openAsyncCompareScreen();
       else if (action === 'async-new-challenge') { closeModal(); openAsync(); }
       else if (action === 'async-home') { closeModal(); showScreen('home'); }
+      else if (action === 'async-play-round') {
+        const ctx = asyncModalContext;
+        if (ctx && ctx.match) { closeModal(); startAsyncRace(ctx.room, ctx.match, ctx.oppName || tr('صديق', 'Friend'), ctx.match.player1_id === supabaseUser.id); }
+      }
+      else if (action === 'async-ready-now') finishAsyncReady(true);
+      else if (action === 'async-ready-cancel') finishAsyncReady(false);
       else if (action === 'start-tournament') startTournament();
       else if (action === 'start-daily') startDaily();
       else if (action === 'home') { clearRoundTimers(); showScreen('home'); }
