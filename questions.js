@@ -1112,4 +1112,3 @@ for (const q of window.EXTRA_QUESTIONS) {
     q.en = EN_EXTRA_TRANSLATIONS[q.id];
   }
 }
-  274: {"question": "How many rak'ahs are in the Friday (Jumu'ah) prayer?", "options": ["1 rak'ah", "2 rak'ahs", "3 rak'ahs", "4 rak'ahs"], "explanation": 
