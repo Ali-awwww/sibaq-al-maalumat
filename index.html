@@ -321,7 +321,7 @@
             <button type="button" class="ghost-button" data-action="open-sources" data-i18n="usedSources">المصادر المستخدمة</button>
           </div>
 
-          <footer class="app-version-footer" id="appVersionFooter">سباق المعلومات · v1.5.10</footer>
+          <footer class="app-version-footer" id="appVersionFooter">سباق المعلومات · v1.5.11</footer>
         </section>
 
         <section class="screen campaign-screen" id="campaignScreen" hidden aria-labelledby="campaignTitle">
@@ -514,7 +514,10 @@
           <article class="question-card glass-card" id="questionCard">
             <div class="question-top">
               <span class="question-type" id="questionType">اختيار من متعدد</span>
-              <button type="button" class="source-button" data-action="show-question-source" data-i18n="sourceBtn">المصدر</button>
+              <span class="question-top-actions">
+                <button type="button" class="report-button" data-action="report-question" data-i18n="reportBtn">⚑ أبلغ عن خطأ</button>
+                <button type="button" class="source-button" data-action="show-question-source" data-i18n="sourceBtn">المصدر</button>
+              </span>
             </div>
             <div class="translation-notice" id="questionTranslationNotice" hidden></div>
             <h2 id="questionText"></h2>

@@ -1,4 +1,4 @@
-# إصدار v1.5.10: بناء APK أندرويد موقّع + حزمة الويب، ونشرهما في Release.
+# إصدار v1.5.11: بناء APK أندرويد موقّع + حزمة الويب، ونشرهما في Release.
 # يُشغَّل يدوياً؛ يبني الويب (dist) ثم يزامن Capacitor ويبني APK الإصدار
 # موقّعاً بالـ keystore الجديد (من الأسرار)، ويتحقق من سلامة keystore
 # (SHA-256 للملف) ومن بصمة شهادة APK قبل النشر.
@@ -14,11 +14,11 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
-          node-version: '20'
-      - uses: actions/setup-java@v4
+          node-version: '24'
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -74,23 +74,23 @@ jobs:
       - name: حزم نسخة الويب وتجهيز المرفقات
         run: |
           cd dist
-          zip -r ../sibaq-al-maalumat-web-v1.5.10.zip .
+          zip -r ../sibaq-al-maalumat-web-v1.5.11.zip .
           cd ..
-          cp android/app/build/outputs/apk/release/app-release.apk sibaq-al-maalumat-v1.5.10.apk
-          ls -lh sibaq-al-maalumat-v1.5.10.apk sibaq-al-maalumat-web-v1.5.10.zip
-      - name: نشر Release v1.5.10
+          cp android/app/build/outputs/apk/release/app-release.apk sibaq-al-maalumat-v1.5.11.apk
+          ls -lh sibaq-al-maalumat-v1.5.11.apk sibaq-al-maalumat-web-v1.5.11.zip
+      - name: نشر Release v1.5.11
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > release-notes.txt <<'EOF'
-          تحديث سباق المعلومات إلى v1.5.10:
-          - توثيق مصادر الأسئلة: استُبدل 193 مصدراً غامضاً في بنك الأسئلة الموسعة بمصادر محددة قابلة للتحقق (كتاب + رقم حديث أو آية)، فلم يبقَ أي مصدر غامض تماماً في الأسئلة الموسعة؛ وطُوِّر مصدر شبه محدد واحد إضافي (السؤال 60).
-          - إزالة التداخل: أُعيدت صياغة 12 سؤالاً كانت تختبر القضية نفسها التي يختبرها سؤال صح/خطأ آخر، لتختبر كل منها معلومة مختلفة تماماً (منها السؤال 125 حول تحرير القدس سنة 583هـ).
+          تحديث سباق المعلومات إلى v1.5.11:
+          - زر جديد «أبلغ عن خطأ» داخل شاشة اللعب بجانب زر المصدر: يفتح حواراً صغيراً تختار فيه سبب البلاغ (سؤال فارغ / إجابة خاطئة / صياغة مبهمة / أخرى) مع ملاحظة قصيرة اختيارية، ويُرسل البلاغ لمراجعة فريق اللعبة. وإن كنت دون اتصال، يُحفظ البلاغ في جهازك ويُرسل تلقائياً عند عودة الإنترنت — لا يضيع أي بلاغ.
+          - توثيق مصدر السؤال 365: أصبح «صحيح الترغيب والترهيب 461» بدلاً من «الطبراني في الكبير» بلا رقم، مع تصحيح نص الحديث في الشرح إلى لفظه الموثّق.
+          - إصلاح تحذيرات سير العمل: ترقية إجراءات GitHub إلى Node 24 ‏(actions/checkout@v5 وactions/setup-node@v5 وactions/setup-java@v5)‏.
           - بنك الأسئلة ما زال 1000 سؤال فريد (35 سؤالاً أساسياً + 965 سؤالاً موسعاً، إضافة إلى 20 سؤال حفظ)، بلا إضافة أو حذف لأي سؤال.
-          - الحفاظ الكامل على كل مميزات الإصدار السابق، بما فيها غرف الأصدقاء والرابط العميق sibaqalmaalumat://?room=CODE وبنك الأسئلة (1000 سؤال) وبقاء تسجيل الدخول بـ Google داخل تطبيق أندرويد.
           EOF
-          gh release create v1.5.10 \
-            --title "سباق المعلومات v1.5.10" \
+          gh release create v1.5.11 \
+            --title "سباق المعلومات v1.5.11" \
             --notes-file release-notes.txt \
-            sibaq-al-maalumat-v1.5.10.apk sibaq-al-maalumat-web-v1.5.10.zip
+            sibaq-al-maalumat-v1.5.11.apk sibaq-al-maalumat-web-v1.5.11.zip
             

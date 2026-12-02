@@ -1093,6 +1093,7 @@ const I18N = {
     opponentRole: 'الخصم',
     youLabel: 'أنت',
     sourceBtn: 'المصدر',
+    reportBtn: '⚑ أبلغ عن خطأ',
     correctAnswerLabel: 'الإجابة الصحيحة',
     explanationLabel: 'الشرح',
     sourceLabel: 'المصدر',
@@ -1189,6 +1190,7 @@ const I18N = {
     opponentRole: 'Opponent',
     youLabel: 'You',
     sourceBtn: 'Source',
+    reportBtn: '⚑ Report an Error',
     correctAnswerLabel: 'Correct Answer',
     explanationLabel: 'Explanation',
     sourceLabel: 'Source',
@@ -1346,7 +1348,7 @@ function applyLanguageToDOM() {
   }
   const verFooter = document.getElementById('appVersionFooter');
   if (verFooter) {
-    verFooter.textContent = tr('سباق المعلومات · v1.5.10', 'Knowledge Race · v1.5.10');
+    verFooter.textContent = tr('سباق المعلومات · v1.5.11', 'Knowledge Race · v1.5.11');
   }
   updateHomeStats();
   applyKidsMode();
@@ -4470,6 +4472,142 @@ function showQuestionSource() {
   );
 }
 
+// ===== الإبلاغ عن خطأ في السؤال (v1.5.11) =====
+// زر «أبلغ عن خطأ» داخل شاشة اللعب يفتح حواراً صغيراً بأسباب جاهزة وملاحظة
+// اختيارية، ويُرسل البلاغ إلى جدول question_reports في Supabase.
+// دون اتصال: لا يُحذف البلاغ بصمت — يُحفظ في localStorage ويُرسل تلقائياً
+// عند عودة الإنترنت (مستمع 'online' + محاولة عند كل إقلاع).
+const QUESTION_REPORT_REASONS = [
+  { id: 'empty', ar: 'سؤال فارغ', en: 'Empty question' },
+  { id: 'wrong_answer', ar: 'إجابة خاطئة', en: 'Wrong answer' },
+  { id: 'unclear', ar: 'صياغة مبهمة', en: 'Unclear wording' },
+  { id: 'other', ar: 'أخرى', en: 'Other' },
+];
+const PENDING_QUESTION_REPORTS_KEY = 'sibaq-pending-question-reports-v1';
+
+function getPendingQuestionReports() {
+  try {
+    const raw = localStorage.getItem(PENDING_QUESTION_REPORTS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((r) => r && typeof r.questionId === 'number' && typeof r.reason === 'string')
+      : [];
+  } catch (error) {
+    return [];
+  }
+}
+
+function savePendingQuestionReports(list) {
+  try {
+    localStorage.setItem(PENDING_QUESTION_REPORTS_KEY, JSON.stringify(list));
+  } catch (error) { /* مساحة التخزين ممتلئة — يُعاد البلاغ لاحقاً من الذاكرة فقط */ }
+}
+
+function queueQuestionReport(report) {
+  const list = getPendingQuestionReports();
+  list.push(report);
+  savePendingQuestionReports(list);
+}
+
+async function sendQuestionReport(report) {
+  const client = await getSupabaseClient();
+  if (!client) return false;
+  const reporterId = supabaseUser && supabaseUser.id ? supabaseUser.id : null;
+  try {
+    const { error } = await client.from('question_reports').insert({
+      question_id: report.questionId,
+      reason: report.reason,
+      note: report.note || null,
+      reporter_id: reporterId,
+    });
+    if (error) {
+      console.warn('تعذّر إرسال بلاغ السؤال', error);
+      return false;
+    }
+    return true;
+  } catch (error) {
+    console.warn('تعذّر إرسال بلاغ السؤال', error);
+    return false;
+  }
+}
+
+async function flushPendingQuestionReports() {
+  if (!isAppOnline()) return;
+  const pending = getPendingQuestionReports();
+  if (!pending.length) return;
+  const remaining = [];
+  for (const report of pending) {
+    const sent = await sendQuestionReport(report);
+    if (!sent) remaining.push(report);
+  }
+  savePendingQuestionReports(remaining);
+  const sentCount = pending.length - remaining.length;
+  if (sentCount > 0) {
+    showToast(tr(`أُرسل ${sentCount} من بلاغاتك المعلّقة ✓`, `Sent ${sentCount} of your pending reports ✓`));
+  }
+}
+
+async function submitQuestionReport(questionId, reason, note) {
+  const report = {
+    questionId,
+    reason,
+    note: (note || '').trim().slice(0, 500),
+    createdAt: new Date().toISOString(),
+  };
+  if (!isAppOnline()) {
+    queueQuestionReport(report);
+    showToast(tr('لا يوجد اتصال — حُفظ بلاغك وسيُرسل تلقائياً عند عودة الإنترنت', 'No connection — your report was saved and will be sent automatically when you are back online'));
+    return;
+  }
+  const sent = await sendQuestionReport(report);
+  if (sent) {
+    showToast(tr('شكراً! وصل بلاغك وسنراجع السؤال', 'Thank you! Your report was received and the question will be reviewed'));
+  } else {
+    queueQuestionReport(report);
+    showToast(tr('تعذّر الإرسال الآن — حُفظ بلاغك وسيُرسل تلقائياً عند عودة الإنترنت', 'Could not send right now — your report was saved and will be sent automatically when you are back online'));
+  }
+}
+
+function openQuestionReport() {
+  const question = state.currentQuestion;
+  if (!question) return;
+  // كما في openPrompt: أنهِ أي وعد معلّق سابق بالإلغاء قبل استبداله.
+  if (confirmResolver) { const prev = confirmResolver; confirmResolver = null; prev(false); }
+  confirmResolver = (confirmed) => {
+    if (confirmed !== true) return;
+    const checked = document.querySelector('input[name="reportReason"]:checked');
+    const noteEl = document.getElementById('reportNoteInput');
+    submitQuestionReport(question.id, checked ? checked.value : 'other', noteEl ? noteEl.value : '');
+  };
+  const reasonsHtml = QUESTION_REPORT_REASONS.map((r, idx) => `
+    <label class="report-reason">
+      <input type="radio" name="reportReason" value="${r.id}"${idx === 0 ? ' checked' : ''} />
+      <span>${tr(r.ar, r.en)}</span>
+    </label>`).join('');
+  openModal(
+    tr('أبلغ عن خطأ في السؤال', 'Report a Question Error'),
+    `<div class="report-form" dir="rtl">
+      <p class="report-question-preview">${escapeHtml(question.question)}</p>
+      <div class="report-reasons">${reasonsHtml}</div>
+      <textarea id="reportNoteInput" class="report-note" rows="2" maxlength="500" placeholder="${escapeHtml(tr('ملاحظة قصيرة (اختياري) — مثال: الإجابة الصحيحة هي…', 'Short note (optional) — e.g. the correct answer is…'))}"></textarea>
+      <p class="report-hint">${tr('يُرسل البلاغ لمراجعة فريق اللعبة. إن كنت دون اتصال، يُحفظ ويُرسل تلقائياً عند عودة الإنترنت.', 'Your report goes to the game team for review. If you are offline, it is saved and sent automatically when you are back online.')}</p>
+    </div>`,
+    'info',
+  );
+  ui.modalPrimary.textContent = tr('إرسال البلاغ', 'Send Report');
+  ui.modalPrimary.dataset.action = 'confirm-primary';
+  let secondary = ui.modal.querySelector('.modal-secondary');
+  if (!secondary) {
+    secondary = document.createElement('button');
+    secondary.type = 'button';
+    secondary.className = 'ghost-button modal-secondary';
+    secondary.dataset.action = 'confirm-secondary';
+    ui.modal.querySelector('.modal-card').appendChild(secondary);
+  }
+  secondary.textContent = tr('إلغاء', 'Cancel');
+  secondary.hidden = false;
+}
+
 async function openOnlineQuick() {
   if (!isAppOnline()) {
     showOfflineRequiredMessage();
@@ -4781,7 +4919,7 @@ function openProfile() {
   `;
   openModal(
     tr('👤 ملف اللاعب واللغة', '👤 Player Profile & Settings'),
-    `<div class="profile-sheet">${statusBadge}<p><b>${escapeHtml(displayProfileName())}</b> · ${tr('اللقب', 'Title')}: ${title} · ${tr('المستوى', 'Level')} ${level}</p>${kpiGrid}${enCounterBox}${avatarPicker}${companionPicker}${leagueBox}<div class="ach-grid">${ach}</div><div class="update-section" id="updateSection"><h3>${tr('🔄 التحديثات', '🔄 Updates')}</h3><p>${tr('الإصدار الحالي', 'Current version')}: <b>v1.5.10</b></p><p class="update-status" id="updateStatus"></p><button type="button" class="ghost-button" data-action="check-update">${tr('التحقق من وجود تحديث', 'Check for updates')}</button></div><div class="profile-actions">${accountBtn}<button type="button" class="ghost-button" data-action="edit-name">${tr('تعديل الاسم', 'Edit Name')}</button><button type="button" class="ghost-button" data-action="enable-notifications">${tr('تفعيل الإشعارات', 'Enable Notifications')}</button><button type="button" class="ghost-button" data-action="open-our-apps">${tr('📱 تطبيقاتنا', '📱 Our Apps')}</button></div><p class="app-version-footer"><small>${tr('الإصدار v1.5.10', 'Version v1.5.10')}</small></p></div>`,
+    `<div class="profile-sheet">${statusBadge}<p><b>${escapeHtml(displayProfileName())}</b> · ${tr('اللقب', 'Title')}: ${title} · ${tr('المستوى', 'Level')} ${level}</p>${kpiGrid}${enCounterBox}${avatarPicker}${companionPicker}${leagueBox}<div class="ach-grid">${ach}</div><div class="update-section" id="updateSection"><h3>${tr('🔄 التحديثات', '🔄 Updates')}</h3><p>${tr('الإصدار الحالي', 'Current version')}: <b>v1.5.11</b></p><p class="update-status" id="updateStatus"></p><button type="button" class="ghost-button" data-action="check-update">${tr('التحقق من وجود تحديث', 'Check for updates')}</button></div><div class="profile-actions">${accountBtn}<button type="button" class="ghost-button" data-action="edit-name">${tr('تعديل الاسم', 'Edit Name')}</button><button type="button" class="ghost-button" data-action="enable-notifications">${tr('تفعيل الإشعارات', 'Enable Notifications')}</button><button type="button" class="ghost-button" data-action="open-our-apps">${tr('📱 تطبيقاتنا', '📱 Our Apps')}</button></div><p class="app-version-footer"><small>${tr('الإصدار v1.5.11', 'Version v1.5.11')}</small></p></div>`,
     'info',
   );
 }
@@ -5036,6 +5174,7 @@ function bindEvents() {
       else if (action === 'how-to-play') openHowToPlay();
       else if (action === 'open-sources') openSources(); else if (action === 'open-our-apps') openOurApps();
       else if (action === 'show-question-source') showQuestionSource();
+      else if (action === 'report-question') openQuestionReport();
       else if (action === 'close-modal') closeModal();
       else if (action === 'confirm-primary') closeModal(true);
       else if (action === 'confirm-secondary') closeModal('secondary');
@@ -5105,6 +5244,7 @@ function bindEvents() {
   window.addEventListener('online', () => {
     updateConnectionStatus();
     mergeRemoteQuestions();
+    flushPendingQuestionReports();
     showToast(tr('عاد الاتصال بالإنترنت ✓', 'Back online ✓'));
   });
   window.addEventListener('offline', () => {
@@ -5131,6 +5271,7 @@ function boot() {
   }
   refreshSupabaseSession();
   mergeRemoteQuestions();
+  flushPendingQuestionReports();
   const savedTheme = localStorage.getItem('sibaq-theme');
   const initialTheme = savedTheme === 'light' ? 'light' : 'dark';
   ui.shell.dataset.theme = initialTheme;
