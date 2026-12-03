@@ -1189,6 +1189,21 @@ svg {
   box-shadow: 0 14px 36px rgba(14, 62, 43, 0.16);
 }
 
+/* ===== Fareem 9/3 (v1.5.15) — hide the fixed bottom nav while the race
+   screen is active: the dock (y 926–986 at 1920×998) covers the
+   «next question» button at the bottom of a tall explanation card, and the
+   race screen has its own quit button. Do NOT touch the nav z-index/position. */
+.app-shell:has(#raceScreen:not([hidden])) .bottom-nav {
+  display: none;
+}
+
+/* scroll-margin the scrollIntoView in showAnswerExplanationCard relies on
+   (same 112px value as features.css:526; duplicated here so the fix does
+   not depend on features.css being packaged). */
+.explanation-card {
+  scroll-margin-bottom: 112px;
+}
+
 .nav-item {
   flex: 1;
   height: 46px;
@@ -2942,6 +2957,20 @@ svg {
 .async-match-meta { font-size: 0.8rem; color: var(--muted); }
 .async-remain { font-size: 0.8rem; font-weight: 700; color: var(--muted); }
 .async-match-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* 212 (v1.5.15): finished section collapsed by default + show-more. */
+.async-done summary {
+  cursor: pointer;
+  list-style-position: inside;
+}
+.async-done-more {
+  margin-top: 8px;
+}
+.async-list-note {
+  margin: 6px 0 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
 
 /* شاشتا الانتظار والنتيجة النهائية (§2.5/§2.6). */
 .async-waiting,
