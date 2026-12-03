@@ -2959,3 +2959,8 @@ svg {
 .async-cmp-right { color: #4ade80; font-weight: 700; }
 .async-cmp-wrong { color: #f87171; font-weight: 700; }
 .async-cmp-none { color: var(--muted); }
+
+/* شاشة «جاهز؟» والعدّ التنازلي 3-2-1 (البند 208، v1.5.14). */
+.async-ready { display: grid; gap: 12px; text-align: start; }
+.async-ready-count { margin: 4px 0; font-size: 3rem; font-weight: 900; text-align: center; line-height: 1; }
+.async-ready-note { font-size: 0.85rem; }
