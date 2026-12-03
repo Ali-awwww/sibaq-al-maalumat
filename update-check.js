@@ -7,7 +7,7 @@
   // الإصدار الحالي للتطبيق.
   // ملاحظة: ارفع هذا الثابت مع كل إصدار جديد، ومعه package.json وversionName في android/app/build.gradle.
   // التطبيق لا يستخدم App.getInfo() من @capacitor/app، لذلك يُقرأ الإصدار الحالي من هذا الثابت.
-  var CURRENT_VERSION = '1.5.15';
+  var CURRENT_VERSION = '1.5.16';
 
   var API_URL = 'https://apps-showcase.pages.dev/api/latest';
   var REPO = 'sibaq-al-maalumat';
@@ -164,13 +164,16 @@
   }
 
   // الفحص التلقائي: مرة واحدة في اليوم كحد أقصى.
+  // 215 (v1.5.16): يُكتب KEY_LAST_CHECK بعد نجاح الجلب فقط — كما في
+  // الفحص اليدوي أدناه. الكتابة قبله كانت تستهلك اليوم عند الفشل
+  // (بلا إنترنت مثلاً) فيُؤجَّل الفحص التالي إلى الغد.
   async function maybeCheckForUpdate() {
     try {
       var today = todayString();
       if (safeGet(KEY_LAST_CHECK) === today) return;
-      safeSet(KEY_LAST_CHECK, today);
       var info = await fetchLatestInfo();
       if (!info) return;
+      safeSet(KEY_LAST_CHECK, today);
       if (compareVersions(info.version, CURRENT_VERSION) <= 0) return;
       if (safeGet(KEY_DISMISSED) === today + '|' + info.version) return;
       showUpdateCard(info);
