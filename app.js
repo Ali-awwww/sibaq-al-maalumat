@@ -533,30 +533,51 @@ function seededPick(seed, count, source) {
   return picked;
 }
 
+// 220 (v1.5.16): a room-code collision is a Postgres unique violation
+// (23505 / «duplicate key»). The caller retries with a fresh code
+// instead of surfacing the raw DB error.
+function isRoomCodeUniqueViolation(error) {
+  if (!error) return false;
+  if (error.code === '23505') return true;
+  return /duplicate key|unique constraint|violates unique/i.test(error.message || '');
+}
+
 async function sbCreateRoom(mode, settings, langOverride) {
   const client = await getSupabaseClient();
   if (!client || !supabaseUser) return { ok: false, reason: tr('سجّل الدخول بـ Google أولاً', 'Sign in with Google first') };
-  const code = genRoomCode();
   const clean = settings ? roomRaceSettings({ question_count: settings.count, question_seconds: settings.seconds, match_seconds: settings.totalSeconds }) : { count: 10, seconds: 15, totalSeconds: null };
   // 209 (v1.5.15): a rematch may pin the old match's language
   // (langOverride 'en'/'ar'); otherwise the creator's UI language,
   // exactly as before.
   const lang = (langOverride === 'en' || langOverride === 'ar') ? langOverride : (isEn() ? 'en' : 'ar');
-  const row = { code, host_id: supabaseUser.id, status: 'waiting', mode, max_players: 2, question_count: clean.count, question_seconds: clean.seconds, match_seconds: clean.totalSeconds, question_lang: lang };
-  const { data, error } = await client.from('rooms').insert(row).select().single();
-  if (error) {
-    // NEVER silently create a default room when the settings insert fails:
-    // a room with defaults looks exactly like "the settings don't apply"
-    // (the old silent-default bug). Surface the failure so the host retries instead of
-    // playing a 10-question race they did not ask for. A missing-column
-    // error means the room-settings migration was not applied to the project yet.
-    console.warn('تعذّر إنشاء الغرفة بإعداداتها — لم تُنشأ أي غرفة', error);
-    if (/question_count|question_seconds|match_seconds|question_lang/.test(error.message || '')) {
-      return { ok: false, reason: tr('تعذّر حفظ إعدادات الغرفة — أعمدة الإعدادات غير موجودة في قاعدة البيانات بعد. حدّث قاعدة البيانات ثم أعد المحاولة.', 'Could not save the room settings — the settings columns are not in the database yet. Update the database and try again.') };
-    }
-    return { ok: false, reason: error.message };
+  // 220 (v1.5.16): retry with a fresh 6-char code on unique-violation —
+  // a collision gets another code, not a raw DB error. Any other failure
+  // is reported at once (a retry cannot fix a missing column).
+  let lastError = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const code = genRoomCode();
+    const row = { code, host_id: supabaseUser.id, status: 'waiting', mode, max_players: 2, question_count: clean.count, question_seconds: clean.seconds, match_seconds: clean.totalSeconds, question_lang: lang };
+    const { data, error } = await client.from('rooms').insert(row).select().single();
+    if (!error) return { ok: true, room: data };
+    lastError = error;
+    if (!isRoomCodeUniqueViolation(error)) break;
   }
-  return { ok: true, room: data };
+  // Set on every failed attempt above — the loop only exits via
+  // return-on-success or with an error, so `error` is never null here.
+  const error = lastError;
+  // NEVER silently create a default room when the settings insert fails:
+  // a room with defaults looks exactly like "the settings don't apply"
+  // (the old silent-default bug). Surface the failure so the host retries instead of
+  // playing a 10-question race they did not ask for. A missing-column
+  // error means the room-settings migration was not applied to the project yet.
+  console.warn('تعذّر إنشاء الغرفة بإعداداتها — لم تُنشأ أي غرفة', error);
+  if (/question_count|question_seconds|match_seconds|question_lang/.test(error.message || '')) {
+    return { ok: false, reason: tr('تعذّر حفظ إعدادات الغرفة — أعمدة الإعدادات غير موجودة في قاعدة البيانات بعد. حدّث قاعدة البيانات ثم أعد المحاولة.', 'Could not save the room settings — the settings columns are not in the database yet. Update the database and try again.') };
+  }
+  if (isRoomCodeUniqueViolation(error)) {
+    return { ok: false, reason: tr('تعذّر إنشاء غرفة جديدة — جرّب مجدداً بعد لحظات', 'Could not create a new room — please try again in a moment') };
+  }
+  return { ok: false, reason: error.message };
 }
 
 async function sbJoinRoom(code) {
@@ -794,8 +815,11 @@ function formatAsyncCountdown(expiresAt, nowMs = Date.now()) {
   if (Number.isNaN(remainMs)) return tr('بلا مهلة', 'No deadline');
   if (remainMs <= 0) return tr('انتهت المهلة', 'Deadline passed');
   // 213 (v1.5.15): under a minute, show seconds — "0 دقائق" was a lie.
+  // N3 (v1.5.16): floor, not ceil — ceil(59.999s) displayed «60 ثوانٍ»
+  // under a minute. Floor can only reach 59 here (remainMs < 60000),
+  // and max(1, …) keeps a sub-second remainder honest («1 ثانية»).
   if (remainMs < 60000) {
-    const s = Math.ceil(remainMs / 1000);
+    const s = Math.max(1, Math.floor(remainMs / 1000));
     return tr(`${s} ${s === 1 ? 'ثانية' : s === 2 ? 'ثانيتان' : 'ثوانٍ'}`, `${s}s`);
   }
   const totalMinutes = Math.floor(remainMs / 60000);
@@ -840,8 +864,14 @@ async function sbCreateAsyncMatch(room) {
     const settings = roomRaceSettings(room);
     const picked = seededPick(roomSeed(room.code), settings.count, asyncQuestionPool(settings.lang));
     const ids = picked.map((q) => q.id);
-    if (ids.length) await client.from('matches').update({ question_ids: ids }).eq('id', data.id);
-  } catch (error) { /* best-effort — readers fall back to seeded derivation */ }
+    if (ids.length) {
+      // D1 fix round (v1.5.16): supabase-js resolves an RLS refusal as
+      // { data, error } — it does NOT throw, so the catch below never
+      // fires on a real refusal. Check the error field explicitly.
+      const { error: updateError } = await client.from('matches').update({ question_ids: ids }).eq('id', data.id);
+      if (updateError) console.warn('تعذّر حفظ question_ids للمباراة — تُشتق الأسئلة من البذرة', updateError);
+    }
+  } catch (error) { console.warn('تعذّر حفظ question_ids للمباراة — تُشتق الأسئلة من البذرة', error); }
   return { ok: true, match: data };
 }
 
@@ -1332,8 +1362,9 @@ async function openAsyncWaitingScreen(match, room, myResult) {
   asyncModalContext = { match, room, myResult, oppResult: null, oppName };
   const remainMs = match.expires_at ? new Date(match.expires_at).getTime() - Date.now() : 0;
   const soon = remainMs > 0 && remainMs < 24 * 60 * 60 * 1000;
+  const remindAgo = oppId ? asyncRemindAgoText(match.id) : null;
   const actionBtn = oppId
-    ? `<button type="button" class="primary-button" data-action="async-remind">🔔 ${tr('ذكّر', 'Remind')} ${escapeHtml(oppName)}</button>`
+    ? `<button type="button" class="primary-button" data-action="async-remind">🔔 ${tr('ذكّر', 'Remind')} ${escapeHtml(oppName)}</button>${remindAgo ? `<p class="async-remind-note">🔔 ${escapeHtml(remindAgo)}</p>` : ''}`
     : `<p>${tr('شارك رابط الدعوة مع صديقك لينضم ويلعب جولته.', 'Share the invite link with your friend so they can join and play.')}</p><button type="button" class="primary-button" data-action="async-copy-link">📋 ${tr('نسخ رابط الدعوة', 'Copy Invite Link')}</button><button type="button" class="ghost-button" data-action="async-cancel-match" data-from="waiting">🗑 ${tr('إلغاء التحدي', 'Cancel Challenge')}</button>`;
   openModal(
     tr('⏳ بانتظار الخصم', '⏳ Waiting for Opponent'),
@@ -1790,12 +1821,58 @@ async function openAsyncMatchById(matchId) {
   openAsyncMatchScreen(entry.match, entry.room);
 }
 
+// 219 (v1.5.16): the «ذكّر» button used to copy the reminder endlessly
+// with no record. The last-remind time is saved per match (localStorage,
+// keyed by match id); re-reminds are throttled to one per 6 hours, and
+// the waiting screen shows «ذُكّرت قبل X». The message text itself is
+// unchanged.
+const ASYNC_REMIND_THROTTLE_MS = 6 * 60 * 60 * 1000;
+const ASYNC_REMIND_KEY_PREFIX = 'sibaq-async-remind-';
+function asyncRemindLastAt(matchId) {
+  if (!matchId) return null;
+  try {
+    const n = Number(localStorage.getItem(ASYNC_REMIND_KEY_PREFIX + matchId));
+    return Number.isFinite(n) && n > 0 ? n : null;
+  } catch (error) { return null; }
+}
+function asyncRemindSaveNow(matchId) {
+  if (!matchId) return;
+  try { localStorage.setItem(ASYNC_REMIND_KEY_PREFIX + matchId, String(Date.now())); } catch (error) { /* storage unavailable — the throttle just doesn't persist */ }
+}
+// Small Arabic duration: «5 دقائق», «ساعة», «ساعتان», «3 ساعات».
+// (No relative-time helper exists in the app yet — grep: «منذ» 0 hits.)
+function formatArabicDurationAgo(ms) {
+  const totalMinutes = Math.max(0, Math.floor(ms / 60000));
+  if (totalMinutes < 60) {
+    if (totalMinutes <= 1) return tr('دقيقة', 'a minute');
+    if (totalMinutes === 2) return tr('دقيقتان', '2 minutes');
+    return tr(`${totalMinutes} دقائق`, `${totalMinutes} minutes`);
+  }
+  const hours = Math.floor(totalMinutes / 60);
+  if (hours === 1) return tr('ساعة', 'an hour');
+  if (hours === 2) return tr('ساعتان', '2 hours');
+  return tr(`${hours} ساعات`, `${hours} hours`);
+}
+function asyncRemindAgoText(matchId, nowMs = Date.now()) {
+  const last = asyncRemindLastAt(matchId);
+  if (!last) return null;
+  return tr(`ذُكّرت قبل ${formatArabicDurationAgo(nowMs - last)}`, `Reminded ${formatArabicDurationAgo(nowMs - last)} ago`);
+}
+
 async function copyAsyncRemind() {
   const ctx = asyncModalContext;
   if (!ctx || !ctx.match) return;
+  // 219 (v1.5.16): throttle — one remind per match per 6 hours.
+  const last = asyncRemindLastAt(ctx.match.id);
+  if (last && Date.now() - last < ASYNC_REMIND_THROTTLE_MS) {
+    const ago = asyncRemindAgoText(ctx.match.id);
+    showToast(tr(`${ago} — يمكنك التذكير مجدداً بعد 6 ساعات من آخر تذكير`, `${ago} — you can remind again 6 hours after the last reminder`));
+    return;
+  }
   const text = asyncRemindText(ctx.match, ctx.room, ctx.oppName || tr('صديقك', 'Your friend'));
   try {
     await navigator.clipboard.writeText(text);
+    asyncRemindSaveNow(ctx.match.id);
     showToast(tr('تم نسخ رسالة التذكير — شاركها مع صديقك في واتساب', 'Reminder copied — share it with your friend on WhatsApp'));
   } catch (error) {
     openModal(tr('🔔 تذكير', '🔔 Reminder'), `<p>${escapeHtml(text)}</p>`, 'info');
@@ -2540,7 +2617,7 @@ function applyLanguageToDOM() {
   }
   const verFooter = document.getElementById('appVersionFooter');
   if (verFooter) {
-    verFooter.textContent = tr('سباق المعلومات · v1.5.15', 'Knowledge Race · v1.5.15');
+    verFooter.textContent = tr('سباق المعلومات · v1.5.16', 'Knowledge Race · v1.5.16');
   }
   updateHomeStats();
   applyKidsMode();
@@ -6175,7 +6252,7 @@ function openProfile() {
   `;
   openModal(
     tr('👤 ملف اللاعب واللغة', '👤 Player Profile & Settings'),
-    `<div class="profile-sheet">${statusBadge}<p><b>${escapeHtml(displayProfileName())}</b> · ${tr('اللقب', 'Title')}: ${title} · ${tr('المستوى', 'Level')} ${level}</p>${kpiGrid}${enCounterBox}${avatarPicker}${companionPicker}${leagueBox}<div class="ach-grid">${ach}</div><div class="update-section" id="updateSection"><h3>${tr('🔄 التحديثات', '🔄 Updates')}</h3><p>${tr('الإصدار الحالي', 'Current version')}: <b>v1.5.15</b></p><p class="update-status" id="updateStatus"></p><button type="button" class="ghost-button" data-action="check-update">${tr('التحقق من وجود تحديث', 'Check for updates')}</button></div><div class="profile-actions">${accountBtn}<button type="button" class="ghost-button" data-action="edit-name">${tr('تعديل الاسم', 'Edit Name')}</button><button type="button" class="ghost-button" data-action="enable-notifications">${tr('تفعيل الإشعارات', 'Enable Notifications')}</button><button type="button" class="ghost-button" data-action="open-our-apps">${tr('📱 تطبيقاتنا', '📱 Our Apps')}</button></div><p class="app-version-footer"><small>${tr('الإصدار v1.5.15', 'Version v1.5.15')}</small></p></div>`,
+    `<div class="profile-sheet">${statusBadge}<p><b>${escapeHtml(displayProfileName())}</b> · ${tr('اللقب', 'Title')}: ${title} · ${tr('المستوى', 'Level')} ${level}</p>${kpiGrid}${enCounterBox}${avatarPicker}${companionPicker}${leagueBox}<div class="ach-grid">${ach}</div><div class="update-section" id="updateSection"><h3>${tr('🔄 التحديثات', '🔄 Updates')}</h3><p>${tr('الإصدار الحالي', 'Current version')}: <b>v1.5.16</b></p><p class="update-status" id="updateStatus"></p><button type="button" class="ghost-button" data-action="check-update">${tr('التحقق من وجود تحديث', 'Check for updates')}</button></div><div class="profile-actions">${accountBtn}<button type="button" class="ghost-button" data-action="edit-name">${tr('تعديل الاسم', 'Edit Name')}</button><button type="button" class="ghost-button" data-action="enable-notifications">${tr('تفعيل الإشعارات', 'Enable Notifications')}</button><button type="button" class="ghost-button" data-action="open-our-apps">${tr('📱 تطبيقاتنا', '📱 Our Apps')}</button></div><p class="app-version-footer"><small>${tr('الإصدار v1.5.16', 'Version v1.5.16')}</small></p></div>`,
     'info',
   );
 }
@@ -6566,6 +6643,18 @@ function bindEvents() {
     updateConnectionStatus();
     showToast(tr('أنت الآن في وضع عدم الاتصال — الحملة والتدريب والتحدي اليومي متاحة', 'You are offline — Campaign, Practice & Daily Challenge remain ready'));
   });
+  // 218 (v1.5.16): the «دورك» badge used to refresh only on home render /
+  // after finishing / when «مبارياتي» opened — never when the app came
+  // back to the foreground, never while it sat open. Refresh on
+  // visibilitychange, plus a light poll while the home screen is shown.
+  // refreshAsyncTurnBadge already throttles to one DB fetch per 60s, so
+  // neither path hammers the DB. No FCM.
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) refreshAsyncTurnBadge();
+  });
+  window.setInterval(() => {
+    if (!document.hidden && state.screen === 'home') refreshAsyncTurnBadge();
+  }, 60000);
 }
 
 function boot() {
