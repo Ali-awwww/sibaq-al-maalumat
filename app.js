@@ -3898,7 +3898,7 @@ function renderTeacherScreen() {
       const qOpts = isEn() && q.en && Array.isArray(q.en.options) ? q.en.options : q.options;
       const students = session.students || [];
       const studentsHtml = students.length
-      ? students.map((st) => {
+        ? students.map((st) => {
           const cls = st.lastCorrect === true ? 'ok' : st.lastCorrect === false ? 'bad' : '';
           const ansLabel = st.lastAnswerIndex !== null && st.lastAnswerIndex !== undefined
             ? `${letters[st.lastAnswerIndex] || ''} ${st.lastCorrect ? '✓' : '✕'}`
