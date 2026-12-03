@@ -1978,7 +1978,7 @@ const BASE_QUESTIONS = [
 
 const EN_BASE_TRANSLATIONS = {
   1: { question: 'Which is the first Surah in the order of the Mushaf?', options: ['Al-Fatihah', 'Al-Baqarah', 'Al-Ikhlas', 'An-Nas'], explanation: 'Surah Al-Fatihah is the opening chapter of the Noble Quran.' },
-  2: { question: 'Which is the longest Surah in the Noble Quran?', options: ['Al-Baqarah', 'Ali \'Imran', 'A\n-Nisa', 'Al-Ma\'idah'], explanation: 'Surah Al-Baqarah is the longest Surah with 286 verses.' },
+  2: { question: 'Which is the longest Surah in the Noble Quran?', options: ['Al-Baqarah', 'Ali \'Imran', 'An-Nisa', 'Al-Ma\'idah'], explanation: 'Surah Al-Baqarah is the longest Surah with 286 verses.' },
   3: { question: 'How many Surahs are in the Noble Quran?', options: ['110 Surahs', '112 Surahs', '114 Surahs', '120 Surahs'], explanation: 'The Noble Quran contains 114 Surahs.' },
   4: { question: 'In which month was the Quran revealed?', options: ['Rajab', 'Sha\'ban', 'Ramadan', 'Dhul-Hijjah'], explanation: 'Allah says: "The month of Ramadan in which was revealed the Quran."' },
   5: { question: 'Which Surah does not begin with the Basmalah?', options: ['Al-Anfal', 'At-Tawbah', 'Yunus', 'Hud'], explanation: 'Surah At-Tawbah (Bara\'ah) begins without Bismillah ir-Rahman ir-Rahim.' },
@@ -3898,61 +3898,68 @@ function renderTeacherScreen() {
       const qOpts = isEn() && q.en && Array.isArray(q.en.options) ? q.en.options : q.options;
       const students = session.students || [];
       const studentsHtml = students.length
-      ? students.map((st) => `
-          <div class="discover-row">
-            <span class="discover-row-main"><b>${escapeHtml(st.name)}</b><small>${st.lastCorrect === null || st.lastCorrect === undefined ? tr('بانتظار الإجابة', 'Awaiting answer') : st.lastCorrect ? tr('✓ صحيحة', '✓ Correct') : tr('✕ غير صحيحة', '✕ Wrong')}</small></span>
-            <small>${st.score || 0} ${tr('نقطة', 'pts')}</small>
-          </div>
-        `).join('')
-      : `<p>${tr('لا طلاب منضمون بعد — شارك الرمز مع طلابك.', 'No students yet — share the code.')}</p>`;
+      ? students.map((st) => {
+          const cls = st.lastCorrect === true ? 'ok' : st.lastCorrect === false ? 'bad' : '';
+          const ansLabel = st.lastAnswerIndex !== null && st.lastAnswerIndex !== undefined
+            ? `${letters[st.lastAnswerIndex] || ''} ${st.lastCorrect ? '✓' : '✕'}`
+            : tr('بانتظار الإجابة…', 'Waiting…');
+          return `<div class="teacher-student-row ${cls}"><div><b>${escapeHtml(st.name)}</b><div><small>${ansLabel}</small></div></div><strong>${st.score || 0} ${tr('ن', 'pts')}</strong></div>`;
+        }).join('')
+        : `<p><small>${tr('لم ينضم طلاب بعد — شارك الرمز 5 أرقام أو جرّب تبويب «انضمام طالب».', 'No students yet — share the 5-digit code or test via the Student tab.')}</small></p>`;
       ui.teacherHostPanel.innerHTML = `
         <article class="glass-card teacher-card">
-          <h2>${tr('🏫 جلسة المعلم', '🏫 Teacher Session')} — ${session.code}</h2>
-          <p>${tr('شارك هذا الرمز مع طلابك', 'Share this code with your students')}: <b>${session.code}</b></p>
-          <p><b>${tr('السؤال الحالي (الجولة', 'Current question (Round')} ${session.round})</b>: ${escapeHtml(qText)}</p>
-          <ul class="teacher-options">
-            ${qOpts.map((opt, idx) => `<li>${letters[idx] || ''} — ${escapeHtml(isEn() && q.en && Array.isArray(q.en.options) ? opt : opt)}</li>`).join('')}
-          </ul>
-          <p>${tr('الإجابة الصحيحة', 'Correct answer')}: <b>${letters[q.correct] || ''}</b></p>
-          <div class="row">
-            <button type="button" class="primary-button" data-action="next-teacher-question">${tr('السؤال التالي ←', 'Next Question →')}</button>
-            <button type="button" class="ghost-button" data-action="copy-teacher-code">${tr('📋 نسخ الرمز', 'Copy Code')}</button>
+          <div class="teacher-code-box">
+            <div>
+              <small>${tr('رمز الجلسة الحية (5 أرقام)', 'Live Session Code (5 digits)')}</small>
+              <div class="teacher-code-digits" id="teacherLiveCode">${session.code}</div>
+            </div>
+            <div class="team-actions-row">
+              <button type="button" class="ghost-button" data-action="copy-teacher-code">📋 ${tr('نسخ الرمز', 'Copy')}</button>
+              <button type="button" class="primary-button" data-action="next-teacher-question">${tr('السؤال التالي للطلاب ←', 'Next Question →')}</button>
+            </div>
           </div>
-          <h3>${tr('الطلاب المنضمون', 'Joined Students')} (${students.length})</h3>
-          <div>${studentsHtml}</div>
+          <div class="teacher-q-preview">
+            <small>${tr(`السؤال المعروض الآن (جولة #${session.round || 1}) · ${q.category}`, `Live Question (Round #${session.round || 1}) · ${CAT_EN[q.category] || q.category}`)}</small>
+            <h3>${escapeHtml(qText)}</h3>
+            <div class="teacher-opts-preview">${qOpts.map((opt, idx) => `<div class="teacher-opt-chip ${idx === q.correct ? 'is-correct' : ''}">${letters[idx]}: ${escapeHtml(opt)}</div>`).join('')}</div>
+          </div>
+          <div>
+            <strong>${tr(`إجابات المنضمين (${students.length})`, `Joined Students (${students.length})`)}</strong>
+            <div class="teacher-students-list" id="teacherStudentsList">${studentsHtml}</div>
+          </div>
         </article>
       `;
     }
   }
 
   if (ui.teacherStudentPanel && !isHost) {
-    const code = teacherState.studentCode;
-    const session = code ? sessions[code] : null;
-    if (!session) {
+    const activeSession = teacherState.studentCode ? sessions[teacherState.studentCode] : null;
+    if (!activeSession) {
       ui.teacherStudentPanel.innerHTML = `
-        <article class="glass-card teacher-card">
-          <h2>${tr('🎓 الانضمام إلى جلسة معلم', '🎓 Join a Teacher Session')}</h2>
-          <p>${tr('أدخل رمز الجلسة المكوّن من 5 أرقام الذي أعطاك إياه معلمك.', 'Enter the 5-digit session code your teacher gave you.')}</p>
-          <div class="row">
-            <input type="text" id="teacherCodeInput" class="team-input" maxlength="5" inputmode="numeric" placeholder="12345" />
-            <button type="button" class="primary-button" data-action="join-teacher-session">${tr('انضمام ←', 'Join →')}</button>
-          </div>
+        <article class="glass-card teacher-card student-join-box">
+          <h2>${tr('🎓 انضمام طالب برمز المعلم', '🎓 Join Session as Student')}</h2>
+          <input type="text" id="teacherStudentNameInput" class="team-input" maxlength="24" value="${escapeHtml(displayProfileName())}" placeholder="${tr('اسم الطالب', 'Student name')}" />
+          <input type="text" id="teacherJoinCodeInput" class="team-input" maxlength="5" inputmode="numeric" value="${teacherState.hostCode || ''}" placeholder="${tr('رمز المعلم (5 أرقام)', '5-digit teacher code')}" />
+          <button type="button" class="primary-button" data-action="join-teacher-session">${tr('انضم للجلسة ←', 'Join Session →')}</button>
         </article>
       `;
     } else {
-      const q = QUESTION_BANK.find((item) => item.id === session.questionId) || QUESTION_BANK[0];
+      const q = QUESTION_BANK.find((item) => item.id === activeSession.questionId) || QUESTION_BANK[0];
       const qText = isEn() && q.en && q.en.question ? q.en.question : q.question;
       const qOpts = isEn() && q.en && Array.isArray(q.en.options) ? q.en.options : q.options;
-      const answered = teacherState.studentAnsweredKey === `${session.code}-${session.round}`;
+      const roundKey = `${activeSession.code}-${activeSession.round}`;
+      const alreadyAnswered = teacherState.studentAnsweredKey === roundKey;
+      const me = (activeSession.students || []).find((s) => s.name === (teacherState.studentName || displayProfileName()));
       ui.teacherStudentPanel.innerHTML = `
-        <article class="glass-card teacher-card">
-          <h2>${tr('🎓 جلسة المعلم', '🎓 Teacher Session')} — ${session.code}</h2>
-          <p>${tr('المعلم', 'Teacher')}: <b>${escapeHtml(session.hostName || tr('المعلم', 'Teacher'))}</b></p>
-          <p><b>${tr('السؤال الحالي (الجولة', 'Current question (Round')} ${session.round})</b>: ${escapeHtml(qText)}</p>
-          <ul class="teacher-options">
-            ${qOpts.map((opt, idx) => `<li><button type="button" class="discover-row" data-action="answer-teacher-question" data-index="${idx}" ${answered ? 'disabled' : ''}>${letters[idx] || ''} — ${escapeHtml(opt)}</button></li>`).join('')}
-          </ul>
-          <p>${answered ? tr('✓ تم إرسال إجابتك لهذا السؤال', '✓ Your answer was submitted') : tr('اختر إجابتك — إرسال واحد فقط لكل سؤال.', 'Choose your answer — one submission per question.')}</p>
+        <article class="glass-card teacher-card" id="studentQuestionBox">
+          <div class="card-heading"><span>${tr(`جلسة ${activeSession.code} · جولة #${activeSession.round || 1}`, `Session ${activeSession.code} · Round #${activeSession.round || 1}`)}</span><strong>${tr('نقاطك:', 'Score:')} ${me ? me.score : 0}</strong></div>
+          <h3>${escapeHtml(qText)}</h3>
+          <div class="answers-grid">${qOpts.map((opt, idx) => `
+            <button type="button" class="answer-button ${alreadyAnswered && idx === q.correct ? 'correct' : alreadyAnswered && me && me.lastAnswerIndex === idx && !me.lastCorrect ? 'wrong' : ''}" data-action="answer-teacher-question" data-answer-index="${idx}" ${alreadyAnswered ? 'disabled' : ''}>
+              <span class="answer-letter">${letters[idx]}</span><span class="answer-text">${escapeHtml(opt)}</span>
+            </button>
+          `).join('')}</div>
+          ${alreadyAnswered ? `<p><small>${tr('تم إرسال إجابتك للمعلم — بانتظار السؤال التالي…', 'Answer sent to teacher — waiting for next question…')}</small></p>` : ''}
         </article>
       `;
     }
@@ -3960,44 +3967,37 @@ function renderTeacherScreen() {
 }
 
 function openTeacherScreen() {
-  showScreen('teacher');
+  clearRoundTimers();
   renderTeacherScreen();
+  showScreen('teacher');
 }
 
-// 4) وضع المشاهدة (Spectator)
-function openSpectatorScreen(code, fromUserAction) {
-  const spectator = window.sibaqSpectator;
-  if (!spectator) {
-    showToast(tr('وضع المشاهدة غير متوفر في هذه النسخة', 'Spectator mode is unavailable in this build'));
-    return;
-  }
-  const roomCode = String(code || '').trim();
-  if (!roomCode) {
-    showToast(tr('أدخل رمز الغرفة (5 أرقام) للمشاهدة', 'Enter the 5-digit room code to spectate'));
-    return;
-  }
-  if (spectator.state.roomCode === roomCode && fromUserAction) {
-    showToast(tr('أنت تشاهد هذه الغرفة بالفعل', 'You are already watching this room'));
-    return;
-  }
-  if (spectator.state.status !== 'idle') {
-    spectator.stop();
-    spectator.state.status = 'idle';
-  }
-  const currentRoom = spectator.join(roomCode);
-  if (!currentRoom) {
-    showToast(tr('رمز الغرفة غير صحيح', 'Room code is invalid'));
-    return;
-  }
-  showScreen('spectator');
+// 4) وضع المشاهدة Spectator (عرض مباشر لمسار السباق دون مشاركة)
+function startSpectatorMode(roomCode = '') {
+  const rooms = (() => { try { return JSON.parse(localStorage.getItem(ROOMS_KEY) || '[]'); } catch (e) { return []; } })();
+  const code = (roomCode || (rooms.length ? rooms[rooms.length - 1].code : 'LIVE01')).toUpperCase();
+  // إعدادات الغرفة التي نشاهدها (محلية أو افتراضية) — حتى لا تبقى المشاهدة على 10 أسئلة دائماً.
+  const localRoom = rooms.find((r) => r && String(r.code).toUpperCase() === code);
+  const specSettings = localRoom ? roomRaceSettings(localRoom) : { count: 10, seconds: 15, totalSeconds: null };
+  clearRoundTimers();
+  state.mode = 'spectator';
+  state.spectating = true;
+  state.campaignLevel = null;
+  state.teamBattle = null;
+  state.opponentName = tr('المتسابق ٢', 'Racer B');
+  state.tiebreakRound = 0;
+  state.raceTotal = specSettings.count;
+  state.powers = { skip: 0, freeze: 0, double: 0 };
+  state.doubleNext = false;
+  state.frozenUntil = 0;
+  state.tournament = null;
+  state.questions = seededPick(roomSeed(code), specSettings.count);
+  resetRaceState();
+  state.locked = true;
+  if (ui.race) ui.race.classList.add('is-spectating');
   if (ui.spectatorBanner) {
+    ui.spectatorBanner.hidden = false;
     ui.spectatorBanner.textContent = tr(`👁️ وضع المشاهدة المباشر (غرفة ${code}) — تتابع السباق دون مشاركة في الإجابة`, `👁️ Live Spectator Mode (Room ${code}) — Watching without answering`);
-  }
-  if (ui.spectatorStart) {
-    ui.spectatorStart.hidden = true;
-  }
-  if (ui.spectatorTimer) {
-    ui.spectatorTimer.textContent = '';
   }
   if (ui.opponentName) ui.opponentName.textContent = tr('المتسابق ٢', 'Racer B');
   if (ui.opponentAvatar) ui.opponentAvatar.textContent = '٢';
