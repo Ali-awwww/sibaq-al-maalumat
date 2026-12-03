@@ -1,6 +1,6 @@
 {
   "name": "sibaq-al-maalumat",
-  "version": "1.5.17",
+  "version": "1.5.18",
   "private": true,
   "scripts": {
     "dev": "node server.mjs",
