@@ -533,12 +533,16 @@ function seededPick(seed, count, source) {
   return picked;
 }
 
-async function sbCreateRoom(mode, settings) {
+async function sbCreateRoom(mode, settings, langOverride) {
   const client = await getSupabaseClient();
   if (!client || !supabaseUser) return { ok: false, reason: tr('سجّل الدخول بـ Google أولاً', 'Sign in with Google first') };
   const code = genRoomCode();
   const clean = settings ? roomRaceSettings({ question_count: settings.count, question_seconds: settings.seconds, match_seconds: settings.totalSeconds }) : { count: 10, seconds: 15, totalSeconds: null };
-  const row = { code, host_id: supabaseUser.id, status: 'waiting', mode, max_players: 2, question_count: clean.count, question_seconds: clean.seconds, match_seconds: clean.totalSeconds, question_lang: isEn() ? 'en' : 'ar' };
+  // 209 (v1.5.15): a rematch may pin the old match's language
+  // (langOverride 'en'/'ar'); otherwise the creator's UI language,
+  // exactly as before.
+  const lang = (langOverride === 'en' || langOverride === 'ar') ? langOverride : (isEn() ? 'en' : 'ar');
+  const row = { code, host_id: supabaseUser.id, status: 'waiting', mode, max_players: 2, question_count: clean.count, question_seconds: clean.seconds, match_seconds: clean.totalSeconds, question_lang: lang };
   const { data, error } = await client.from('rooms').insert(row).select().single();
   if (error) {
     // NEVER silently create a default room when the settings insert fails:
@@ -692,23 +696,31 @@ function asyncDecideWinner(myResult, oppResult) {
 
 function asyncMatchStatusForMe(match, myResult, oppResult, meId) {
   if (!match) return 'unknown';
+  // 211 (v1.5.15): a cancelled challenge is cancelled, not created —
+  // checked FIRST, before the !player2_id branch below.
+  if (match.status === 'cancelled') return 'cancelled';
   if (match.status === 'finished') return 'finished';
-  if (match.expires_at && Date.now() > new Date(match.expires_at).getTime()) return 'expired';
+  if (match.expires_at && Date.now() >= new Date(match.expires_at).getTime()) return 'expired';
   if (match.status === 'expired') return 'expired';
+  // 207 (v1.5.15): the host who already played is not "created" —
+  // myResult is checked BEFORE the empty-seat branch.
+  if (myResult && !match.player2_id) return 'played-awaiting-join';
   if (!match.player2_id) return 'created';
   if (myResult) return 'awaiting-opponent';
   return 'awaiting-you';
 }
 
-// 206 (v1.5.14): pure deadline test — the same `>` rule as
-// asyncMatchStatusForMe above. Boundary: expires_at exactly now is NOT
-// expired yet; a missing/unparsable expires_at means "no deadline" and
-// cannot be enforced from the client (the DB policy is the backstop).
+// 206 (v1.5.14): pure deadline test — the same `>=` rule as
+// asyncMatchStatusForMe above. Boundary (1ms fix, v1.5.15): expires_at
+// exactly now IS expired, matching the DB policy (`expires_at > now()`
+// refuses at equality) and sbExpireStaleAsyncMatches (`<= now` expires);
+// a missing/unparsable expires_at means "no deadline" and cannot be
+// enforced from the client (the DB policy is the backstop).
 function isAsyncMatchExpired(match, nowMs = Date.now()) {
   if (!match || !match.expires_at) return false;
   const t = new Date(match.expires_at).getTime();
   if (Number.isNaN(t)) return false;
-  return nowMs > t;
+  return nowMs >= t;
 }
 
 function asyncExpiredMessage() {
@@ -719,6 +731,14 @@ function asyncExpiredMessage() {
 // guard routes both to the match screen, but the toast must say so.
 function asyncFinishedMessage() {
   return tr('انتهت هذه المباراة بالفعل — لا يمكن لعب جولة فيها', 'This match has already finished — no more rounds can be played');
+}
+
+// 211 (v1.5.15): one honest message per non-playing status for the
+// start-race guard (finished / cancelled / expired).
+function asyncNotPlayingMessage(status) {
+  if (status === 'finished') return asyncFinishedMessage();
+  if (status === 'cancelled') return tr('أُلغي هذا التحدي من قبل منشئه', 'This challenge was cancelled by its creator');
+  return asyncExpiredMessage();
 }
 
 // 216 (v1.5.14 fix round): the async question pool is per MATCH language,
@@ -737,10 +757,47 @@ function asyncQuestionPool(lang) {
   return QUESTION_BANK;
 }
 
+// 217 (v1.5.15): prefer the stored question ids when they validate —
+// present, length between 1 and the settings count, and every id
+// existing in the bank; otherwise fall back to the seeded derivation.
+// All-or-nothing: a partial set would shift the positional answer
+// indexes (buildAsyncAnswers stores q: i).
+// Note on the length rule: "1..count", not "== count" — an EN shortfall
+// legitimately stores fewer than count (the pool was smaller at
+// creation), and pool growth after creation must not invalidate the
+// true played set. The write path is a single atomic seededPick +
+// single UPDATE, so a stored set in this range with all ids in the bank
+// IS the played set; anything else (too long, unknown id) falls back.
+function asyncMatchQuestions(room, match) {
+  const settings = roomRaceSettings(room);
+  const pool = asyncQuestionPool(settings.lang);
+  const derived = seededPick(roomSeed(room.code), settings.count, pool);
+  const stored = match && Array.isArray(match.question_ids) ? match.question_ids : null;
+  if (!stored || !stored.length) return derived;
+  if (stored.length > settings.count) return derived;
+  const byId = new Map(QUESTION_BANK.map((q) => [q.id, q]));
+  const questions = [];
+  for (const id of stored) {
+    const q = byId.get(Number(id));
+    if (!q) return derived;
+    questions.push(q);
+  }
+  return questions;
+}
+
 function formatAsyncCountdown(expiresAt, nowMs = Date.now()) {
   if (!expiresAt) return tr('بلا مهلة', 'No deadline');
   const remainMs = new Date(expiresAt).getTime() - nowMs;
+  // QA-4 (v1.5.15): a garbage input parses to NaN — never render a number
+  // from it ("NaN دقائق"). Garbage means "deadline unknown", and the only
+  // honest client display for that is «بلا مهلة»; the DB stays the backstop.
+  if (Number.isNaN(remainMs)) return tr('بلا مهلة', 'No deadline');
   if (remainMs <= 0) return tr('انتهت المهلة', 'Deadline passed');
+  // 213 (v1.5.15): under a minute, show seconds — "0 دقائق" was a lie.
+  if (remainMs < 60000) {
+    const s = Math.ceil(remainMs / 1000);
+    return tr(`${s} ${s === 1 ? 'ثانية' : s === 2 ? 'ثانيتان' : 'ثوانٍ'}`, `${s}s`);
+  }
   const totalMinutes = Math.floor(remainMs / 60000);
   const days = Math.floor(totalMinutes / 1440);
   const hours = Math.floor((totalMinutes % 1440) / 60);
@@ -774,6 +831,17 @@ async function sbCreateAsyncMatch(room) {
   const row = { room_id: room.id, player1_id: supabaseUser.id, player2_id: null, status: 'playing', match_type: 'async', current_question_index: 0, player1_score: 0, player2_score: 0, expires_at: expiresAt };
   const { data, error } = await client.from('matches').insert(row).select().single();
   if (error) return { ok: false, reason: error.message };
+  // 217 (v1.5.15): store the picked question ids best-effort AFTER the
+  // insert — never inside it (the live INSERT policy's allowed columns
+  // are undocumented; a rejected column would fail the whole creation).
+  // Readers validate and fall back to seeded derivation, so a failed
+  // write only loses the hardening, never the match.
+  try {
+    const settings = roomRaceSettings(room);
+    const picked = seededPick(roomSeed(room.code), settings.count, asyncQuestionPool(settings.lang));
+    const ids = picked.map((q) => q.id);
+    if (ids.length) await client.from('matches').update({ question_ids: ids }).eq('id', data.id);
+  } catch (error) { /* best-effort — readers fall back to seeded derivation */ }
   return { ok: true, match: data };
 }
 
@@ -802,6 +870,9 @@ async function sbJoinAsyncMatch(room) {
   if (!found.ok) return found;
   const match = found.match;
   if (!match) return { ok: false, reason: tr('لم نعثر على مباراة غير متزامنة في هذه الغرفة', 'No async match found in this room') };
+  // 211 (v1.5.15): explicit cancelled refusal — the trigger would refuse
+  // anyway (status ≠ 'playing'), but a raw trigger error is not UX.
+  if (match.status === 'cancelled') return { ok: false, reason: tr('أُلغي هذا التحدي من قبل منشئه', 'This challenge was cancelled by its creator') };
   // 206 (v1.5.14): deadline guard — never claim a seat on an expired or
   // finished match. Reuses the :691 helper via isAsyncMatchExpired.
   if (isAsyncMatchExpired(match) || match.status === 'expired') return { ok: false, reason: asyncExpiredMessage() };
@@ -820,6 +891,35 @@ async function sbJoinAsyncMatch(room) {
     return { ok: true, match: data || match };
   }
   return { ok: true, match };
+}
+
+// 211 (v1.5.15): cancel by FLAG, never delete — the creator flags their
+// own still-empty challenge `status='cancelled'` and closes the room
+// (rooms.status 'finished' already exists and closes the invite path).
+// No DELETE policies exist on matches/rooms, and a played round may
+// already reference the match (results FK), so deleting would orphan or
+// fail — the flag avoids all of it and is reversible.
+// LIVE-POLICY CAVEAT: the repo does not contain the live matches UPDATE
+// policy text, so it is UNVERIFIED whether the creator may write
+// status='cancelled'. This function reports the real outcome honestly:
+// a denied UPDATE returns { ok:false, reason: <real error> } and the UI
+// shows it instead of pretending success. Parent pre-publish check:
+// run confirm-v1515-cancel.sql live first; if the policy blocks it, the
+// fix needs an extra UPDATE policy or RPC (parent decides).
+async function sbCancelAsyncMatch(match, room) {
+  const client = await getSupabaseClient();
+  if (!client || !supabaseUser) return { ok: false, reason: tr('سجّل الدخول بـ Google أولاً', 'Sign in with Google first') };
+  if (!match || !match.id) return { ok: false, reason: tr('لا توجد مباراة لإلغائها', 'No match to cancel') };
+  // Gate on the client too (the DB re-checks the same conditions):
+  // only the creator, only while the seat is empty, only while playing.
+  if (match.player1_id !== supabaseUser.id) return { ok: false, reason: tr('الإلغاء للمنشئ فقط', 'Only the creator can cancel') };
+  if (match.player2_id) return { ok: false, reason: tr('انضم لاعب بالفعل — لا يمكن إلغاء التحدي', 'A player already joined — the challenge can no longer be cancelled') };
+  if (match.status !== 'playing') return { ok: false, reason: tr('هذه المباراة ليست قيد اللعب', 'This match is not in play') };
+  const { data, error } = await client.from('matches').update({ status: 'cancelled' }).eq('id', match.id).eq('player1_id', supabaseUser.id).is('player2_id', null).eq('status', 'playing').select().maybeSingle();
+  if (error) return { ok: false, reason: error.message };
+  if (!data) return { ok: false, reason: tr('تعذّر الإلغاء — ربما انضم لاعب أو انتهت المباراة للتو، أعد تحميل القائمة وحاول مجدداً', 'Could not cancel — a player may just have joined or the match may have ended; reload the list and try again') };
+  try { await client.from('rooms').update({ status: 'finished' }).eq('id', room ? room.id : match.room_id); } catch (error) { /* best-effort — the match flag is the cancellation */ }
+  return { ok: true, match: data };
 }
 
 // --- Supabase: إرسال الجولة والحسم ---
@@ -923,7 +1023,7 @@ async function sbSubmitAsyncResult() {
   // expired screen by finishAsyncRace) beats a raw RLS error. If this
   // re-read itself fails, proceed and let RLS decide.
   const statusRow = await client.from('matches').select('status,expires_at').eq('id', match.id).maybeSingle();
-  if (statusRow.data && statusRow.data.status !== 'playing') return { ok: false, reason: 'expired' };
+  if (statusRow.data && statusRow.data.status !== 'playing') return { ok: false, reason: statusRow.data.status === 'cancelled' ? 'cancelled' : 'expired' };
   // 206 (v1.5.14): the status re-read above also carries the deadline —
   // refuse a late submit even while status is still 'playing'.
   if (statusRow.data && isAsyncMatchExpired(statusRow.data)) return { ok: false, reason: 'expired' };
@@ -937,15 +1037,15 @@ async function sbSubmitAsyncResult() {
     return { ok: false, reason: error.message };
   }
   const myResult = inserted || { ...row, submitted_at: null };
-  // مرآة النتيجة في عمود اللاعب + عدّاد الجولات المرسلة (current_question_index).
+  // 214 (v1.5.15): مرآة النتيجة في عمود اللاعب + عدّاد الجولات المرسلة
+  // (current_question_index) — بزيادة ذرية واحدة عبر RPC بدل
+  // قراءة-ثم-كتابة (إرسالان متزامنان كانا يقرآن 0 ويكتبان 1). best-effort
+  // كما قبل: فشل RPC لا يُفشل الإرسال نفسه لأن صف results هو الحقيقة.
   const isPlayer1 = match.player1_id === supabaseUser.id;
   const scoreColumn = isPlayer1 ? 'player1_score' : 'player2_score';
   try {
-    await client.from('matches').update({ [scoreColumn]: state.playerScore }).eq('id', match.id);
-    const { data: fresh } = await client.from('matches').select('current_question_index').eq('id', match.id).maybeSingle();
-    const submittedCount = Math.min(2, (fresh && Number(fresh.current_question_index) || 0) + 1);
-    await client.from('matches').update({ current_question_index: submittedCount }).eq('id', match.id);
-  } catch (error) { /* best-effort */ }
+    await client.rpc('bump_async_submitted', { p_match_id: match.id, p_score_col: scoreColumn, p_score: state.playerScore });
+  } catch (error) { /* best-effort — the results row above is the truth; the counter is a mirror only */ }
   const fin = await sbFinalizeAsyncMatchIfComplete(match, myResult);
   const bothPlayed = Boolean(fin.oppResult);
   return { ok: true, myResult, oppResult: fin.oppResult, bothPlayed, finalized: fin.finalized, match: fin.finalized || match };
@@ -1111,16 +1211,31 @@ async function startAsyncRace(room, match, opponentName, isHost) {
       const { data: fresh } = await guardClient.from('matches').select('status,expires_at').eq('id', match.id).maybeSingle();
       const row = fresh || match;
       if (row.status !== 'playing' || isAsyncMatchExpired(row)) {
-        showToast(row.status === 'finished' ? asyncFinishedMessage() : asyncExpiredMessage());
+        showToast(asyncNotPlayingMessage(row.status));
         openAsyncMatchScreen(fresh ? { ...match, status: fresh.status, expires_at: fresh.expires_at } : match, room);
         return;
       }
     } else if (match.status !== 'playing' || isAsyncMatchExpired(match)) {
-      showToast(match.status === 'finished' ? asyncFinishedMessage() : asyncExpiredMessage());
+      showToast(asyncNotPlayingMessage(match.status));
       openAsyncMatchScreen(match, room);
       return;
     }
   } catch (error) { /* guard re-read failed — proceed, submit-time checks decide */ }
+  // 217 (v1.5.15): best-effort re-read of the stored question ids (the
+  // match object in hand may predate the post-insert write — e.g. the
+  // creator's immediate flow). Kept SEPARATE from the 206 guard above so
+  // a missing column (migration not applied yet) can never break the
+  // deadline/status guard; skipped when the match already carries ids.
+  let matchRow = match;
+  if (!Array.isArray(match.question_ids)) {
+    try {
+      const idClient = await getSupabaseClient();
+      if (idClient) {
+        const { data: idRow } = await idClient.from('matches').select('question_ids').eq('id', match.id).maybeSingle();
+        if (idRow && Array.isArray(idRow.question_ids)) matchRow = { ...match, question_ids: idRow.question_ids };
+      }
+    } catch (error) { /* best-effort — derivation fallback below */ }
+  }
   // حارس جولة واحدة: إن أرسلت جولتك من قبل فلا تبدأ من جديد (§6.3).
   const existing = await sbFetchAsyncResult(match.id, supabaseUser.id);
   if (existing.ok && existing.result) {
@@ -1134,7 +1249,10 @@ async function startAsyncRace(room, match, opponentName, isHost) {
   // (roomRaceSettings → rooms.question_lang), so both players draw the
   // identical set from the shared seed. EN match → en-carrying only;
   // AR match (or a pre-1.5.14 room) → the full bank.
-  const questions = seededPick(roomSeed(room.code), settings.count, asyncQuestionPool(settings.lang));
+  // 217 (v1.5.15): prefer the stored question ids (validated, with
+  // fallback to this same derivation) — the bank may have changed since
+  // creation, and the comparison/answers are positional.
+  const questions = asyncMatchQuestions(room, matchRow);
   onlineEyebrowBase = tr(`⏳ مباراة غير متزامنة · ${roomSettingsLine(settings)}`, `⏳ Async Match · ${roomSettingsLine(settings)}`);
   // 208 (v1.5.14): ready screen — the first-question timer starts only
   // after the player confirms and the 3-2-1 countdown runs out.
@@ -1157,8 +1275,9 @@ async function finishAsyncRace() {
     if (res && res.already) { openAsyncMatchScreen(match, room); return; }
     // N3 (v1.5.13): submitted after the forfeit was written — show the
     // expired screen (openAsyncMatchScreen routes by expires_at/status),
-    // not a raw error modal.
-    if (res && res.reason === 'expired') { openAsyncMatchScreen(match, room); return; }
+    // not a raw error modal. A cancelled match routes the same way
+    // (211, v1.5.15: the router shows the cancelled toast).
+    if (res && (res.reason === 'expired' || res.reason === 'cancelled')) { openAsyncMatchScreen(match, room); return; }
     openModal(
       tr('⏳ تعذّر إرسال الجولة', '⏳ Could Not Submit Round'),
       `<p>${escapeHtml(res && res.reason ? String(res.reason) : tr('حاول مجدداً', 'Try again'))}</p><p>${tr('لم تُحفظ نتيجتك — أعد فتح المباراة من «مبارياتي» وحاول مجدداً.', 'Your score was not saved — reopen the match from “My Matches” and try again.')}</p>`,
@@ -1215,7 +1334,7 @@ async function openAsyncWaitingScreen(match, room, myResult) {
   const soon = remainMs > 0 && remainMs < 24 * 60 * 60 * 1000;
   const actionBtn = oppId
     ? `<button type="button" class="primary-button" data-action="async-remind">🔔 ${tr('ذكّر', 'Remind')} ${escapeHtml(oppName)}</button>`
-    : `<p>${tr('شارك رابط الدعوة مع صديقك لينضم ويلعب جولته.', 'Share the invite link with your friend so they can join and play.')}</p><button type="button" class="primary-button" data-action="async-copy-link">📋 ${tr('نسخ رابط الدعوة', 'Copy Invite Link')}</button>`;
+    : `<p>${tr('شارك رابط الدعوة مع صديقك لينضم ويلعب جولته.', 'Share the invite link with your friend so they can join and play.')}</p><button type="button" class="primary-button" data-action="async-copy-link">📋 ${tr('نسخ رابط الدعوة', 'Copy Invite Link')}</button><button type="button" class="ghost-button" data-action="async-cancel-match" data-from="waiting">🗑 ${tr('إلغاء التحدي', 'Cancel Challenge')}</button>`;
   openModal(
     tr('⏳ بانتظار الخصم', '⏳ Waiting for Opponent'),
     `<div class="async-waiting">
@@ -1236,6 +1355,13 @@ async function openAsyncExpiredScreen(match, room, myResult) {
   const oppWon = Boolean(match.winner_id && match.winner_id !== supabaseUser.id);
   if (iWon && myResult) await maybeCountAsyncMatchLocally(match, myResult, null, true);
   asyncModalContext = { match, room, myResult, oppResult: null, oppName };
+  // 210 (v1.5.15): show my own score/answers when I played — the same
+  // lines as the waiting screen — instead of hiding the result.
+  const settings = room ? roomRaceSettings(room) : { count: 10, seconds: 15, totalSeconds: null };
+  const total = settings.count;
+  const scoreLine = myResult
+    ? `<p>${tr('لعبْتَ جولتك:', 'You played your round:')} <b>${Number(myResult.score) || 0} ${tr('نقطة', 'pts')}</b> · ${Number(myResult.correct_answers) || 0}/${total} ${tr('إجابات صحيحة', 'correct')}</p>`
+    : `<p>${tr('لم تلعب جولتك.', 'You did not play your round.')}</p>`;
   const body = iWon
     ? `<p>🏆 ${tr('فزتَ بالانسحاب — لم يلعب', 'Won by forfeit —')} <b>${escapeHtml(oppName)}</b> ${tr('جولته خلال 48 ساعة', 'did not play their round within 48 hours')}</p>`
     : oppWon
@@ -1243,7 +1369,7 @@ async function openAsyncExpiredScreen(match, room, myResult) {
       : `<p>⏳ ${tr('انتهت مهلة هذه المباراة دون أن يلعب أحد', 'This match expired without anyone playing')}</p>`;
   openModal(
     tr('⏳ انتهت المهلة', '⏳ Deadline Passed'),
-    `<div class="async-waiting">${body}<button type="button" class="ghost-button" data-action="async-home">${tr('العودة للرئيسية', 'Back to Home')}</button></div>`,
+    `<div class="async-waiting">${body}${scoreLine}<button type="button" class="ghost-button" data-action="async-home">${tr('العودة للرئيسية', 'Back to Home')}</button></div>`,
     'info',
   );
 }
@@ -1272,15 +1398,12 @@ async function openAsyncFinalScreen(match, room, myResult, oppResult) {
   const oppScore = oppResult ? Number(oppResult.score) || 0 : 0;
   const myCorrect = myResult ? Number(myResult.correct_answers) || 0 : 0;
   const oppCorrect = oppResult ? Number(oppResult.correct_answers) || 0 : 0;
-  const walkoverNote = match.status === 'expired' && match.winner_id === supabaseUser.id
-    ? `<p>🏆 ${tr('فزتَ بالانسحاب — لم يلعب الخصم جولته خلال 48 ساعة', 'Won by forfeit — your opponent did not play within 48 hours')}</p>` : '';
   openModal(
     title,
     `<div class="async-final">
       <p class="async-final-score"><b>${escapeHtml(myName)}</b> ${myScore} — ${oppScore} <b>${escapeHtml(oppName)}</b></p>
       <p>✅ ${tr('إجابات صحيحة:', 'Correct:')} ${myCorrect}/${total} ${tr('مقابل', 'vs')} ${oppCorrect}/${total}</p>
       <p>⏱ ${tr('متوسط زمن الإجابة:', 'Avg answer time:')} ${avg(myResult)} ${tr('مقابل', 'vs')} ${avg(oppResult)}</p>
-      ${walkoverNote}
       <button type="button" class="primary-button" data-action="async-compare">📊 ${tr('مقارنة سؤالاً بسؤال', 'Question-by-Question Comparison')}</button>
       <button type="button" class="ghost-button" data-action="async-new-challenge">🔁 ${tr('تحدٍّ جديد ضد', 'New challenge vs')} ${escapeHtml(oppName)}</button>
       <button type="button" class="ghost-button" data-action="async-home">${tr('العودة للرئيسية', 'Back to Home')}</button>
@@ -1299,7 +1422,9 @@ async function openAsyncCompareScreen() {
   // 216 (v1.5.14 fix round): the comparison must re-derive the SAME set
   // the race used — the pool of the MATCH language (rooms.question_lang),
   // not the local UI language and not the full bank for an EN match.
-  const questions = seededPick(roomSeed(ctx.room.code), roomRaceSettings(ctx.room).count, asyncQuestionPool(roomRaceSettings(ctx.room).lang));
+  // 217 (v1.5.15): prefer the stored question ids (validated, with
+  // fallback to this same derivation) — see asyncMatchQuestions.
+  const questions = asyncMatchQuestions(ctx.room, ctx.match);
   const myAnswers = Array.isArray(ctx.myResult.answers) ? ctx.myResult.answers : [];
   const oppAnswers = Array.isArray(ctx.oppResult.answers) ? ctx.oppResult.answers : [];
   const byQ = (arr, i) => arr.find((a) => a && a.q === i);
@@ -1367,6 +1492,10 @@ async function openAsyncMatchScreen(match, room) {
   const mine = await sbFetchAsyncResult(match.id, supabaseUser.id);
   const myResult = mine.ok ? mine.result : null;
   const status = asyncMatchStatusForMe(match, myResult, null, supabaseUser.id);
+  // 211 (v1.5.15): a cancelled challenge has no screen — say so and stop
+  // (rows hide it, and joining refuses it explicitly; this is the guard
+  // for stale links/objects that still reach the router).
+  if (status === 'cancelled') { showToast(tr('أُلغي هذا التحدي من قبل منشئه', 'This challenge was cancelled by its creator')); return; }
   if (status === 'expired') { openAsyncExpiredScreen(match, roomRow, myResult); return; }
   if (status === 'finished') {
     const otherId = match.player1_id === supabaseUser.id ? match.player2_id : match.player1_id;
@@ -1442,6 +1571,39 @@ async function openAsync() {
   }
 }
 
+// 209 (v1.5.15): true rematch — a finished match's «new challenge vs X»
+// button now creates a NEW challenge with the SAME settings (count,
+// seconds, language) and a fresh code/link, instead of dropping the
+// player at the choose/setup steps with no opponent context. The link is
+// copied automatically, exactly like openAsync(); reaching X still needs
+// the player to share it (no in-app messaging — item 228 is parked).
+async function startRematch(ctx) {
+  const room = ctx && ctx.room ? ctx.room : null;
+  const oppName = (ctx && ctx.oppName) || tr('صديق', 'Friend');
+  if (!room) { openAsync(); return; }
+  if (!isAppOnline()) { showOfflineRequiredMessage(); return; }
+  const signedIn = await ensureSupabaseSignedIn('async-rematch');
+  if (!signedIn) { showToast(tr('سجّل الدخول بـ Google أولاً للمباريات غير المتزامنة', 'Sign in with Google first for async matches')); return; }
+  const settings = roomRaceSettings(room);
+  const created = await sbCreateRoom('async', settings, settings.lang);
+  if (!created.ok) { openModal(tr('🚪 تعذّر إنشاء التحدي', '🚪 Challenge Creation Failed'), `<p>${escapeHtml(created.reason || '')}</p>`, 'info'); return; }
+  const matchRes = await sbCreateAsyncMatch(created.room);
+  if (!matchRes.ok) { openModal(tr('🚪 تعذّر إنشاء التحدي', '🚪 Challenge Creation Failed'), `<p>${escapeHtml(matchRes.reason || '')}</p>`, 'info'); return; }
+  const code = created.room.code;
+  const link = buildRoomInviteLink(code);
+  try { await navigator.clipboard.writeText(link); } catch (error) { /* clipboard unavailable */ }
+  const play = await openConfirm(
+    tr('✅ تحدٍّ جديد جاهز', '✅ New Challenge Ready'),
+    tr(`<p>تحدٍّ جديد ضد <b>${escapeHtml(oppName)}</b> جاهز — الرابط منسوخ، أرسله إليه.</p><p>رمز التحدي: <b>${code}</b></p><p>الإعدادات: <b>${roomSettingsLine(roomRaceSettings(created.room))}</b></p><p>⏳ المهلة: 48 ساعة من الآن — يلعب كل منكما جولته على وقته.</p><p>رابط الدعوة: <b>${link}</b></p>`, `<p>A new challenge vs <b>${escapeHtml(oppName)}</b> is ready — the link is copied, send it to them.</p><p>Challenge Code: <b>${code}</b></p><p>Settings: <b>${roomSettingsLine(roomRaceSettings(created.room))}</b></p><p>⏳ Deadline: 48 hours from now — each of you plays your round on your own time.</p><p>Invite Link: <b>${link}</b></p>`),
+    tr('🎮 العب جولتك الآن', '🎮 Play Your Round Now'),
+    tr('نسخ الرابط مجدداً', 'Copy Link Again'),
+  );
+  if (play === true) startAsyncRace(created.room, matchRes.match, oppName, true);
+  else if (play === 'secondary') {
+    try { await navigator.clipboard.writeText(link); showToast(tr('تم نسخ رابط الدعوة', 'Invite link copied')); } catch (error) { /* clipboard unavailable */ }
+  }
+}
+
 async function openAsyncJoinStep() {
   const rawCode = await openPrompt(
     tr('🚪 الانضمام إلى تحدٍّ', '🚪 Join a Challenge'),
@@ -1512,7 +1674,9 @@ async function asyncMatchRowHtml(entry) {
       ? `<span class="async-badge async-badge-waiting">${tr('بانتظار الخصم', 'Waiting for opponent')}</span>`
       : status === 'created'
         ? `<span class="async-badge async-badge-created">${tr('أُنشئت — بانتظار انضمام', 'Created — awaiting join')}</span>`
-        : status === 'finished'
+        : status === 'played-awaiting-join'
+          ? `<span class="async-badge async-badge-created">${tr('لعبتَ — بانتظار انضمام', 'You played — awaiting join')}</span>`
+          : status === 'finished'
           ? `<span class="async-badge async-badge-finished">${match.winner_id === meId ? tr('🏆 فزتَ', '🏆 You won') : match.winner_id ? tr('😔 خسرتَ', '😔 You lost') : tr('🤝 تعادل', '🤝 Draw')}</span>`
           : `<span class="async-badge async-badge-expired">${match.winner_id === meId ? tr('🏆 فوز بالانسحاب', '🏆 Forfeit win') : match.winner_id ? tr('انتهت — فاز الخصم بالانسحاب', 'Expired — opponent won by forfeit') : tr('⏳ انتهت المهلة', '⏳ Expired')}</span>`;
   const settings = room ? roomRaceSettings(room) : { count: 10, seconds: 15, totalSeconds: null };
@@ -1522,12 +1686,17 @@ async function asyncMatchRowHtml(entry) {
   let actionBtn = '';
   if (status === 'awaiting-you' || status === 'created') {
     actionBtn = `<button type="button" class="primary-button" data-action="play-async-match" data-match-id="${match.id}">🎮 ${tr('العب جولتك', 'Play Your Round')}</button>`;
-  } else if (status === 'awaiting-opponent' || status === 'finished' || status === 'expired') {
+  } else if (status === 'awaiting-opponent' || status === 'played-awaiting-join' || status === 'finished' || status === 'expired') {
     actionBtn = `<button type="button" class="ghost-button" data-action="open-async-match" data-match-id="${match.id}">${tr('عرض', 'View')}</button>`;
   }
-  const copyBtn = status === 'created'
+  const copyBtn = status === 'created' || status === 'played-awaiting-join'
     ? `<button type="button" class="ghost-button" data-action="async-copy-link" data-room-code="${code}">📋 ${tr('نسخ الرابط', 'Copy Link')}</button>` : '';
-  return `<div class="async-match-row"><div class="async-match-info"><strong>${escapeHtml(oppName)}</strong> ${badge}<span class="async-match-meta">${roomSettingsLine(settings)}${code ? ` · ${code}` : ''}</span>${remain}</div><div class="async-match-actions">${actionBtn}${copyBtn}</div></div>`;
+  // 211 (v1.5.15): the creator may cancel while nobody joined yet
+  // (player2_id empty — status 'created' or 'played-awaiting-join').
+  // The UPDATE itself enforces player1_id + empty seat + status='playing'.
+  const cancelBtn = status === 'created' || status === 'played-awaiting-join'
+    ? `<button type="button" class="ghost-button" data-action="async-cancel-match" data-match-id="${match.id}" data-from="list">🗑 ${tr('إلغاء التحدي', 'Cancel Challenge')}</button>` : '';
+  return `<div class="async-match-row"><div class="async-match-info"><strong>${escapeHtml(oppName)}</strong> ${badge}<span class="async-match-meta">${roomSettingsLine(settings)}${code ? ` · ${code}` : ''}</span>${remain}</div><div class="async-match-actions">${actionBtn}${copyBtn}${cancelBtn}</div></div>`;
 }
 
 async function openAsyncMatches() {
@@ -1567,13 +1736,32 @@ async function openAsyncMatches() {
     return;
   }
   const withStatus = entries.map((e) => ({ entry: e, status: asyncMatchStatusForMe(e.match, e.myResult, null, supabaseUser.id) }));
-  const activeList = withStatus.filter((x) => x.status !== 'finished' && x.status !== 'expired');
-  const doneList = withStatus.filter((x) => x.status === 'finished' || x.status === 'expired').slice(0, 5);
+  // 211 (v1.5.15): cancelled challenges are hidden — as if they never were.
+  const visible = withStatus.filter((x) => x.status !== 'cancelled');
+  const activeList = visible.filter((x) => x.status !== 'finished' && x.status !== 'expired');
+  const doneAll = visible.filter((x) => x.status === 'finished' || x.status === 'expired');
   const rows = [];
   for (const x of activeList) rows.push(await asyncMatchRowHtml(x.entry));
-  if (doneList.length) {
-    rows.push(`<p class="async-list-heading">${tr('آخر المباريات المنتهية:', 'Recent finished matches:')}</p>`);
-    for (const x of doneList) rows.push(await asyncMatchRowHtml(x.entry));
+  // 212 (v1.5.15): the finished section is collapsed by default (native
+  // <details>) and «عرض المزيد» reveals batches of 5 from the
+  // already-fetched 20 — no real cursor pagination in this cycle.
+  if (doneAll.length) {
+    const doneRows = [];
+    for (const x of doneAll) doneRows.push(await asyncMatchRowHtml(x.entry));
+    const firstBatch = doneRows.slice(0, 5).join('');
+    const restBatches = [];
+    for (let i = 5; i < doneRows.length; i += 5) {
+      restBatches.push(`<div class="async-done-batch" hidden>${doneRows.slice(i, i + 5).join('')}</div>`);
+    }
+    const remaining = doneRows.length - 5;
+    const moreBtn = remaining > 0
+      ? `<button type="button" class="ghost-button async-done-more" data-action="async-done-more">${tr('عرض المزيد', 'Show more')} (${remaining})</button>` : '';
+    rows.push(`<details class="async-done"><summary class="async-list-heading">${tr('آخر المباريات المنتهية', 'Recent finished matches')} (${doneAll.length})</summary><div class="async-list">${firstBatch}${restBatches.join('')}${moreBtn}</div></details>`);
+  }
+  // The fetch is capped at 20 (sbFetchMyAsyncMatches) — say so honestly
+  // when the cap was hit, instead of silently hiding older matches.
+  if (entries.length >= 20) {
+    rows.push(`<p class="async-list-note">${tr('تُعرض أحدث 20 مباراة.', 'Showing the latest 20 matches.')}</p>`);
   }
   openModal(tr('⏳ مبارياتي', '⏳ My Matches'), `<div class="async-list">${rows.join('')}</div>`, 'info');
   refreshAsyncTurnBadge(true);
@@ -1790,7 +1978,7 @@ const BASE_QUESTIONS = [
 
 const EN_BASE_TRANSLATIONS = {
   1: { question: 'Which is the first Surah in the order of the Mushaf?', options: ['Al-Fatihah', 'Al-Baqarah', 'Al-Ikhlas', 'An-Nas'], explanation: 'Surah Al-Fatihah is the opening chapter of the Noble Quran.' },
-  2: { question: 'Which is the longest Surah in the Noble Quran?', options: ['Al-Baqarah', 'Ali \'Imran', 'An-Nisa', 'Al-Ma\'idah'], explanation: 'Surah Al-Baqarah is the longest Surah with 286 verses.' },
+  2: { question: 'Which is the longest Surah in the Noble Quran?', options: ['Al-Baqarah', 'Ali \'Imran', 'A\n-Nisa', 'Al-Ma\'idah'], explanation: 'Surah Al-Baqarah is the longest Surah with 286 verses.' },
   3: { question: 'How many Surahs are in the Noble Quran?', options: ['110 Surahs', '112 Surahs', '114 Surahs', '120 Surahs'], explanation: 'The Noble Quran contains 114 Surahs.' },
   4: { question: 'In which month was the Quran revealed?', options: ['Rajab', 'Sha\'ban', 'Ramadan', 'Dhul-Hijjah'], explanation: 'Allah says: "The month of Ramadan in which was revealed the Quran."' },
   5: { question: 'Which Surah does not begin with the Basmalah?', options: ['Al-Anfal', 'At-Tawbah', 'Yunus', 'Hud'], explanation: 'Surah At-Tawbah (Bara\'ah) begins without Bismillah ir-Rahman ir-Rahim.' },
@@ -2352,7 +2540,7 @@ function applyLanguageToDOM() {
   }
   const verFooter = document.getElementById('appVersionFooter');
   if (verFooter) {
-    verFooter.textContent = tr('سباق المعلومات · v1.5.14', 'Knowledge Race · v1.5.14');
+    verFooter.textContent = tr('سباق المعلومات · v1.5.15', 'Knowledge Race · v1.5.15');
   }
   updateHomeStats();
   applyKidsMode();
@@ -3710,68 +3898,61 @@ function renderTeacherScreen() {
       const qOpts = isEn() && q.en && Array.isArray(q.en.options) ? q.en.options : q.options;
       const students = session.students || [];
       const studentsHtml = students.length
-        ? students.map((st) => {
-          const cls = st.lastCorrect === true ? 'ok' : st.lastCorrect === false ? 'bad' : '';
-          const ansLabel = st.lastAnswerIndex !== null && st.lastAnswerIndex !== undefined
-            ? `${letters[st.lastAnswerIndex] || ''} ${st.lastCorrect ? '✓' : '✕'}`
-            : tr('بانتظار الإجابة…', 'Waiting…');
-          return `<div class="teacher-student-row ${cls}"><div><b>${escapeHtml(st.name)}</b><div><small>${ansLabel}</small></div></div><strong>${st.score || 0} ${tr('ن', 'pts')}</strong></div>`;
-        }).join('')
-        : `<p><small>${tr('لم ينضم طلاب بعد — شارك الرمز 5 أرقام أو جرّب تبويب «انضمام طالب».', 'No students yet — share the 5-digit code or test via the Student tab.')}</small></p>`;
+      ? students.map((st) => `
+          <div class="discover-row">
+            <span class="discover-row-main"><b>${escapeHtml(st.name)}</b><small>${st.lastCorrect === null || st.lastCorrect === undefined ? tr('بانتظار الإجابة', 'Awaiting answer') : st.lastCorrect ? tr('✓ صحيحة', '✓ Correct') : tr('✕ غير صحيحة', '✕ Wrong')}</small></span>
+            <small>${st.score || 0} ${tr('نقطة', 'pts')}</small>
+          </div>
+        `).join('')
+      : `<p>${tr('لا طلاب منضمون بعد — شارك الرمز مع طلابك.', 'No students yet — share the code.')}</p>`;
       ui.teacherHostPanel.innerHTML = `
         <article class="glass-card teacher-card">
-          <div class="teacher-code-box">
-            <div>
-              <small>${tr('رمز الجلسة الحية (5 أرقام)', 'Live Session Code (5 digits)')}</small>
-              <div class="teacher-code-digits" id="teacherLiveCode">${session.code}</div>
-            </div>
-            <div class="team-actions-row">
-              <button type="button" class="ghost-button" data-action="copy-teacher-code">📋 ${tr('نسخ الرمز', 'Copy')}</button>
-              <button type="button" class="primary-button" data-action="next-teacher-question">${tr('السؤال التالي للطلاب ←', 'Next Question →')}</button>
-            </div>
+          <h2>${tr('🏫 جلسة المعلم', '🏫 Teacher Session')} — ${session.code}</h2>
+          <p>${tr('شارك هذا الرمز مع طلابك', 'Share this code with your students')}: <b>${session.code}</b></p>
+          <p><b>${tr('السؤال الحالي (الجولة', 'Current question (Round')} ${session.round})</b>: ${escapeHtml(qText)}</p>
+          <ul class="teacher-options">
+            ${qOpts.map((opt, idx) => `<li>${letters[idx] || ''} — ${escapeHtml(isEn() && q.en && Array.isArray(q.en.options) ? opt : opt)}</li>`).join('')}
+          </ul>
+          <p>${tr('الإجابة الصحيحة', 'Correct answer')}: <b>${letters[q.correct] || ''}</b></p>
+          <div class="row">
+            <button type="button" class="primary-button" data-action="next-teacher-question">${tr('السؤال التالي ←', 'Next Question →')}</button>
+            <button type="button" class="ghost-button" data-action="copy-teacher-code">${tr('📋 نسخ الرمز', 'Copy Code')}</button>
           </div>
-          <div class="teacher-q-preview">
-            <small>${tr(`السؤال المعروض الآن (جولة #${session.round || 1}) · ${q.category}`, `Live Question (Round #${session.round || 1}) · ${CAT_EN[q.category] || q.category}`)}</small>
-            <h3>${escapeHtml(qText)}</h3>
-            <div class="teacher-opts-preview">${qOpts.map((opt, idx) => `<div class="teacher-opt-chip ${idx === q.correct ? 'is-correct' : ''}">${letters[idx]}: ${escapeHtml(opt)}</div>`).join('')}</div>
-          </div>
-          <div>
-            <strong>${tr(`إجابات المنضمين (${students.length})`, `Joined Students (${students.length})`)}</strong>
-            <div class="teacher-students-list" id="teacherStudentsList">${studentsHtml}</div>
-          </div>
+          <h3>${tr('الطلاب المنضمون', 'Joined Students')} (${students.length})</h3>
+          <div>${studentsHtml}</div>
         </article>
       `;
     }
   }
 
   if (ui.teacherStudentPanel && !isHost) {
-    const activeSession = teacherState.studentCode ? sessions[teacherState.studentCode] : null;
-    if (!activeSession) {
+    const code = teacherState.studentCode;
+    const session = code ? sessions[code] : null;
+    if (!session) {
       ui.teacherStudentPanel.innerHTML = `
-        <article class="glass-card teacher-card student-join-box">
-          <h2>${tr('🎓 انضمام طالب برمز المعلم', '🎓 Join Session as Student')}</h2>
-          <input type="text" id="teacherStudentNameInput" class="team-input" maxlength="24" value="${escapeHtml(displayProfileName())}" placeholder="${tr('اسم الطالب', 'Student name')}" />
-          <input type="text" id="teacherJoinCodeInput" class="team-input" maxlength="5" inputmode="numeric" value="${teacherState.hostCode || ''}" placeholder="${tr('رمز المعلم (5 أرقام)', '5-digit teacher code')}" />
-          <button type="button" class="primary-button" data-action="join-teacher-session">${tr('انضم للجلسة ←', 'Join Session →')}</button>
+        <article class="glass-card teacher-card">
+          <h2>${tr('🎓 الانضمام إلى جلسة معلم', '🎓 Join a Teacher Session')}</h2>
+          <p>${tr('أدخل رمز الجلسة المكوّن من 5 أرقام الذي أعطاك إياه معلمك.', 'Enter the 5-digit session code your teacher gave you.')}</p>
+          <div class="row">
+            <input type="text" id="teacherCodeInput" class="team-input" maxlength="5" inputmode="numeric" placeholder="12345" />
+            <button type="button" class="primary-button" data-action="join-teacher-session">${tr('انضمام ←', 'Join →')}</button>
+          </div>
         </article>
       `;
     } else {
-      const q = QUESTION_BANK.find((item) => item.id === activeSession.questionId) || QUESTION_BANK[0];
+      const q = QUESTION_BANK.find((item) => item.id === session.questionId) || QUESTION_BANK[0];
       const qText = isEn() && q.en && q.en.question ? q.en.question : q.question;
       const qOpts = isEn() && q.en && Array.isArray(q.en.options) ? q.en.options : q.options;
-      const roundKey = `${activeSession.code}-${activeSession.round}`;
-      const alreadyAnswered = teacherState.studentAnsweredKey === roundKey;
-      const me = (activeSession.students || []).find((s) => s.name === (teacherState.studentName || displayProfileName()));
+      const answered = teacherState.studentAnsweredKey === `${session.code}-${session.round}`;
       ui.teacherStudentPanel.innerHTML = `
-        <article class="glass-card teacher-card" id="studentQuestionBox">
-          <div class="card-heading"><span>${tr(`جلسة ${activeSession.code} · جولة #${activeSession.round || 1}`, `Session ${activeSession.code} · Round #${activeSession.round || 1}`)}</span><strong>${tr('نقاطك:', 'Score:')} ${me ? me.score : 0}</strong></div>
-          <h3>${escapeHtml(qText)}</h3>
-          <div class="answers-grid">${qOpts.map((opt, idx) => `
-            <button type="button" class="answer-button ${alreadyAnswered && idx === q.correct ? 'correct' : alreadyAnswered && me && me.lastAnswerIndex === idx && !me.lastCorrect ? 'wrong' : ''}" data-action="answer-teacher-question" data-answer-index="${idx}" ${alreadyAnswered ? 'disabled' : ''}>
-              <span class="answer-letter">${letters[idx]}</span><span class="answer-text">${escapeHtml(opt)}</span>
-            </button>
-          `).join('')}</div>
-          ${alreadyAnswered ? `<p><small>${tr('تم إرسال إجابتك للمعلم — بانتظار السؤال التالي…', 'Answer sent to teacher — waiting for next question…')}</small></p>` : ''}
+        <article class="glass-card teacher-card">
+          <h2>${tr('🎓 جلسة المعلم', '🎓 Teacher Session')} — ${session.code}</h2>
+          <p>${tr('المعلم', 'Teacher')}: <b>${escapeHtml(session.hostName || tr('المعلم', 'Teacher'))}</b></p>
+          <p><b>${tr('السؤال الحالي (الجولة', 'Current question (Round')} ${session.round})</b>: ${escapeHtml(qText)}</p>
+          <ul class="teacher-options">
+            ${qOpts.map((opt, idx) => `<li><button type="button" class="discover-row" data-action="answer-teacher-question" data-index="${idx}" ${answered ? 'disabled' : ''}>${letters[idx] || ''} — ${escapeHtml(opt)}</button></li>`).join('')}
+          </ul>
+          <p>${answered ? tr('✓ تم إرسال إجابتك لهذا السؤال', '✓ Your answer was submitted') : tr('اختر إجابتك — إرسال واحد فقط لكل سؤال.', 'Choose your answer — one submission per question.')}</p>
         </article>
       `;
     }
@@ -3779,37 +3960,44 @@ function renderTeacherScreen() {
 }
 
 function openTeacherScreen() {
-  clearRoundTimers();
-  renderTeacherScreen();
   showScreen('teacher');
+  renderTeacherScreen();
 }
 
-// 4) وضع المشاهدة Spectator (عرض مباشر لمسار السباق دون مشاركة)
-function startSpectatorMode(roomCode = '') {
-  const rooms = (() => { try { return JSON.parse(localStorage.getItem(ROOMS_KEY) || '[]'); } catch (e) { return []; } })();
-  const code = (roomCode || (rooms.length ? rooms[rooms.length - 1].code : 'LIVE01')).toUpperCase();
-  // إعدادات الغرفة التي نشاهدها (محلية أو افتراضية) — حتى لا تبقى المشاهدة على 10 أسئلة دائماً.
-  const localRoom = rooms.find((r) => r && String(r.code).toUpperCase() === code);
-  const specSettings = localRoom ? roomRaceSettings(localRoom) : { count: 10, seconds: 15, totalSeconds: null };
-  clearRoundTimers();
-  state.mode = 'spectator';
-  state.spectating = true;
-  state.campaignLevel = null;
-  state.teamBattle = null;
-  state.opponentName = tr('المتسابق ٢', 'Racer B');
-  state.tiebreakRound = 0;
-  state.raceTotal = specSettings.count;
-  state.powers = { skip: 0, freeze: 0, double: 0 };
-  state.doubleNext = false;
-  state.frozenUntil = 0;
-  state.tournament = null;
-  state.questions = seededPick(roomSeed(code), specSettings.count);
-  resetRaceState();
-  state.locked = true;
-  if (ui.race) ui.race.classList.add('is-spectating');
+// 4) وضع المشاهدة (Spectator)
+function openSpectatorScreen(code, fromUserAction) {
+  const spectator = window.sibaqSpectator;
+  if (!spectator) {
+    showToast(tr('وضع المشاهدة غير متوفر في هذه النسخة', 'Spectator mode is unavailable in this build'));
+    return;
+  }
+  const roomCode = String(code || '').trim();
+  if (!roomCode) {
+    showToast(tr('أدخل رمز الغرفة (5 أرقام) للمشاهدة', 'Enter the 5-digit room code to spectate'));
+    return;
+  }
+  if (spectator.state.roomCode === roomCode && fromUserAction) {
+    showToast(tr('أنت تشاهد هذه الغرفة بالفعل', 'You are already watching this room'));
+    return;
+  }
+  if (spectator.state.status !== 'idle') {
+    spectator.stop();
+    spectator.state.status = 'idle';
+  }
+  const currentRoom = spectator.join(roomCode);
+  if (!currentRoom) {
+    showToast(tr('رمز الغرفة غير صحيح', 'Room code is invalid'));
+    return;
+  }
+  showScreen('spectator');
   if (ui.spectatorBanner) {
-    ui.spectatorBanner.hidden = false;
     ui.spectatorBanner.textContent = tr(`👁️ وضع المشاهدة المباشر (غرفة ${code}) — تتابع السباق دون مشاركة في الإجابة`, `👁️ Live Spectator Mode (Room ${code}) — Watching without answering`);
+  }
+  if (ui.spectatorStart) {
+    ui.spectatorStart.hidden = true;
+  }
+  if (ui.spectatorTimer) {
+    ui.spectatorTimer.textContent = '';
   }
   if (ui.opponentName) ui.opponentName.textContent = tr('المتسابق ٢', 'Racer B');
   if (ui.opponentAvatar) ui.opponentAvatar.textContent = '٢';
@@ -4805,6 +4993,18 @@ function showAnswerExplanationCard(question) {
   if (!ui.explanationCard || !question) return;
   updateExplanationCardBody(question);
   ui.explanationCard.hidden = false;
+  // 9/3 (v1.5.15): scroll the card into view — the fixed bottom nav
+  // (styles.css .bottom-nav, y 926–986 at 1920×998) otherwise covers the
+  // «next question» button at the bottom of a tall card. The
+  // scroll-margin-bottom: 112px on .explanation-card (styles.css, kept in
+  // sync with features.css:526) keeps it clear of the dock.
+  // behavior MUST be 'instant', not 'smooth': a CDP probe on the real
+  // 1920×998 render (sibaq-probe-scroll.mjs) showed the app's smooth call
+  // leaving scrollY = 0 after 1.2s (headless Chrome never advances the
+  // smooth animation), while 'instant' scrolled immediately (scrollY 46,
+  // button bottom 1022 → 976, clickable). The button lives inside a 3s
+  // auto-advance window, so a scroll that may never land is a defect.
+  ui.explanationCard.scrollIntoView({ block: 'nearest', behavior: 'instant' });
 
   const isLast = state.index + 1 >= state.questions.length;
   const baseLabel = isLast ? tr('عرض النتيجة ←', 'View Results →') : tr('السؤال التالي ←', 'Next Question →');
@@ -5975,7 +6175,7 @@ function openProfile() {
   `;
   openModal(
     tr('👤 ملف اللاعب واللغة', '👤 Player Profile & Settings'),
-    `<div class="profile-sheet">${statusBadge}<p><b>${escapeHtml(displayProfileName())}</b> · ${tr('اللقب', 'Title')}: ${title} · ${tr('المستوى', 'Level')} ${level}</p>${kpiGrid}${enCounterBox}${avatarPicker}${companionPicker}${leagueBox}<div class="ach-grid">${ach}</div><div class="update-section" id="updateSection"><h3>${tr('🔄 التحديثات', '🔄 Updates')}</h3><p>${tr('الإصدار الحالي', 'Current version')}: <b>v1.5.14</b></p><p class="update-status" id="updateStatus"></p><button type="button" class="ghost-button" data-action="check-update">${tr('التحقق من وجود تحديث', 'Check for updates')}</button></div><div class="profile-actions">${accountBtn}<button type="button" class="ghost-button" data-action="edit-name">${tr('تعديل الاسم', 'Edit Name')}</button><button type="button" class="ghost-button" data-action="enable-notifications">${tr('تفعيل الإشعارات', 'Enable Notifications')}</button><button type="button" class="ghost-button" data-action="open-our-apps">${tr('📱 تطبيقاتنا', '📱 Our Apps')}</button></div><p class="app-version-footer"><small>${tr('الإصدار v1.5.14', 'Version v1.5.14')}</small></p></div>`,
+    `<div class="profile-sheet">${statusBadge}<p><b>${escapeHtml(displayProfileName())}</b> · ${tr('اللقب', 'Title')}: ${title} · ${tr('المستوى', 'Level')} ${level}</p>${kpiGrid}${enCounterBox}${avatarPicker}${companionPicker}${leagueBox}<div class="ach-grid">${ach}</div><div class="update-section" id="updateSection"><h3>${tr('🔄 التحديثات', '🔄 Updates')}</h3><p>${tr('الإصدار الحالي', 'Current version')}: <b>v1.5.15</b></p><p class="update-status" id="updateStatus"></p><button type="button" class="ghost-button" data-action="check-update">${tr('التحقق من وجود تحديث', 'Check for updates')}</button></div><div class="profile-actions">${accountBtn}<button type="button" class="ghost-button" data-action="edit-name">${tr('تعديل الاسم', 'Edit Name')}</button><button type="button" class="ghost-button" data-action="enable-notifications">${tr('تفعيل الإشعارات', 'Enable Notifications')}</button><button type="button" class="ghost-button" data-action="open-our-apps">${tr('📱 تطبيقاتنا', '📱 Our Apps')}</button></div><p class="app-version-footer"><small>${tr('الإصدار v1.5.15', 'Version v1.5.15')}</small></p></div>`,
     'info',
   );
 }
@@ -6230,7 +6430,47 @@ function bindEvents() {
       else if (action === 'async-remind') copyAsyncRemind();
       else if (action === 'async-copy-link') copyAsyncInviteLink(actionTarget.dataset.roomCode);
       else if (action === 'async-compare') openAsyncCompareScreen();
-      else if (action === 'async-new-challenge') { closeModal(); openAsync(); }
+      else if (action === 'async-done-more') {
+        // 212 (v1.5.15): reveal the next hidden batch of 5 finished
+        // matches; hide the button when nothing is left hidden.
+        const modal = ui.modal;
+        const batches = modal ? [...modal.querySelectorAll('.async-done-batch[hidden]')] : [];
+        if (batches.length) batches[0].hidden = false;
+        const rowsLeft = modal ? modal.querySelectorAll('.async-done-batch[hidden] .async-match-row').length : 0;
+        if (rowsLeft <= 0) actionTarget.hidden = true;
+        else actionTarget.textContent = `${tr('عرض المزيد', 'Show more')} (${rowsLeft})`;
+      }
+      else if (action === 'async-cancel-match') {
+        // 211 (v1.5.15): creator-only cancel, confirmed, by flag.
+        // (The click dispatch is sync — promise chain, no await.)
+        const from = actionTarget.dataset.from || 'list';
+        const resolveCtx = (from === 'waiting' && asyncModalContext && asyncModalContext.match)
+          ? Promise.resolve({ match: asyncModalContext.match, room: asyncModalContext.room })
+          : actionTarget.dataset.matchId
+            ? findMyAsyncEntry(actionTarget.dataset.matchId).then((entry) => (entry ? { match: entry.match, room: entry.room } : null))
+            : Promise.resolve(null);
+        resolveCtx.then((ctx) => {
+          if (!ctx || !ctx.match) { showToast(tr('لم نعثر على المباراة', 'Match not found')); return; }
+          openConfirm(
+            tr('🗑 إلغاء التحدي', '🗑 Cancel Challenge'),
+            tr('<p>سيختفي هذا التحدي من «مبارياتي» ولن يستطيع أحد الانضمام إليه بعد الآن. لا يمكن التراجع عن الإلغاء من التطبيق.</p>', '<p>This challenge will disappear from “My Matches” and nobody will be able to join it afterwards. Cancelling cannot be undone from the app.</p>'),
+            tr('إلغاء التحدي', 'Cancel Challenge'),
+            tr('تراجع', 'Keep It'),
+          ).then((go) => {
+            if (go !== true) return;
+            sbCancelAsyncMatch(ctx.match, ctx.room).then((res) => {
+              if (!res.ok) {
+                openModal(tr('🗑 تعذّر الإلغاء', '🗑 Could Not Cancel'), `<p>${escapeHtml(res.reason || '')}</p>`, 'info');
+              } else {
+                showToast(tr('تم إلغاء التحدي', 'Challenge cancelled'));
+                if (from === 'list') { closeModal(); openAsyncMatches(); }
+                else { closeModal(); showScreen('home'); }
+              }
+            });
+          });
+        });
+      }
+      else if (action === 'async-new-challenge') { closeModal(); startRematch(asyncModalContext); }
       else if (action === 'async-home') { closeModal(); showScreen('home'); }
       else if (action === 'async-play-round') {
         const ctx = asyncModalContext;
