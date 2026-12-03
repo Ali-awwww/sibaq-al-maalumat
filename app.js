@@ -445,6 +445,29 @@ function roomRaceSettings(room) {
     lang: rawLang === 'en' ? 'en' : 'ar',
   };
 }
+// 363 (v1.5.18): live rooms finally have a lifetime. A random room is
+// only matchable while fresh (~90s); a 'waiting' room older than 10
+// minutes is stale (its host is gone — app killed mid-wait) and must be
+// refused, never matched. Live matches abandoned by both sides expire
+// after 30 minutes (sbExpireStaleLiveMatches, same lazy pattern as the
+// async expiry). All three windows are client-enforced; the atomic
+// claim in sbCreateMatch is the backstop for races.
+const LIVE_ROOM_FRESH_MS = 90 * 1000;
+const LIVE_ROOM_MAX_AGE_MS = 10 * 60 * 1000;
+const LIVE_MATCH_STALE_MS = 30 * 60 * 1000;
+function isLiveRoomFresh(room, nowMs = Date.now()) {
+  if (!room || !room.created_at) return false;
+  const t = new Date(room.created_at).getTime();
+  if (Number.isNaN(t)) return false;
+  return nowMs - t <= LIVE_ROOM_FRESH_MS;
+}
+function isLiveRoomStale(room, nowMs = Date.now()) {
+  if (!room || !room.created_at) return false;
+  const t = new Date(room.created_at).getTime();
+  if (Number.isNaN(t)) return false;
+  return nowMs - t > LIVE_ROOM_MAX_AGE_MS;
+}
+
 // N6 (v1.5.17): Arabic count agreement — 1 and 11+ take the singular
 // («11 دقيقة», not «11 دقائق»), 2 takes the dual («دقيقتان»), 3–10 the
 // plural («دقائق»). English needs no such rule (the tr() second branch).
@@ -571,6 +594,18 @@ function friendlyDbError(error, context) {
   if (/failed to fetch|networkerror|network request failed|load failed/i.test(raw)) {
     return tr('تعذّر الاتصال — تحقق من الإنترنت وحاول مجدداً', 'Could not connect — check your internet and try again');
   }
+  // N2 (v1.5.18, independent reviewer): the server trigger messages
+  // used to reach the player as raw technical English (with their own
+  // UUID). Translate them like every other DB error above.
+  if (/room create:/i.test(raw)) {
+    return tr('يمكنك إنشاء غرفة جديدة بعد دقيقتين من آخر غرفة — غرفة واحدة كل دقيقتين', 'You can create a new room 2 minutes after your last one — one room every 2 minutes');
+  }
+  if (/result duration:/i.test(raw)) {
+    return tr('مدة الجولة أطول من المسموح في هذه المباراة — لم تُحفظ النتيجة', 'This round lasted longer than the match allows — the score was not saved');
+  }
+  if (/apply_match_elo:/i.test(raw)) {
+    return tr('تعذّر تحديث تقييم Elo الآن — ستُعاد المحاولة في المباراة التالية', 'Could not update the Elo rating right now — it will be retried after the next match');
+  }
   return raw;
 }
 
@@ -656,13 +691,21 @@ async function sbJoinRoom(code) {
   const { data, error } = await client.from('rooms').select('*').eq('code', code).eq('status', 'waiting').maybeSingle();
   if (error) return { ok: false, reason: friendlyDbError(error, 'join-room') };
   if (!data) return { ok: false, reason: tr('لم نعثر على غرفة بهذا الرمز أو أنها بدأت بالفعل', 'Room not found with that code or it has already started') };
+  // 363 (v1.5.18): a 'waiting' room older than 10 minutes is a ghost —
+  // refuse it with a friendly message instead of a race against nobody.
+  // Async challenges live 48h by design, so they are exempt.
+  if (data.mode !== 'async' && isLiveRoomStale(data)) return { ok: false, reason: tr('انتهت صلاحية هذه الغرفة (مضى عليها أكثر من 10 دقائق) — اطلب رمزاً جديداً من صديقك', 'This room has expired (older than 10 minutes) — ask your friend for a new code') };
   return { ok: true, room: data };
 }
 
 async function sbFindRandomRoom() {
   const client = await getSupabaseClient();
   if (!client || !supabaseUser) return { ok: false, reason: tr('سجّل الدخول بـ Google أولاً', 'Sign in with Google first') };
-  const { data, error } = await client.from('rooms').select('*').eq('mode', 'random').eq('status', 'waiting').neq('host_id', supabaseUser.id).order('created_at', { ascending: true }).limit(1).maybeSingle();
+  // 363 (v1.5.18): only rooms created within ~90s — an older 'waiting'
+  // room is a ghost whose host is gone; matching it used to start a race
+  // against nobody (a free win against 0).
+  const freshSince = new Date(Date.now() - LIVE_ROOM_FRESH_MS).toISOString();
+  const { data, error } = await client.from('rooms').select('*').eq('mode', 'random').eq('status', 'waiting').neq('host_id', supabaseUser.id).gte('created_at', freshSince).order('created_at', { ascending: true }).limit(1).maybeSingle();
   if (error) return { ok: false, reason: friendlyDbError(error, 'find-room') };
   return { ok: true, room: data || null };
 }
@@ -670,12 +713,59 @@ async function sbFindRandomRoom() {
 async function sbCreateMatch(room, opponentId, matchType) {
   const client = await getSupabaseClient();
   if (!client || !supabaseUser) return { ok: false, reason: tr('سجّل الدخول بـ Google أولاً', 'Sign in with Google first') };
+  if (!room || !room.id) return { ok: false, reason: tr('الغرفة غير موجودة — أعد إنشاءها وحاول مجدداً', 'Room not found — please create a new one and try again') };
+  // 363 (v1.5.18): freshness guard — refuse a stale 'waiting' room
+  // (host gone >10 min) instead of starting a race against nobody. A
+  // failed re-read falls through to the atomic claim below, which is the
+  // backstop (a closed room is never 'waiting').
+  try {
+    const { data: roomRow } = await client.from('rooms').select('status,created_at,host_id,mode').eq('id', room.id).maybeSingle();
+    if (roomRow) {
+      if (roomRow.status !== 'waiting') return { ok: false, reason: tr('هذه الغرفة بدأت بالفعل أو أُغلقت — أنشئ غرفة جديدة', 'This room already started or was closed — please create a new one') };
+      if (isLiveRoomStale(roomRow)) return { ok: false, reason: tr('انتهت صلاحية هذه الغرفة (مضى عليها أكثر من 10 دقائق) — أنشئ غرفة جديدة', 'This room has expired (older than 10 minutes) — please create a new one') };
+      room = { ...room, ...roomRow };
+    }
+  } catch (error) { /* fall through — the claim below decides */ }
+  // 364 (v1.5.18): atomic claim — flip the room waiting→playing only
+  // while it is still 'waiting'. Two seekers racing the same room: only
+  // the first claim returns a row; the loser gets no row and must look
+  // for the next room instead of starting an orphan race.
+  const { data: claimed, error: claimError } = await client.from('rooms').update({ status: 'playing', started_at: new Date().toISOString() }).eq('id', room.id).eq('status', 'waiting').select().maybeSingle();
+  if (claimError) return { ok: false, reason: friendlyDbError(claimError, 'create-match') };
+  if (!claimed) return { ok: false, reason: tr('انضم لاعب آخر إلى هذه الغرفة للتو — نبحث عن غرفة أخرى', 'Another player just joined this room — looking for another one') };
   const isHost = room.host_id === supabaseUser.id;
   const row = { room_id: room.id, player1_id: isHost ? supabaseUser.id : room.host_id, player2_id: isHost ? opponentId : supabaseUser.id, status: 'playing', match_type: matchType || room.mode || 'random', current_question_index: 0, player1_score: 0, player2_score: 0 };
   const { data, error } = await client.from('matches').insert(row).select().single();
-  if (error) return { ok: false, reason: friendlyDbError(error, 'create-match') };
-  try { await client.from('rooms').update({ status: 'playing', started_at: new Date().toISOString() }).eq('id', room.id); } catch (error) { /* best-effort */ }
+  if (error) {
+    // The room is claimed (playing) but the match failed — close the
+    // room so it does not stay a ghost 'playing' room.
+    try { await client.from('rooms').update({ status: 'finished', finished_at: new Date().toISOString() }).eq('id', room.id); } catch (closeError) { /* best-effort */ }
+    return { ok: false, reason: friendlyDbError(error, 'create-match') };
+  }
   return { ok: true, match: data };
+}
+
+// 363 (v1.5.18): lazy expiry for abandoned LIVE matches — the live
+// twin of sbExpireStaleAsyncMatches. A match both sides walked away
+// from (both apps killed mid-race) used to stay 'playing' forever.
+// Called best-effort before matchmaking / joining; never throws.
+async function sbExpireStaleLiveMatches() {
+  try {
+    const client = await getSupabaseClient();
+    if (!client || !supabaseUser) return { expired: 0 };
+    const cutoff = new Date(Date.now() - LIVE_MATCH_STALE_MS).toISOString();
+    const { data: stale } = await client.from('matches').select('id,room_id').eq('status', 'playing').in('match_type', ['random', 'friend']).lt('created_at', cutoff).limit(20);
+    if (!stale || !stale.length) return { expired: 0 };
+    let expired = 0;
+    for (const m of stale) {
+      const { data } = await client.from('matches').update({ status: 'expired', winner_id: null }).eq('id', m.id).eq('status', 'playing').select().single();
+      if (data) {
+        expired += 1;
+        if (m.room_id) await sbMarkAsyncRoomFinished(client, m.room_id);
+      }
+    }
+    return { expired };
+  } catch (error) { return { expired: 0 }; }
 }
 
 async function waitForOpponent(room, seconds, token) {
@@ -1067,6 +1157,46 @@ async function sbFetchMyRating() {
   } catch (error) { return null; }
 }
 
+// 365 (v1.5.18): retry queue for the profiles totals push. The
+// mark_async_counted guard is consumed once, but the totals UPDATE used
+// to fire once, fire-and-forget, and die silently offline — losing the
+// server totals forever while the local profile stayed correct. The
+// queue holds ONE latest snapshot (absolute totals, never increments —
+// so a retried push can never double-count) and flushes on reconnect,
+// on foreground return, and on opening «مبارياتي».
+const PROFILE_PUSH_QUEUE_KEY = 'sibaq-profile-push-queue-v1';
+function loadProfilePushQueue() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PROFILE_PUSH_QUEUE_KEY) || 'null');
+    if (saved && saved.totals && typeof saved.totals === 'object') return saved;
+  } catch (error) { /* ignore */ }
+  return null;
+}
+function saveProfilePushQueue(entry) {
+  try {
+    if (!entry) localStorage.removeItem(PROFILE_PUSH_QUEUE_KEY);
+    else localStorage.setItem(PROFILE_PUSH_QUEUE_KEY, JSON.stringify(entry));
+  } catch (error) { /* storage unavailable — the push just stays local */ }
+}
+function enqueueProfileTotalsPush() {
+  if (!supabaseUser || !profile) return;
+  saveProfilePushQueue({
+    totals: { total_score: profile.xp, games_played: profile.games, games_won: profile.wins, best_streak: profile.bestStreak },
+    at: Date.now(),
+  });
+}
+async function flushProfileTotalsQueue() {
+  const entry = loadProfilePushQueue();
+  if (!entry) return true;
+  if (!isAppOnline() || !supabaseClient || !supabaseUser) return false;
+  try {
+    const { error } = await supabaseClient.from('profiles').update(entry.totals).eq('id', supabaseUser.id);
+    if (error) return false;
+    saveProfilePushQueue(null);
+    return true;
+  } catch (error) { return false; }
+}
+
 // N5 (v1.5.13): the double-count guard is server-side now. Before counting
 // anything, mark_async_counted() (SECURITY DEFINER) atomically appends this
 // match id to profiles.async_counted_match_ids and returns true ONLY the
@@ -1122,11 +1252,16 @@ async function maybeCountAsyncMatchLocally(match, myResult, oppResult, forcedWin
   }
   saveProfile();
   recordDailyActivity({ raceCompleted: true, correctAdded: Number(myResult.correct_answers) || 0 });
-  saveRaceHistory({ date: new Date().toISOString(), mode: 'async', score: Number(myResult.score) || 0, correct: Number(myResult.correct_answers) || 0, total, won });
+  // 367 (v1.5.18): remember who this async match was against, so the
+  // friends list can offer a one-tap rematch later.
+  const asyncOppName = eloOtherId ? await sbDisplayName(eloOtherId) : null;
+  saveRaceHistory({ date: new Date().toISOString(), mode: 'async', score: Number(myResult.score) || 0, correct: Number(myResult.correct_answers) || 0, total, won, opponentName: asyncOppName || undefined });
   try { localStorage.setItem(key, '1'); } catch (error) { /* no storage */ }
-  if (isAppOnline() && supabaseClient) {
-    supabaseClient.from('profiles').update({ total_score: profile.xp, games_played: profile.games, games_won: profile.wins, best_streak: profile.bestStreak }).eq('id', supabaseUser.id).then(() => {}, () => {});
-  }
+  // 365 (v1.5.18): queue the totals push and flush it — a failed push
+  // retries on reconnect / next open instead of dying with the guard
+  // already consumed.
+  enqueueProfileTotalsPush();
+  flushProfileTotalsQueue();
   updateHomeStats();
   return true;
 }
@@ -1218,11 +1353,16 @@ async function sbFetchMyAsyncMatches() {
   const list = matches || [];
   if (!list.length) return { ok: true, matches: [] };
   const roomIds = [...new Set(list.map((m) => m.room_id))];
-  const { data: rooms } = await client.from('rooms').select('*').in('id', roomIds);
+  // 362 (v1.5.18): a failed rooms fetch used to be swallowed — every
+  // match came back room: null and «العب جولتك» died with a silent
+  // TypeError. Fail honestly instead so the caller can show the error.
+  const { data: rooms, error: roomsError } = await client.from('rooms').select('*').in('id', roomIds);
+  if (roomsError) return { ok: false, reason: friendlyDbError(roomsError, 'fetch-rooms') };
   const roomById = {};
   (rooms || []).forEach((r) => { roomById[r.id] = r; });
   const matchIds = list.map((m) => m.id);
-  const { data: myResults } = await client.from('results').select('*').in('match_id', matchIds).eq('player_id', supabaseUser.id);
+  const { data: myResults, error: myResultsError } = await client.from('results').select('*').in('match_id', matchIds).eq('player_id', supabaseUser.id);
+  if (myResultsError) return { ok: false, reason: friendlyDbError(myResultsError, 'fetch-results') };
   const myResultByMatch = {};
   (myResults || []).forEach((r) => { myResultByMatch[r.match_id] = r; });
   return { ok: true, matches: list.map((m) => ({ match: m, room: roomById[m.room_id] || null, myResult: myResultByMatch[m.id] || null })) };
@@ -1254,35 +1394,43 @@ async function sbExpireStaleAsyncMatches(entries) {
     if (new Date(match.expires_at).getTime() > now) continue;
     const mine = entry.myResult;
     const otherId = match.player1_id === supabaseUser.id ? match.player2_id : match.player1_id;
+    // 359 (v1.5.18): «failed fetch» is NOT «opponent did not play». A
+    // failed opponent-result fetch used to leave oppResult null, and
+    // the branch below then wrote a PERMANENT false forfeit win for a
+    // round the opponent really played. Skip this match in this pass
+    // with no finalisation — the next open retries.
     let oppResult = null;
-    if (otherId) { const o = await sbFetchAsyncResult(match.id, otherId); if (o.ok) oppResult = o.result; }
+    let oppFetchFailed = false;
+    if (otherId) {
+      const o = await sbFetchAsyncResult(match.id, otherId);
+      if (o.ok) oppResult = o.result;
+      else oppFetchFailed = true;
+    }
+    if (oppFetchFailed) continue;
     // الطرفان لعبا ولم تُحسم النتيجة: حسمها كمنتهية لا كمنتهية الصلاحية (§5.1).
     if (mine && oppResult) {
       const fin = await sbFinalizeAsyncMatchIfComplete(match, mine);
       if (fin.finalized) { expired += 1; entry.match = fin.finalized; }
       continue;
     }
-    // لعبتُ وحدي: فوز بالانسحاب لي.
+    // لعبتُ وحدي، والجلب نجح فالخصم فعلاً لم يلعب: فوز بالانسحاب لي.
     if (mine && !oppResult) {
       const { data } = await client.from('matches').update({ status: 'expired', winner_id: supabaseUser.id }).eq('id', match.id).eq('status', 'playing').select().single();
       if (data) { expired += 1; entry.match = data; await sbMarkAsyncRoomFinished(client, match.room_id); await maybeCountAsyncMatchLocally(data, mine, null, true); }
       continue;
     }
-    // لم ألعب: إن كان عدّاد المرسلين ≥1 فلعب الخصم حتماً — العدّاد لا يزيد
-    // إلا بعد إدخال ناجح (sbSubmitAsyncResult)، وأنا بلا نتيجة هنا (وإلا
-    // عالجتني الفروع السابقة)، فالمُرسل هو الخصم. أكتب الانسحاب له (فائزاً)
-    // هنا بدل انتظار جهازه (N4، v1.5.13)، وإلا بقيت المباراة «playing» في
-    // قاعدة البيانات للأبد إن لم يفتح التطبيق أبداً. لا عدّ هنا: الخاسر
-    // أنا، وفوز الخصم يُحصى على جهازه عند عرض شاشة الانتهاء (:1031).
-    // (التعليق القديم زعم أن صف الخصم المحجوب يمنع الكتابة — لكن تعيين
-    // winner_id لا يحتاج قراءة صفه إطلاقاً.)
-    const submittedCount = Number(match.current_question_index) || 0;
-    if (submittedCount >= 1 && otherId) {
+    // لم ألعب: «هل لعب الخصم» يُشتق من صف results نفسه (أُعيد جلبه
+    // أعلاه ونجح)، لا من عدّاد current_question_index المرآوي —
+    // فشل RPC العدّاد في sbSubmitAsyncResult كان يضيّع فوزاً مستحقاً
+    // بانتهاء صامت بلا فائز. إن لعب الخصم فاز بالانسحاب (يُحصى فوزه
+    // على جهازه عند عرض شاشة الانتهاء)؛ وإلا بقيت المباراة «playing»
+    // في قاعدة البيانات للأبد إن لم يفتح التطبيق أبداً.
+    if (oppResult && otherId) {
       const { data } = await client.from('matches').update({ status: 'expired', winner_id: otherId }).eq('id', match.id).eq('status', 'playing').select().single();
       if (data) { expired += 1; entry.match = data; await sbMarkAsyncRoomFinished(client, match.room_id); }
       continue;
     }
-    // العدّاد 0 (أو بلا خصم أصلاً): لم يلعب أحد فتنتهي بصمت بلا فائز.
+    // لا نتيجة لأي طرف (أو بلا خصم أصلاً): لم يلعب أحد فتنتهي بصمت بلا فائز.
     const { data } = await client.from('matches').update({ status: 'expired', winner_id: null }).eq('id', match.id).eq('status', 'playing').select().single();
     if (data) { expired += 1; entry.match = data; await sbMarkAsyncRoomFinished(client, match.room_id); }
   }
@@ -1381,6 +1529,24 @@ function showAsyncReadyScreen({ match, room, opponentName, settings, questionCou
 }
 
 async function startAsyncRace(room, match, opponentName, isHost) {
+  // 362 (v1.5.18): defensive room re-fetch — a null room (rooms fetch
+  // failed upstream) used to reach asyncMatchQuestions → roomSeed(null)
+  // → a silent TypeError with no race and no message. Re-fetch here on
+  // the openAsyncMatchScreen pattern; give up honestly if it still fails.
+  if (!room) {
+    try {
+      const roomClient = await getSupabaseClient();
+      if (roomClient) {
+        const { data: roomRow } = await roomClient.from('rooms').select('*').eq('id', match.room_id).maybeSingle();
+        if (roomRow) room = roomRow;
+      }
+    } catch (error) { /* fall through — the null guard below decides */ }
+    if (!room) {
+      showToast(tr('تعذّر تحميل الغرفة — تحقق من الاتصال وحاول مجدداً', 'Could not load the room — check your connection and try again'));
+      openAsyncMatchScreen(match, null);
+      return;
+    }
+  }
   // 206 (v1.5.14): deadline guard — re-read status+deadline first: the
   // match object passed in may be stale (from a list), and a round must
   // never start on an expired match. A failed re-read falls back to the
@@ -1471,6 +1637,9 @@ async function finishAsyncRace() {
 }
 
 async function quitAsyncRace() {
+  // 360 (v1.5.18): save the remaining time BEFORE clearing the timer —
+  // cancelling the dialog resumes from it instead of resetting startedAt.
+  const remainingBefore = typeof state.remaining === 'number' ? state.remaining : (state.questionSeconds || 15);
   clearInterval(state.timerId);
   state.timerId = null;
   clearTimeout(state.nextTimer);
@@ -1484,7 +1653,7 @@ async function quitAsyncRace() {
   );
   if (go !== true) {
     if (wasLocked) state.nextTimer = window.setTimeout(() => advanceQuestion(), 3000);
-    else { state.startedAt = performance.now(); startTimer(); }
+    else startTimer(Math.max(0, remainingBefore));
     return;
   }
   finishRace();
@@ -1503,6 +1672,15 @@ function liveWaitModalHtml(room) {
 }
 
 async function startLiveWait(room) {
+  // N11 (v1.5.18, team reviewer): a replaced live wait closes its old
+  // room — the old loop used to return on token mismatch without closing
+  // anything, leaving the old room 'waiting' behind.
+  if (liveWait && liveWait.room && (!room || liveWait.room.id !== room.id)) {
+    const prev = liveWait;
+    prev.token.cancelled = true;
+    if (prev.joinTimer) window.clearTimeout(prev.joinTimer);
+    sbCloseRoom(prev.room);
+  }
   const token = { cancelled: false };
   liveWait = { room, token, phase: 'waiting', joinTimer: null };
   openModal(tr('🚪 بانتظار صديقك…', '🚪 Waiting for Friend…'), liveWaitModalHtml(room), 'info');
@@ -1528,6 +1706,9 @@ async function startLiveWait(room) {
   liveWait.joinTimer = window.setTimeout(() => {
     const w = liveWait; liveWait = null;
     if (!w) return;
+    // N13 (v1.5.18, team reviewer): the 1.2s join window honours a
+    // cancel — closing the «انضم صديقك!» modal must stop the race.
+    if (w.token.cancelled) return;
     closeModal();
     startOnlineRace(w.room, waited.match, oppName, true);
   }, 1200);
@@ -1584,10 +1765,14 @@ async function pollAsyncWaitMini() {
     if (!found.ok || !found.match) return;
     const m = found.match;
     if (m.player2_id) {
-      // 247: the opponent joined — expand back to the full waiting screen.
-      const match = m; const room = st.room; const myResult = st.myResult;
+      // F1 (v1.5.18, independent N1): route through openAsyncMatchScreen,
+      // never straight to the waiting screen — the opponent may already
+      // have PLAYED their round, and the waiting screen would show
+      // «بانتظار الخصم» + a Remind button for them. The router checks the
+      // opponent's result and opens the final screen instead.
+      const match = m; const room = st.room;
       hideWaitMini();
-      openAsyncWaitingScreen(match, room, myResult);
+      openAsyncMatchScreen(match, room);
       return;
     }
     if (m.status === 'cancelled' || m.status === 'finished' || isAsyncMatchExpired(m)) hideWaitMini();
@@ -1598,6 +1783,9 @@ async function pollAsyncWaitMini() {
 // Programmatic closeModal() calls are untouched.
 function closeModalOrMinimizeWait() {
   if (confirmResolver) { closeModal(); return; }
+  // N13 (v1.5.18): closing during the 'joined' 1.2s window cancels the
+  // wait (and its room) instead of letting the race start anyway.
+  if (liveWait && liveWait.phase === 'joined') { cancelLiveWait(); return; }
   if (liveWait && liveWait.phase === 'waiting' && document.getElementById('liveWaitingModal')) {
     closeModal();
     showWaitMini('live', liveWait.room, null, null);
@@ -1805,6 +1993,10 @@ function parseGhostLink(raw) {
     if (!payload || payload.v !== 1 || !Array.isArray(payload.q) || !payload.q.length || payload.q.length > GHOST_LINK_MAX_QUESTIONS) return null;
     if (!Array.isArray(payload.c) || payload.c.length !== payload.q.length) return null;
     if (!Array.isArray(payload.s) || payload.s.length !== payload.q.length) return null;
+    // N5 (v1.5.18, team reviewer): clamp the ghost's per-question seconds
+    // to the allowed list — a doctored link used to grant any timer
+    // (e.g. 3600s). Out-of-list values fall back to the default 15s.
+    if (payload.qs !== undefined) payload.qs = ROOM_QUESTION_SECONDS.includes(Number(payload.qs)) ? Number(payload.qs) : 15;
     return payload;
   } catch (error) { return null; }
 }
@@ -1818,7 +2010,10 @@ function startGhostRace(payload) {
   }
   const answers = payload.q.map((_, i) => ({ q: i, chosen: Array.isArray(payload.a) ? payload.a[i] : null, correct: Boolean(payload.c[i]), seconds: Math.max(0, Number(payload.s[i]) || 0) }));
   ghostRace = { answers, name: (payload.n || tr('صديق', 'Friend')), score: Number(payload.sc) || 0 };
-  startRace(`${ghostRace.name} 👻`, 'ghost', questions, null, payload.qs || 15);
+  // N5 (v1.5.18): clamp again at use — parseGhostLink already clamps,
+  // but a hand-built payload must never reach startRace unclamped.
+  const ghostSeconds = ROOM_QUESTION_SECONDS.includes(Number(payload.qs)) ? Number(payload.qs) : 15;
+  startRace(`${ghostRace.name} 👻`, 'ghost', questions, null, ghostSeconds);
 }
 function startGhost() {
   if (state.mode !== 'ghost' || !ghostRace) return;
@@ -1978,7 +2173,20 @@ async function openAsyncMatchScreen(match, room) {
   if (status === 'finished') {
     const otherId = match.player1_id === supabaseUser.id ? match.player2_id : match.player1_id;
     let oppResult = null;
-    if (otherId) { const o = await sbFetchAsyncResult(match.id, otherId); if (o.ok) oppResult = o.result; }
+    let oppFetchFailed = false;
+    if (otherId) {
+      const o = await sbFetchAsyncResult(match.id, otherId);
+      if (o.ok) oppResult = o.result;
+      else oppFetchFailed = true;
+    }
+    // Fix round (R2, F1): a failed opponent-result fetch is not a
+    // zero — never open the final screen with oppResult null (it would
+    // score the opponent as 0 and count a local win). Say so and stop;
+    // reopening the match retries the fetch.
+    if (oppFetchFailed) {
+      showToast(tr('تعذّر تحميل نتيجة الخصم — تحقق من الاتصال وحاول مجدداً', 'Could not load the opponent’s result — check your connection and try again'));
+      return;
+    }
     openAsyncFinalScreen(match, roomRow, myResult, oppResult);
     return;
   }
@@ -2268,6 +2476,19 @@ async function playAsyncMatchById(matchId) {
   if (!entry) return;
   closeModal();
   if (entry.myResult) { openAsyncMatchScreen(entry.match, entry.room); return; }
+  // 362 (v1.5.18): re-fetch a missing room before racing — the list
+  // fetch may have failed on weak 2G while the matches fetch succeeded.
+  // openAsyncMatchScreen re-fetches it too, so a still-missing room
+  // lands on the match screen with a message, never a silent TypeError.
+  if (!entry.room) {
+    try {
+      const roomClient = await getSupabaseClient();
+      if (roomClient) {
+        const { data: roomRow } = await roomClient.from('rooms').select('*').eq('id', entry.match.room_id).maybeSingle();
+        if (roomRow) entry.room = roomRow;
+      }
+    } catch (error) { /* fall through — startAsyncRace re-fetches again */ }
+  }
   const oppId = entry.match.player1_id === supabaseUser.id ? entry.match.player2_id : entry.match.player1_id;
   const oppName = oppId ? await sbDisplayName(oppId) : tr('صديق', 'Friend');
   startAsyncRace(entry.room, entry.match, oppName, entry.match.player1_id === supabaseUser.id);
@@ -2435,22 +2656,76 @@ async function recordDailyChallengeOnline() {
   } catch (error) { /* best-effort */ }
 }
 
-function recordOnlineResult() {
+// 361 (v1.5.18): a live tie is now a tie in the DATABASE too
+// (winner_id: null), not a win for the opponent — finishRace already
+// shows «تعادل» locally, but recordOnlineResult used to write the
+// opponent as winner. The write is guarded by .eq('status','playing')
+// so the two devices cannot overwrite each other's finish, and the
+// winner is decided from the STORED scores (re-read first), not the
+// possibly-stale local Realtime copy. 365: the profiles push goes
+// through the retry queue.
+async function recordOnlineResult() {
   if (state.mode === 'online' && onlineMatch) {
     const match = onlineMatch.match;
-    const won = state.playerScore > state.opponentScore;
-    if (isAppOnline() && supabaseClient && supabaseUser) {
-      supabaseClient.from('matches').update({ status: 'finished', winner_id: won ? supabaseUser.id : (onlineMatch.opponentId || null) }).eq('id', match.id).then(() => {}, () => {});
-      // 242 (v1.5.17): Elo moves once per match (RPC dedupes via elo_applied).
-      // 242: a tied score is an Elo draw (null winner) — `won` is
-      // false on a tie, so passing the opponent here would wrongly
-      // record a full Elo loss. (matches.winner_id keeps the app's
-      // pre-existing tie behaviour; only Elo treats it as a draw.)
-      if (onlineMatch.opponentId) sbApplyMatchElo(match, state.playerScore === state.opponentScore ? null : (won ? supabaseUser.id : onlineMatch.opponentId));
-      supabaseClient.from('rooms').update({ status: 'finished', finished_at: new Date().toISOString() }).eq('id', onlineMatch.room.id).then(() => {}, () => {});
-      supabaseClient.from('profiles').update({ total_score: profile.xp, games_played: profile.games, games_won: profile.wins, best_streak: profile.bestStreak }).eq('id', supabaseUser.id).then(() => {}, () => {});
+    const room = onlineMatch.room;
+    const opponentId = onlineMatch.opponentId;
+    const channel = onlineMatch.channel;
+    // Decide from the stored scores when they can be read: the last
+    // Realtime push may never have arrived on this device.
+    // Fix round (R1, 361): a failed stored-score re-read must never
+    // decide a winner from possibly-stale local scores (same class as
+    // 359) — retry the re-read once, then skip the winner write and
+    // the Elo call entirely. There is no retry trigger on this device
+    // after a skip (single caller finishRace, onlineMatch = null
+    // afterwards) — finalisation then falls to the opponent's finish
+    // or the 30-min lazy expiry (LIVE_MATCH_STALE_MS). Only the
+    // profile-totals push still runs: those totals are local and
+    // winner-independent.
+    let myScore = state.playerScore;
+    let oppScore = state.opponentScore;
+    let storedReadFailed = false;
+    if (isAppOnline() && supabaseClient) {
+      let stored = null;
+      let storedReadOk = false;
+      for (let attempt = 0; attempt < 2 && !storedReadOk; attempt++) {
+        try {
+          const { data, error } = await supabaseClient.from('matches').select('player1_score,player2_score').eq('id', match.id).maybeSingle();
+          if (error) throw error;
+          stored = data;
+          storedReadOk = true;
+        } catch (error) { stored = null; }
+      }
+      storedReadFailed = !storedReadOk;
+      if (stored && typeof stored.player1_score === 'number' && typeof stored.player2_score === 'number') {
+        const iAmP1 = supabaseUser && match.player1_id === supabaseUser.id;
+        myScore = iAmP1 ? stored.player1_score : stored.player2_score;
+        oppScore = iAmP1 ? stored.player2_score : stored.player1_score;
+      }
     }
-    if (onlineMatch.channel) { try { supabaseClient.removeChannel(onlineMatch.channel); } catch (error) { /* ignore */ } }
+    const tie = myScore === oppScore;
+    const won = myScore > oppScore;
+    const winnerId = tie ? null : (won ? (supabaseUser ? supabaseUser.id : null) : (opponentId || null));
+    if (!storedReadFailed && isAppOnline() && supabaseClient && supabaseUser) {
+      // Guarded write: only the first finisher lands; the loser's
+      // device gets no row back and does not overwrite it.
+      const { data } = await supabaseClient.from('matches').update({ status: 'finished', winner_id: winnerId }).eq('id', match.id).eq('status', 'playing').select().maybeSingle();
+      if (data) {
+        // 242 (v1.5.17): Elo moves once per match (RPC dedupes via elo_applied).
+        if (opponentId) sbApplyMatchElo(match, winnerId);
+      } else if (opponentId) {
+        // The opponent finished first — Elo is still owed once, and the
+        // RPC itself dedupes, so calling it here is safe.
+        sbApplyMatchElo(match, winnerId);
+      }
+      supabaseClient.from('rooms').update({ status: 'finished', finished_at: new Date().toISOString() }).eq('id', room.id).then(() => {}, () => {});
+    }
+    // R1: the totals push is winner-independent, so it still runs when
+    // the stored re-read failed and the winner write was skipped.
+    if (isAppOnline() && supabaseClient && supabaseUser) {
+      enqueueProfileTotalsPush();
+      flushProfileTotalsQueue();
+    }
+    if (channel) { try { supabaseClient.removeChannel(channel); } catch (error) { /* ignore */ } }
     onlineMatch = null;
   } else if (state.mode === 'daily') {
     recordDailyChallengeOnline();
@@ -2484,6 +2759,13 @@ window.sibaqSupabase = {
   arabicCountUnit,
   roomCreateThrottleRemainingMs,
   closeRoom: sbCloseRoom,
+  expireStaleLiveMatches: sbExpireStaleLiveMatches,
+  flushProfileTotalsQueue,
+  enqueueProfileTotalsPush,
+  isLiveRoomStale,
+  isLiveRoomFresh,
+  recentOpponents,
+  openFriendsScreen,
   hasDailyChallengeToday: sbHasDailyChallengeToday,
   applyMatchElo: sbApplyMatchElo,
   fetchMyRating: sbFetchMyRating,
@@ -3095,7 +3377,7 @@ function applyLanguageToDOM() {
   }
   const verFooter = document.getElementById('appVersionFooter');
   if (verFooter) {
-    verFooter.textContent = tr('سباق المعلومات · v1.5.17', 'Knowledge Race · v1.5.17');
+    verFooter.textContent = tr('سباق المعلومات · v1.5.18', 'Knowledge Race · v1.5.18');
   }
   updateHomeStats();
   applyKidsMode();
@@ -3140,6 +3422,7 @@ const state = {
   playerScore: 0,
   opponentScore: 0,
   streak: 0,
+  maxStreak: 0,
   correct: 0,
   times: [],
   answers: [],
@@ -3159,6 +3442,7 @@ const state = {
   botCorrect: false,
   locked: false,
   gameOver: false,
+  survivalEnded: false,
   currentQuestion: null,
   startedAt: 0,
   powers: { skip: 1, freeze: 1, double: 1 },
@@ -3225,6 +3509,9 @@ function loadProfile() {
         totalAnswered: saved.totalAnswered || 0,
         totalCorrect: saved.totalCorrect || 0,
         bestStreak: saved.bestStreak || 0,
+        bestSurvivalStreak: saved.bestSurvivalStreak || 0,
+        soundFx: saved.soundFx !== false,
+        music: saved.music === true,
         xp: saved.xp || 0,
         achievements: Array.isArray(saved.achievements) ? saved.achievements : [],
         google: saved.google || null,
@@ -3235,7 +3522,7 @@ function loadProfile() {
   } catch (error) {
     console.warn('Could not load profile', error);
   }
-  return { name: 'ضيف', isGuest: true, wins: 0, games: 0, totalAnswered: 0, totalCorrect: 0, bestStreak: 0, xp: 0, achievements: [], google: null, avatarId: 'default', companionId: 'siraj' };
+  return { name: 'ضيف', isGuest: true, wins: 0, games: 0, totalAnswered: 0, totalCorrect: 0, bestStreak: 0, bestSurvivalStreak: 0, soundFx: true, music: false, xp: 0, achievements: [], google: null, avatarId: 'default', companionId: 'siraj' };
 }
 
 function saveProfile() {
@@ -4933,7 +5220,7 @@ function openLeaguesModal() {
 function showScreen(name) {
   state.screen = name;
   // O1 (v1.5.17): the 218 badge poll lives only on the home screen.
-  if (name === 'home') startAsyncBadgePoll();
+  if (name === 'home') { startAsyncBadgePoll(); stopBackgroundMusic(); }
   else stopAsyncBadgePoll();
   [ui.home, ui.campaign, ui.hifz, ui.teacher, ui.race, ui.result].forEach((screen) => {
     if (!screen) return;
@@ -4998,6 +5285,7 @@ function resetRaceState() {
   state.playerScore = 0;
   state.opponentScore = 0;
   state.streak = 0;
+  state.maxStreak = 0;
   state.correct = 0;
   state.times = [];
   state.answers = [];
@@ -5033,6 +5321,7 @@ function getModeQuestionSource() {
 
 function startRace(opponentName = 'سراج', mode = 'training', sharedQuestions = null, categoryFilter = null, questionSeconds = 15, totalSeconds = null) {
   clearRoundTimers();
+  startBackgroundMusic();
   // 241 (v1.5.17): only a ghost race keeps the ghost record.
   if (mode !== 'ghost') ghostRace = null;
   state.mode = mode;
@@ -5049,6 +5338,8 @@ function startRace(opponentName = 'سراج', mode = 'training', sharedQuestions
   state.raceTotal = 10;
   state.powers = applyWheelBonusPowers({ skip: 1, freeze: 1, double: 1 });
   if (mode === 'async') state.powers = { skip: 0, freeze: 0, double: 0 }; // القوى مخفية في الوضع غير المتزامن (§6.4)
+  // 366 (v1.5.18): survival — one life, no powers, no second chances.
+  if (mode === 'survival') { state.powers = { skip: 0, freeze: 0, double: 0 }; state.survivalEnded = false; }
   state.questionSeconds = questionSeconds || 15;
   state.matchSeconds = totalSeconds || null;
   state.matchEndsAt = null;
@@ -5101,7 +5392,9 @@ function startRace(opponentName = 'سراج', mode = 'training', sharedQuestions
       ? (onlineEyebrowBase || tr('⏳ مباراة غير متزامنة', '⏳ Async Match'))
       : mode === 'ghost'
         ? tr('👻 سباق الشبح — تجاوز نتيجة صديقك', '👻 Ghost Race — beat your friend’s score')
-        : mode === 'tournament' && state.tournament
+        : mode === 'survival'
+      ? tr('🔥 وضع البقاء — خطأ واحد ينهي الجولة', '🔥 Survival Mode — one wrong answer ends the run')
+      : mode === 'tournament' && state.tournament
       ? tr(`بطولة الموسم · الجولة ${state.tournament.round + 1} من 3`, `Season Tournament · Round ${state.tournament.round + 1} of 3`)
       : categoryFilter
         ? tr(`اكتشف · سباق ${categoryFilter}`, `Discover · ${CAT_EN[categoryFilter] || categoryFilter} Race`)
@@ -5113,7 +5406,9 @@ function startRace(opponentName = 'سراج', mode = 'training', sharedQuestions
   if (raceTipEl) {
     raceTipEl.textContent = mode === 'async'
       ? tr('أجب في النصف الأول من وقت السؤال لتحصل على 10 نقاط بدلاً من 5.', 'Answer in the first half of the question time to earn 10 points instead of 5.')
-      : tr('أجب قبل الخصم لتحصل على 10 نقاط بدلاً من 5.', 'Answer before your opponent to earn 10 points instead of 5.');
+      : mode === 'survival'
+        ? tr('خطأ واحد ينهي الجولة — حافظ على سلسلتك!', 'One wrong answer ends the run — keep your streak alive!')
+        : tr('أجب قبل الخصم لتحصل على 10 نقاط بدلاً من 5.', 'Answer before your opponent to earn 10 points instead of 5.');
   }
   if (ui.questionTotal) ui.questionTotal.textContent = String(state.questions.length);
   if (ui.answeredTotal) ui.answeredTotal.textContent = String(state.questions.length);
@@ -5449,12 +5744,77 @@ function answerOrder() {
   scoreAnswer(isCorrect, wrongFeedback, [...state.orderPicked]);
 }
 
-function startTimer() {
+// 360 (v1.5.18): startTimer accepts the seconds left to resume from.
+// A plain start (no argument) is unchanged; a resume shifts the start
+// backwards so BOTH the ring and scoreAnswer's startedAt-based elapsed
+// keep the time already spent — cancelling «إنهاء الجولة» no longer
+// resets the question clock to a full round.
+// 370 (v1.5.18): sounds + music, WebAudio only — no audio assets to
+// ship. Effects (correct / wrong / win / click) and background music
+// have SEPARATE mute toggles in the profile (soundFx on by default,
+// music off by default — never autoplay anything annoying). Every call
+// is guarded by its toggle; the AudioContext is created lazily on the
+// first user gesture so it never blocks boot.
+let sibaqAudioCtx = null;
+function sibaqAudioContext() {
+  try {
+    if (!sibaqAudioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      sibaqAudioCtx = new AC();
+    }
+    if (sibaqAudioCtx.state === 'suspended') sibaqAudioCtx.resume();
+    return sibaqAudioCtx;
+  } catch (error) { return null; }
+}
+function sibaqPlayTone(freq, delayMs, durMs, type, gainVal) {
+  const ctx = sibaqAudioContext();
+  if (!ctx) return;
+  try {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type || 'sine';
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(gainVal || 0.06, ctx.currentTime + delayMs / 1000);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + (delayMs + durMs) / 1000);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(ctx.currentTime + delayMs / 1000);
+    osc.stop(ctx.currentTime + (delayMs + durMs) / 1000);
+  } catch (error) { /* audio unavailable — the game plays on silently */ }
+}
+function playSoundEffect(kind) {
+  if (!profile || profile.soundFx === false) return;
+  if (kind === 'correct') { sibaqPlayTone(880, 0, 140, 'sine', 0.07); sibaqPlayTone(1318.5, 110, 200, 'sine', 0.07); }
+  else if (kind === 'wrong') { sibaqPlayTone(196, 0, 260, 'sawtooth', 0.05); }
+  else if (kind === 'win') { [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => sibaqPlayTone(f, i * 130, 220, 'sine', 0.07)); }
+  else if (kind === 'click') { sibaqPlayTone(660, 0, 60, 'sine', 0.04); }
+}
+const SIBAQ_MUSIC_NOTES = [523.25, 587.33, 659.25, 783.99, 880.0, 783.99, 659.25, 587.33];
+let sibaqMusicTimer = null;
+let sibaqMusicStep = 0;
+function startBackgroundMusic() {
+  if (!profile || profile.music !== true || sibaqMusicTimer !== null) return;
+  if (!sibaqAudioContext()) return;
+  sibaqMusicStep = 0;
+  sibaqMusicTimer = window.setInterval(() => {
+    const note = SIBAQ_MUSIC_NOTES[sibaqMusicStep % SIBAQ_MUSIC_NOTES.length];
+    sibaqMusicStep += 1;
+    sibaqPlayTone(note, 0, 450, 'sine', 0.03);
+  }, 520);
+}
+function stopBackgroundMusic() {
+  if (sibaqMusicTimer !== null) { window.clearInterval(sibaqMusicTimer); sibaqMusicTimer = null; }
+}
+
+function startTimer(resumeSeconds = null) {
   clearInterval(state.timerId);
-  const start = performance.now();
+  const total = state.questionSeconds || 15;
+  const start = resumeSeconds === null ? performance.now() : performance.now() - Math.max(0, total - resumeSeconds) * 1000;
+  if (resumeSeconds !== null) state.startedAt = start;
   state.timerId = window.setInterval(() => {
     const elapsed = (performance.now() - start) / 1000;
-    state.remaining = Math.max(0, (state.questionSeconds || 15) - elapsed);
+    state.remaining = Math.max(0, total - elapsed);
     updateTimer();
     if (state.remaining <= 0) {
       clearInterval(state.timerId);
@@ -5651,6 +6011,10 @@ function scoreAnswer(isCorrect, wrongFeedback, chosen = null) {
     state.correct += 1;
     state.playerProgress = state.raceTotal ? Math.min(10, (state.correct / state.raceTotal) * 10) : Math.min(10, state.playerProgress + 1);
     state.streak += 1;
+    // Fix round (B1): track the live maximum — scoreAnswer zeroes
+    // state.streak on the first wrong answer, so finishRace can never
+    // recover the run's best streak from it afterwards.
+    state.maxStreak = Math.max(state.maxStreak || 0, state.streak);
     if (state.streak >= 3) unlockAchievement('streak-3');
     ui.feedback.textContent = kidsMode
       ? tr(`🌟 رائع يا بطل! إجابة صحيحة +${points} نقاط!`, `🌟 Awesome job! Correct answer +${points} pts!`)
@@ -5660,16 +6024,21 @@ function scoreAnswer(isCorrect, wrongFeedback, chosen = null) {
           ? tr(`إجابة صحيحة — +${points} نقاط، أنت الأسرع`, `Correct answer — +${points} pts, you were faster!`)
           : tr(`إجابة صحيحة — +${points} نقاط، الخصم كان أسرع`, `Correct answer — +${points} pts, opponent was faster`);
     ui.feedback.className = 'answer-feedback good';
+    playSoundEffect('correct');
     ui.card.classList.add('answer-correct');
     triggerRunnerReaction(ui.playerRunner, 'happy');
     burstSparkles();
     showCompanionMessage('correct');
   } else {
     state.streak = 0;
+    // 366 (v1.5.18): in survival the first wrong answer ends the run —
+    // advanceQuestion turns this flag into finishRace after the feedback.
+    if (state.mode === 'survival') state.survivalEnded = true;
     ui.feedback.textContent = kidsMode
       ? tr('💛 محاولة جميلة! ستصيب الإجابة في السؤال القادم بإذن الله!', '💛 Good try! You will get the next one!')
       : (wrongFeedback || tr('انتهى الوقت — لا تتوقف، السؤال التالي ينتظرك', 'Time is up — keep going!'));
     ui.feedback.className = 'answer-feedback bad';
+    playSoundEffect('wrong');
     ui.card.classList.add('answer-wrong');
     triggerRunnerReaction(ui.playerRunner, 'sad');
     if (kidsMode) showCompanionMessage('kids-encourage', tr('لا بأس يا بطل، التعلّم خطوة بخطوة!', 'Keep trying, learning happens step by step!'));
@@ -5721,6 +6090,9 @@ function handleAnswer(answerIndex) {
 
 function advanceQuestion() {
   if (state.gameOver || state.screen !== 'race') return;
+  // 366 (v1.5.18): survival ends on the first wrong answer — the
+  // feedback was already shown for 3s by scoreAnswer's nextTimer.
+  if (state.mode === 'survival' && state.survivalEnded) { finishRace(); return; }
   clearTimeout(state.nextTimer);
   state.nextTimer = null;
   clearInterval(state.nextCountdownTimer);
@@ -5750,6 +6122,7 @@ function showAnimatedFinalScore(score) {
 function finishRace() {
   state.gameOver = true;
   clearRoundTimers();
+  stopBackgroundMusic();
   clearRunnerReactions();
   if (ui.race) ui.race.classList.remove('is-racing');
   const accuracy = state.raceTotal ? Math.round((state.correct / state.raceTotal) * 100) : 0;
@@ -5893,12 +6266,26 @@ function finishRace() {
         ui.resultPrimaryBtn.dataset.action = 'replay-campaign-level';
       }
     }
-    if (ui.resultCampaignBtn) ui.resultCampaignBtn.hidden = false;
+    // 368 (v1.5.18): on a PASSED level the map button becomes
+    // «↻ إعادة المستوى» beside «المستوى التالي» — chasing 3 stars no
+    // longer means leaving for the map and re-picking the level. On a
+    // failed level it stays the campaign map.
+    if (ui.resultCampaignBtn) {
+      if (passed) {
+        ui.resultCampaignBtn.textContent = tr('↻ إعادة المستوى', '↻ Replay Level');
+        ui.resultCampaignBtn.dataset.action = 'replay-campaign-level';
+      } else {
+        ui.resultCampaignBtn.textContent = tr('خريطة الحملة', 'Campaign Map');
+        ui.resultCampaignBtn.dataset.action = 'open-campaign';
+      }
+      ui.resultCampaignBtn.hidden = false;
+    }
     setResultVictoryState(passed);
     showScreen('result');
     updateHomeStats();
     if (passed) {
       createConfetti();
+      playSoundEffect('win');
       showCompanionMessage('win');
       notify(tr(`🏆 اجتزت المستوى ${cfg.level}!`, `🏆 Passed Level ${cfg.level}!`), tr(`حصلت على ${stars} نجوم و+${lpGain} نقطة دوري`, `Earned ${stars} stars & +${lpGain} League pts`));
     }
@@ -5910,16 +6297,36 @@ function finishRace() {
     ui.resultPrimaryBtn.dataset.action = 'start-race';
   }
   if (ui.resultCampaignBtn) ui.resultCampaignBtn.hidden = true;
+  // 366 (v1.5.18): a survival run replays as survival, not training.
+  // Fix round (N21): the eyebrow/title/subtitle writes that used to
+  // live in this block were dead — the second survival block below
+  // overwrites them after bestSurvivalStreak is updated — so only the
+  // replay button stays here; the result text is set once, below.
+  if (state.mode === 'survival' && ui.resultPrimaryBtn) {
+    ui.resultPrimaryBtn.textContent = tr('العب وضع البقاء مجدداً', 'Play Survival Again');
+    ui.resultPrimaryBtn.dataset.action = 'start-survival';
+  }
 
   const playerWon = state.playerProgress > state.opponentProgress || (state.playerProgress === state.opponentProgress && state.playerScore >= state.opponentScore);
   const tie = state.playerProgress === state.opponentProgress && state.playerScore === state.opponentScore;
-  if (tie && !state.matchEndedByTotalTime && state.mode !== 'daily' && state.tiebreakRound < 3) { startTiebreakRound(); return; }
+  // Fix round (B2): survival ends on the first wrong answer, always —
+  // a tie with the bot (including 0–0 on question 1, the common case
+  // since the bot answers seconds later) must never open a tiebreak.
+  if (tie && !state.matchEndedByTotalTime && state.mode !== 'daily' && state.mode !== 'survival' && state.tiebreakRound < 3) { startTiebreakRound(); return; }
   const won = playerWon && !tie;
   profile.games += 1;
   profile.wins += won ? 1 : 0;
   profile.totalAnswered += state.raceTotal;
   profile.totalCorrect += state.correct;
-  profile.bestStreak = Math.max(profile.bestStreak, state.streak);
+  // Fix round (B1): record from the live maximum, not the streak left
+  // standing at the finish — scoreAnswer zeroes state.streak on the
+  // first wrong answer, before finishRace ever runs.
+  const runBestStreak = Math.max(state.streak, state.maxStreak || 0);
+  profile.bestStreak = Math.max(profile.bestStreak, runBestStreak);
+  // 366 (v1.5.18): the survival record lives in the profile (and the
+  // profile sheet shows it) — the longest run of consecutive correct
+  // answers before the run-ending mistake.
+  if (state.mode === 'survival') profile.bestSurvivalStreak = Math.max(profile.bestSurvivalStreak || 0, runBestStreak);
   let xpGain = state.playerScore + (won ? 15 : 5);
   if (state.mode === 'daily') {
     xpGain += 50;
@@ -5943,7 +6350,7 @@ function finishRace() {
     updateTeamsHomeUI();
   }
   syncProgressToSupabaseMetadata();
-  saveRaceHistory({ date: new Date().toISOString(), mode: state.mode, score: state.playerScore, correct: state.correct, total: state.raceTotal, won });
+  saveRaceHistory({ date: new Date().toISOString(), mode: state.mode, score: state.playerScore, correct: state.correct, total: state.raceTotal, won, opponentName: state.mode === 'online' ? state.opponentName : undefined });
   showAnimatedFinalScore(state.playerScore);
   ui.finalCorrect.textContent = `${state.correct}/${state.raceTotal}`;
   ui.finalAccuracy.textContent = `${accuracy}%`;
@@ -5984,12 +6391,22 @@ function finishRace() {
     ui.resultSubtitle.textContent = tr(`راجع المصادر وحاول مرة أخرى — +${lpGain} نقطة دوري.`, `Review the sources and try again — +${lpGain} League pts.`);
   }
   if (state.tiebreakRound > 0 && !tie) ui.resultSubtitle.textContent += tr(' (حُسم بسؤال فاصل ⚡)', ' (Decided by tiebreaker ⚡)');
+  // 366 (v1.5.18): the survival subtitle above must survive the
+  // tiebreak suffix — it is set after the generic title block, so a
+  // survival run never shows a generic win/lose line. The title names
+  // the run's best streak (fix round B1), not the zeroed streak.
+  if (state.mode === 'survival') {
+    ui.resultEyebrow.textContent = tr('🔥 وضع البقاء', '🔥 Survival Mode');
+    ui.resultTitle.textContent = tr(`سلسلتك: ${state.maxStreak || 0} إجابات صحيحة متتالية`, `Your streak: ${state.maxStreak || 0} correct in a row`);
+    ui.resultSubtitle.textContent = tr(`أطول سلسلة بقاء لك: ${profile.bestSurvivalStreak || 0} إجابات صحيحة متتالية.`, `Your longest survival streak: ${profile.bestSurvivalStreak || 0} correct in a row.`);
+  }
   setResultVictoryState(won || state.mode === 'daily');
   showScreen('result');
   updateHomeStats();
   recordOnlineResult();
   if (won) {
     createConfetti();
+    playSoundEffect('win');
     showCompanionMessage('win');
     notify(tr('🏆 فزت بالسباق!', '🏆 You won the race!'), tr(`نتيجتك ${state.playerScore} نقطة`, `Your score: ${state.playerScore} pts`));
   }
@@ -6490,14 +6907,21 @@ async function openOnlineQuick() {
   const signedIn = await ensureSupabaseSignedIn('random');
   if (!signedIn) { showToast(tr('سجّل الدخول بـ Google أولاً للمطابقة العشوائية', 'Sign in with Google first for random matchmaking')); return; }
   openModal(tr('🌐 مطابقة عشوائية', '🌐 Random Match'), `<div class="modal-loading"><span class="modal-spinner" aria-hidden="true"></span><p>${tr('جارٍ البحث عن خصم متصل عبر Supabase…', 'Searching for an online opponent via Supabase…')}</p></div>`, 'info');
-  const found = await sbFindRandomRoom();
-  if (found.ok && found.room) {
+  // 363 (v1.5.18): expire abandoned live matches before matchmaking.
+  sbExpireStaleLiveMatches();
+  // 364 (v1.5.18): up to 3 rooms — a lost atomic claim means another
+  // seeker took that room; look for the next one instead of starting
+  // an orphan race against a host who will never play.
+  let found = await sbFindRandomRoom();
+  for (let attempt = 0; attempt < 3 && found.ok && found.room; attempt++) {
     const matchRes = await sbCreateMatch(found.room, found.room.host_id, 'random');
-    if (!matchRes.ok) { openModal(tr('🌐 تعذّرت المطابقة', '🌐 Match Failed'), `<p>${matchRes.reason || tr('حاول مجدداً', 'Try again')}</p>`, 'info'); return; }
-    const hostName = await sbDisplayName(found.room.host_id);
-    closeModal();
-    startOnlineRace(found.room, matchRes.match, hostName, false);
-    return;
+    if (matchRes.ok) {
+      const hostName = await sbDisplayName(found.room.host_id);
+      closeModal();
+      startOnlineRace(found.room, matchRes.match, hostName, false);
+      return;
+    }
+    found = await sbFindRandomRoom();
   }
   if (found.ok === false) { openModal(tr('🌐 تعذّرت المطابقة', '🌐 Match Failed'), `<p>${found.reason || tr('حاول مجدداً', 'Try again')}</p>`, 'info'); return; }
   const created = await sbCreateRoom('random');
@@ -6650,6 +7074,8 @@ async function joinRoomByCodeInner(code) {
   }
   const signedIn = await ensureSupabaseSignedIn(`join:${code}`);
   if (!signedIn) { showToast(tr('سجّل الدخول بـ Google أولاً للانضمام إلى غرفة', 'Sign in with Google first to join a room')); return; }
+  // 363 (v1.5.18): expire abandoned live matches before joining.
+  sbExpireStaleLiveMatches();
   const res = await sbJoinRoom(code);
   if (!res.ok) { openModal(tr('🚪 تعذّر الانضمام', '🚪 Join Failed'), `<p>${res.reason || tr('تأكد من الرمز وحاول مجدداً', 'Check the code and try again')}</p>`, 'info'); return; }
   if (res.room.mode === 'async') { await joinAsyncRoom(res.room); return; }
@@ -6661,6 +7087,57 @@ async function joinRoomByCodeInner(code) {
   closeModal();
   startOnlineRace(res.room, matchRes.match, hostName, false);
 }
+// 367 (v1.5.18): permanent friends / recent opponents. Every online
+// or async race records the opponent's display name in the local race
+// history (see finishRace + maybeCountAsyncMatchLocally); this list
+// groups it per opponent so a rematch is one tap — no new code to
+// share from scratch. The challenge itself is a fresh async challenge
+// with default settings; the invite link is copied automatically.
+let lastFriendsList = [];
+function recentOpponents() {
+  const seen = new Map();
+  for (const h of loadHistory()) {
+    if (!h || !h.opponentName) continue;
+    const name = String(h.opponentName).trim();
+    if (!name || name === 'سراج') continue;
+    const prev = seen.get(name) || { name, games: 0, wins: 0, lastScore: 0, lastDate: '' };
+    prev.games += 1;
+    prev.wins += h.won ? 1 : 0;
+    prev.lastScore = h.score || 0;
+    prev.lastDate = h.date || prev.lastDate;
+    seen.set(name, prev);
+  }
+  return [...seen.values()].sort((a, b) => String(b.lastDate).localeCompare(String(a.lastDate)));
+}
+async function openFriendsScreen() {
+  const friends = recentOpponents();
+  lastFriendsList = friends;
+  const rows = friends.length
+    ? friends.map((f, i) => `<div class="source-item"><strong>${escapeHtml(f.name)}</strong><span>${f.games} ${tr('مباراة', 'matches')} · ${f.wins} ${tr('فوزاً', 'wins')} · ${tr('آخر نتيجة', 'last score')} ${f.lastScore}</span><button type="button" class="primary-button" data-action="challenge-friend" data-friend-idx="${i}">⚔️ ${tr('تحدَّ', 'Challenge')}</button></div>`).join('')
+    : `<div class="empty-state">${tr('لا خصوم بعد — العب سباقاً عبر الإنترنت أو مباراة غير متزامنة وسيظهر خصمك هنا.', 'No opponents yet — play an online race or an async match and your opponent will appear here.')}</div>`;
+  openModal(
+    tr('👥 أصدقائي / آخر الخصوم', '👥 Friends / Recent Opponents'),
+    `<div class="source-list">${rows}</div><p>${tr('زر «تحدَّ» ينشئ تحدياً غير متزامن جديداً بالإعدادات الافتراضية وينسخ رابط الدعوة — أرسله إلى صديقك.', '“Challenge” creates a new async challenge with default settings and copies the invite link — send it to your friend.')}</p>`,
+    'info',
+  );
+}
+async function challengeFriend(idx) {
+  const f = (lastFriendsList || [])[Number(idx)];
+  if (!f) return;
+  if (!isAppOnline()) { showOfflineRequiredMessage(); return; }
+  const signedIn = await ensureSupabaseSignedIn('challenge-friend');
+  if (!signedIn) { showToast(tr('سجّل الدخول بـ Google أولاً لتحدي صديق', 'Sign in with Google first to challenge a friend')); return; }
+  closeModal();
+  const created = await sbCreateRoom('async', { ...DEFAULT_ROOM_SETTINGS, totalSeconds: null });
+  if (!created.ok) { openModal(tr('🚪 تعذّر إنشاء التحدي', '🚪 Challenge Creation Failed'), `<p>${escapeHtml(created.reason || '')}</p>`, 'info'); return; }
+  const matchRes = await sbCreateAsyncMatch(created.room);
+  if (!matchRes.ok) { await sbCloseRoom(created.room); openModal(tr('🚪 تعذّر إنشاء التحدي', '🚪 Challenge Creation Failed'), `<p>${escapeHtml(matchRes.reason || '')}</p>`, 'info'); return; }
+  const link = buildRoomInviteLink(created.room.code);
+  try { await navigator.clipboard.writeText(link); } catch (error) { /* clipboard unavailable */ }
+  showToast(tr(`تم إنشاء تحدٍّ لـ ${f.name} — أُرسل الرابط إليه (الرمز ${created.room.code})`, `Challenge created for ${f.name} — send them the link (code ${created.room.code})`));
+  openAsyncMatchScreen(matchRes.match, created.room);
+}
+
 async function openLeaderboard() {
   const medalFor = (pos) => (pos === 1 ? '🥇' : pos === 2 ? '🥈' : pos === 3 ? '🥉' : `${pos}.`);
   const localRows = () => {
@@ -6769,12 +7246,13 @@ function openProfile() {
       <div class="profile-kpi-card"><strong>${profile.games}</strong><span>${tr('السباقات', 'Races')}</span></div>
       <div class="profile-kpi-card"><strong>${profile.wins}</strong><span>${tr('الانتصارات', 'Wins')}</span></div>
       <div class="profile-kpi-card"><strong>${profile.bestStreak}</strong><span>${tr('أفضل سلسلة', 'Best Streak')}</span></div>
+      <div class="profile-kpi-card"><strong>${profile.bestSurvivalStreak || 0}</strong><span>${tr('أطول سلسلة بقاء', 'Longest Survival Streak')}</span></div>
       <div class="profile-kpi-card"><strong id="profileEloValue">—</strong><span>${tr('تقييم Elo', 'Elo Rating')}</span></div>
     </div>
   `;
   openModal(
     tr('👤 ملف اللاعب واللغة', '👤 Player Profile & Settings'),
-    `<div class="profile-sheet">${statusBadge}<p><b>${escapeHtml(displayProfileName())}</b> · ${tr('اللقب', 'Title')}: ${title} · ${tr('المستوى', 'Level')} ${level}</p>${kpiGrid}${enCounterBox}${avatarPicker}${companionPicker}${leagueBox}<div class="ach-grid">${ach}</div><div class="update-section" id="updateSection"><h3>${tr('🔄 التحديثات', '🔄 Updates')}</h3><p>${tr('الإصدار الحالي', 'Current version')}: <b>v1.5.17</b></p><p class="update-status" id="updateStatus"></p><button type="button" class="ghost-button" data-action="check-update">${tr('التحقق من وجود تحديث', 'Check for updates')}</button></div><div class="profile-actions">${accountBtn}<button type="button" class="ghost-button" data-action="edit-name">${tr('تعديل الاسم', 'Edit Name')}</button><button type="button" class="ghost-button" data-action="enable-notifications">${tr('تفعيل الإشعارات', 'Enable Notifications')}</button><button type="button" class="ghost-button" data-action="open-our-apps">${tr('📱 تطبيقاتنا', '📱 Our Apps')}</button></div><p class="app-version-footer"><small>${tr('الإصدار v1.5.17', 'Version v1.5.17')}</small></p></div>`,
+    `<div class="profile-sheet">${statusBadge}<p><b>${escapeHtml(displayProfileName())}</b> · ${tr('اللقب', 'Title')}: ${title} · ${tr('المستوى', 'Level')} ${level}</p>${kpiGrid}${enCounterBox}${avatarPicker}${companionPicker}${leagueBox}<div class="ach-grid">${ach}</div><div class="update-section" id="updateSection"><h3>${tr('🔄 التحديثات', '🔄 Updates')}</h3><p>${tr('الإصدار الحالي', 'Current version')}: <b>v1.5.18</b></p><p class="update-status" id="updateStatus"></p><button type="button" class="ghost-button" data-action="check-update">${tr('التحقق من وجود تحديث', 'Check for updates')}</button></div><div class="profile-actions">${accountBtn}<button type="button" class="ghost-button" data-action="edit-name">${tr('تعديل الاسم', 'Edit Name')}</button><button type="button" class="ghost-button" data-action="toggle-sound-fx">${profile.soundFx === false ? tr('🔇 المؤثرات: مكتومة', '🔇 Sound FX: muted') : tr('🔊 المؤثرات: مفعّلة', '🔊 Sound FX: on')}</button><button type="button" class="ghost-button" data-action="toggle-music">${profile.music === true ? tr('🎵 الموسيقى: مفعّلة', '🎵 Music: on') : tr('🎵 الموسيقى: متوقفة', '🎵 Music: off')}</button><button type="button" class="ghost-button" data-action="enable-notifications">${tr('تفعيل الإشعارات', 'Enable Notifications')}</button><button type="button" class="ghost-button" data-action="open-our-apps">${tr('📱 تطبيقاتنا', '📱 Our Apps')}</button></div><p class="app-version-footer"><small>${tr('الإصدار v1.5.18', 'Version v1.5.18')}</small></p></div>`,
     'info',
   );
   // 242 (v1.5.17): Elo rating is server-side (profiles.rating) — fetch
@@ -6961,6 +7439,11 @@ function bindEvents() {
         setLanguage(actionTarget.dataset.lang);
         if (reopenProfile) openProfile();
       } else if (action === 'start-race') startRace();
+      else if (action === 'start-survival') startRace('سراج', 'survival');
+      else if (action === 'open-friends') openFriendsScreen();
+      else if (action === 'challenge-friend') challengeFriend(actionTarget.dataset.friendIdx);
+      else if (action === 'toggle-sound-fx') { profile.soundFx = profile.soundFx === false; saveProfile(); if (profile.soundFx) playSoundEffect('click'); openProfile(); }
+      else if (action === 'toggle-music') { profile.music = profile.music !== true; saveProfile(); if (profile.music) startBackgroundMusic(); else stopBackgroundMusic(); openProfile(); }
       else if (action === 'play-guest') playAsGuest();
       else if (action === 'open-campaign') openCampaign();
       else if (action === 'play-next-campaign') startCampaignLevel(campaignState.unlockedLevel);
@@ -7124,9 +7607,11 @@ function bindEvents() {
           hideWaitMini();
           if (liveWait && liveWait.phase === 'waiting') openModal(tr('🚪 بانتظار صديقك…', '🚪 Waiting for Friend…'), liveWaitModalHtml(liveWait.room), 'info');
         } else {
-          const match = st.match; const room = st.room; const myResult = st.myResult;
+          const match = st.match; const room = st.room;
           hideWaitMini();
-          if (match) openAsyncWaitingScreen(match, room, myResult);
+          // F1 (v1.5.18, independent N1): same router rule as the poll —
+          // the stored match may predate the opponent's round.
+          if (match) openAsyncMatchScreen(match, room);
         }
       }
       else if (action === 'async-home') {
@@ -7227,6 +7712,10 @@ function bindEvents() {
     updateConnectionStatus();
     mergeRemoteQuestions();
     flushPendingQuestionReports();
+    // Fix round (N15): a reconnect also retries any queued profiles
+    // totals push (365) — previously this only happened on a
+    // foreground return, a match count, or a live finish.
+    flushProfileTotalsQueue();
     showToast(tr('عاد الاتصال بالإنترنت ✓', 'Back online ✓'));
   });
   window.addEventListener('offline', () => {
@@ -7243,6 +7732,9 @@ function bindEvents() {
     // N7 (v1.5.17): the same home-screen gate the poll owns — a
     // foreground return on any other screen must not fetch.
     if (!document.hidden && state.screen === 'home') refreshAsyncTurnBadge();
+    // 365 (v1.5.18): a foreground return also retries any queued
+    // profiles totals push, on any screen.
+    if (!document.hidden) flushProfileTotalsQueue();
   });
   // O1 (v1.5.17): the poll is owned by showScreen() now (starts on
   // entering home, stops on leaving) — no timer is created here.
