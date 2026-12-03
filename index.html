@@ -62,6 +62,53 @@
   .update-section .primary-button {
     margin-top: 8px;
   }
+  /* 247 (v1.5.17): floating mini wait window (PiP) — room code +
+     live wait counter + cancel, above every screen. */
+  .wait-mini {
+    position: fixed;
+    bottom: 84px;
+    inset-inline-end: 12px;
+    z-index: 200;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    cursor: pointer;
+    max-width: calc(100% - 24px);
+  }
+  .wait-mini[hidden] {
+    display: none;
+  }
+  .wait-mini-code {
+    font-weight: 800;
+    letter-spacing: 1px;
+  }
+  .wait-mini-counter {
+    font-variant-numeric: tabular-nums;
+    opacity: 0.85;
+  }
+  .wait-mini-hint {
+    opacity: 0.85;
+    font-size: 0.9em;
+  }
+  .wait-mini-cancel {
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font-size: 1.1em;
+    cursor: pointer;
+    padding: 2px 6px;
+  }
+  /* 243 (v1.5.17): friend-online dot in match rows and details. */
+  .async-presence {
+    color: #2fbf71;
+    font-size: 0.85em;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .async-presence[hidden] {
+    display: none;
+  }
 </style>
   </head>
   <body>
@@ -335,7 +382,7 @@
             <button type="button" class="ghost-button" data-action="open-sources" data-i18n="usedSources">المصادر المستخدمة</button>
           </div>
 
-          <footer class="app-version-footer" id="appVersionFooter">سباق المعلومات · v1.5.16</footer>
+          <footer class="app-version-footer" id="appVersionFooter">سباق المعلومات · v1.5.17</footer>
         </section>
 
         <section class="screen campaign-screen" id="campaignScreen" hidden aria-labelledby="campaignTitle">
@@ -637,6 +684,15 @@
     </div>
 
     <div id="updateCard" class="update-card glass-card" hidden></div>
+
+    <!-- 247 (v1.5.17): floating mini wait window — room code + wait counter + cancel. Tap to expand. -->
+    <div id="waitMini" class="wait-mini glass-card" hidden data-action="wait-mini-expand" role="button" aria-label="نافذة الانتظار المصغّرة">
+      <span aria-hidden="true">⏳</span>
+      <span class="wait-mini-code" id="waitMiniCode">—</span>
+      <span class="wait-mini-counter" id="waitMiniCounter">0:00</span>
+      <span class="wait-mini-hint">بانتظار الصديق…</span>
+      <button type="button" class="wait-mini-cancel" data-action="wait-mini-cancel" aria-label="إلغاء">✕</button>
+    </div>
 
 <script src="questions.js"></script>
     <script src="config.js"></script>
