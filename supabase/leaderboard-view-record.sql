@@ -1,0 +1,35 @@
+-- 442 (v1.5.19) — leaderboard view definition record.
+--
+-- The view definition is MISSING from the repo (grep "CREATE VIEW" in
+-- supabase/*.sql = 0 hits; only a comment in migration-v1517-async-elo.sql:35
+-- mentions the view). The client (sbFetchLeaderboard) reads it with an
+-- explicit .order() since v1.5.19, so the app no longer depends on the
+-- view's own ordering — but the repo still needs the definition on file.
+--
+-- DO NOT INVENT the definition. Run the capture query in
+-- confirm-v1519-leaderboard-view.sql live, paste the returned
+-- pg_get_viewdef output below, and keep this file as the repo record.
+-- The parent runs the confirm live pre-publish and records the output.
+--
+-- Capture query (also in the confirm file):
+--   SELECT pg_get_viewdef('public.leaderboard'::regclass, true);
+--
+-- Live definition (captured 2026-12-04 from pg_get_viewdef, verbatim):
+--   SELECT id AS player_id,
+--       username,
+--       display_name,
+--       avatar_url,
+--       total_score,
+--       games_played,
+--       games_won,
+--       best_streak,
+--       row_number() OVER (ORDER BY total_score DESC, games_won DESC, created_at) AS rank_position,
+--       rating
+--    FROM profiles p
+--    ORDER BY total_score DESC, games_won DESC;
+--   (10 columns; rating last at position 10, as recorded in v1.5.17.)
+--
+-- Columns the client reads (sbFetchLeaderboard + the leaderboard modal):
+--   rank_position, display_name, username, total_score, games_won,
+--   best_streak, rating
+-- The confirm file checks the view exists with exactly these columns.
