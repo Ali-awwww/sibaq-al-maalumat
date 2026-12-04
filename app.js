@@ -404,12 +404,26 @@ async function ensureSupabaseSignedIn(pendingAction) {
   return false;
 }
 
+// 441 (v1.5.19): session cache for display names — every display used to
+// re-read profiles (my-matches rows, waiting screen, final screen, rematch,
+// matchmaking). One entry per id, 5-minute TTL; cleared when the player
+// changes their own name (edit-name action below).
+const DISPLAY_NAME_CACHE_TTL_MS = 5 * 60 * 1000;
+const displayNameCache = new Map();
+function clearDisplayNameCache(userId) {
+  if (userId) displayNameCache.delete(userId);
+  else displayNameCache.clear();
+}
 async function sbDisplayName(userId) {
   if (!userId || !supabaseClient) return tr('خصم متصل', 'Online Opponent');
+  const cached = displayNameCache.get(userId);
+  if (cached && Date.now() - cached.at < DISPLAY_NAME_CACHE_TTL_MS) return cached.name;
   try {
     const { data } = await supabaseClient.from('profiles').select('display_name,username').eq('id', userId).maybeSingle();
     const name = (data && (data.display_name || data.username)) || tr('خصم متصل', 'Online Opponent');
-    return isExcludedPlayerName(name) ? tr('خصم متصل', 'Online Opponent') : name;
+    const clean = isExcludedPlayerName(name) ? tr('خصم متصل', 'Online Opponent') : name;
+    displayNameCache.set(userId, { name: clean, at: Date.now() });
+    return clean;
   } catch (error) { return tr('خصم متصل', 'Online Opponent'); }
 }
 
@@ -429,7 +443,7 @@ function roomQuestionCountOptions() {
 }
 const ROOM_QUESTION_SECONDS = [10, 15, 20, 30];
 const ROOM_MATCH_SECONDS = [60, 120, 180, 300];
-const DEFAULT_ROOM_SETTINGS = { count: 10, seconds: 15, totalSeconds: null };
+const DEFAULT_ROOM_SETTINGS = { count: 10, seconds: 15, totalSeconds: null, maxPlayers: 2 };
 function roomRaceSettings(room) {
   const rawCount = room ? Number(room.question_count) : NaN;
   const rawSeconds = room ? Number(room.question_seconds) : NaN;
@@ -438,11 +452,14 @@ function roomRaceSettings(room) {
   // creation (rooms.question_lang). Pre-1.5.14 rooms have no such column,
   // so they default to 'ar' — the full bank, unchanged behaviour.
   const rawLang = room ? room.question_lang : undefined;
+  // 438 (v1.5.19): the player cap of a group challenge (rooms.max_players).
+  const rawMax = room ? Number(room.max_players) : NaN;
   return {
     count: Number.isInteger(rawCount) && rawCount >= 1 && rawCount <= QUESTION_BANK.length ? rawCount : 10,
     seconds: ROOM_QUESTION_SECONDS.includes(rawSeconds) ? rawSeconds : 15,
     totalSeconds: ROOM_MATCH_SECONDS.includes(rawTotal) ? rawTotal : null,
     lang: rawLang === 'en' ? 'en' : 'ar',
+    maxPlayers: Number.isInteger(rawMax) && rawMax >= 2 && rawMax <= 8 ? rawMax : 2,
   };
 }
 // 363 (v1.5.18): live rooms finally have a lifetime. A random room is
@@ -454,6 +471,9 @@ function roomRaceSettings(room) {
 // claim in sbCreateMatch is the backstop for races.
 const LIVE_ROOM_FRESH_MS = 90 * 1000;
 const LIVE_ROOM_MAX_AGE_MS = 10 * 60 * 1000;
+// F1 (v1.5.19): the 30-minute bound is enforced SERVER-side now by the
+// expire_stale_live_matches RPC (migration-v1519-rooms-claim-close.sql);
+// this constant is the documented client-side value of the same bound.
 const LIVE_MATCH_STALE_MS = 30 * 60 * 1000;
 function isLiveRoomFresh(room, nowMs = Date.now()) {
   if (!room || !room.created_at) return false;
@@ -513,12 +533,18 @@ function roomSettingsPickerHtml(options = {}) {
   // يلعب كل طرف على وقته؛ يُخفى الصف ويُحفظ match_seconds = NULL دائماً.
   const totalRowHtml = options.hideTotal ? '' : `<div class="room-settings-row"><span class="room-settings-label">${tr('وقت المباراة كلها:', 'Total match time:')}</span><div class="room-opt-group">${totalRow}</div></div>`;
   const hint = options.hideTotal
-    ? tr(`⏳ المهلة: 48 ساعة من الآن — يلعب كل منكما جولته على وقته. بنك الأسئلة فيه ${QUESTION_BANK.length} سؤالاً — اختر «الكل» لتلعبها كلها.`, `⏳ Deadline: 48 hours from now — each of you plays your round on your own time. The question bank has ${QUESTION_BANK.length} questions — pick “All” to play them all.`)
+    ? tr(`⏳ المهلة: 48 ساعة من الآن — يلعب كل لاعب جولته على وقته. بنك الأسئلة فيه ${QUESTION_BANK.length} سؤالاً — اختر «الكل» لتلعبها كلها.`, `⏳ Deadline: 48 hours from now — each of you plays your round on your own time. The question bank has ${QUESTION_BANK.length} questions — pick “All” to play them all.`)
     : tr(`بنك الأسئلة فيه ${QUESTION_BANK.length} سؤالاً — اختر «الكل» لتلعبها كلها. عند اختيار 100 سؤال فأكثر يعود وقت المباراة الكلي إلى «بلا حد» (ويمكنك تغييره بعدها إن أردت).`, `The question bank has ${QUESTION_BANK.length} questions — pick “All” to play them all. Picking 100+ questions resets the total match time to “No limit” (you can still change it afterwards if you want).`);
+  // 438 (v1.5.19): group challenges — a players row, async only. 2 is a
+  // duel; 4/6/8 make a group room (max_players > 2).
+  const playersRowHtml = options.showPlayers
+    ? `<div class="room-settings-row"><span class="room-settings-label">${tr('عدد اللاعبين:', 'Players:')}</span><div class="room-opt-group">${[2, 4, 6, 8].map((n) => chip('room-set-players', n, n === 2 ? tr('ثنائي', 'Duel (2)') : String(n), (pendingRoomSettings.maxPlayers || 2) === n)).join('')}</div></div>`
+    : '';
   return `<div class="room-settings">
     <div class="room-settings-row"><span class="room-settings-label">${tr('عدد الأسئلة:', 'Questions:')}</span><div class="room-count-box" role="group" aria-label="${tr('عدد الأسئلة', 'Question count')}">${countRow}</div></div>
     <div class="room-settings-row"><span class="room-settings-label">${tr('وقت كل سؤال:', 'Time per question:')}</span><div class="room-opt-group">${secRow}</div></div>
     ${totalRowHtml}
+    ${playersRowHtml}
     <p class="room-settings-hint">${hint}</p>
   </div>`;
 }
@@ -533,6 +559,7 @@ function refreshRoomSettingsChips() {
   mark('room-set-count', pendingRoomSettings.count);
   mark('room-set-seconds', pendingRoomSettings.seconds);
   mark('room-set-total', pendingRoomSettings.totalSeconds === null ? 'none' : pendingRoomSettings.totalSeconds);
+  mark('room-set-players', pendingRoomSettings.maxPlayers || 2);
 }
 
 function extractRoomCodeFromUrl(rawUrl) {
@@ -594,10 +621,18 @@ function friendlyDbError(error, context) {
   if (/failed to fetch|networkerror|network request failed|load failed/i.test(raw)) {
     return tr('تعذّر الاتصال — تحقق من الإنترنت وحاول مجدداً', 'Could not connect — check your internet and try again');
   }
-  // N2 (v1.5.18, independent reviewer): the server trigger messages
-  // used to reach the player as raw technical English (with their own
-  // UUID). Translate them like every other DB error above.
+  // N2 (v1.5.18, independent reviewer) + F2 (v1.5.19): the server
+  // trigger messages used to reach the player as raw technical English
+  // (with their own UUID). Translate them like every other DB error above.
   if (/room create:/i.test(raw)) {
+    // F2: the v1.5.19 guard reports the REAL remaining seconds
+    // (retry_after_seconds=N) — use it first; the per-device
+    // localStorage throttle second; the static 2-minute text last
+    // (server rejections from another device / cleared storage).
+    const serverSeconds = (/retry_after_seconds=(\d+)/i.exec(raw) || [])[1];
+    if (serverSeconds) return roomCreateThrottleMessage(Number(serverSeconds) * 1000);
+    const remainingMs = roomCreateThrottleRemainingMs();
+    if (remainingMs > 0) return roomCreateThrottleMessage(remainingMs);
     return tr('يمكنك إنشاء غرفة جديدة بعد دقيقتين من آخر غرفة — غرفة واحدة كل دقيقتين', 'You can create a new room 2 minutes after your last one — one room every 2 minutes');
   }
   if (/result duration:/i.test(raw)) {
@@ -636,7 +671,10 @@ async function sbCreateRoom(mode, settings, langOverride) {
   // 246 (v1.5.17): client throttle — one room per 2 minutes.
   const throttleMs = roomCreateThrottleRemainingMs();
   if (throttleMs > 0) return { ok: false, reason: roomCreateThrottleMessage(throttleMs), throttled: true, retryAfterMs: throttleMs };
-  const clean = settings ? roomRaceSettings({ question_count: settings.count, question_seconds: settings.seconds, match_seconds: settings.totalSeconds }) : { count: 10, seconds: 15, totalSeconds: null };
+  // 438 (v1.5.19): a group challenge carries its player cap in the
+  // room (max_players 2–8, validated by roomRaceSettings; live rooms
+  // and duels stay at 2).
+  const clean = settings ? roomRaceSettings({ question_count: settings.count, question_seconds: settings.seconds, match_seconds: settings.totalSeconds, max_players: settings.maxPlayers }) : { count: 10, seconds: 15, totalSeconds: null, maxPlayers: 2 };
   // 209 (v1.5.15): a rematch may pin the old match's language
   // (langOverride 'en'/'ar'); otherwise the creator's UI language,
   // exactly as before.
@@ -647,7 +685,7 @@ async function sbCreateRoom(mode, settings, langOverride) {
   let lastError = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     const code = genRoomCode();
-    const row = { code, host_id: supabaseUser.id, status: 'waiting', mode, max_players: 2, question_count: clean.count, question_seconds: clean.seconds, match_seconds: clean.totalSeconds, question_lang: lang };
+    const row = { code, host_id: supabaseUser.id, status: 'waiting', mode, max_players: clean.maxPlayers, question_count: clean.count, question_seconds: clean.seconds, match_seconds: clean.totalSeconds, question_lang: lang };
     const { data, error } = await client.from('rooms').insert(row).select().single();
     if (!error) { roomCreateThrottleRecord(); return { ok: true, room: data }; }
     lastError = error;
@@ -698,14 +736,20 @@ async function sbJoinRoom(code) {
   return { ok: true, room: data };
 }
 
-async function sbFindRandomRoom() {
+async function sbFindRandomRoom(excludeIds = []) {
   const client = await getSupabaseClient();
   if (!client || !supabaseUser) return { ok: false, reason: tr('سجّل الدخول بـ Google أولاً', 'Sign in with Google first') };
   // 363 (v1.5.18): only rooms created within ~90s — an older 'waiting'
   // room is a ghost whose host is gone; matching it used to start a race
   // against nobody (a free win against 0).
   const freshSince = new Date(Date.now() - LIVE_ROOM_FRESH_MS).toISOString();
-  const { data, error } = await client.from('rooms').select('*').eq('mode', 'random').eq('status', 'waiting').neq('host_id', supabaseUser.id).gte('created_at', freshSince).order('created_at', { ascending: true }).limit(1).maybeSingle();
+  let query = client.from('rooms').select('*').eq('mode', 'random').eq('status', 'waiting').neq('host_id', supabaseUser.id).gte('created_at', freshSince).order('created_at', { ascending: true });
+  // 439 (v1.5.19): matchmaking retries re-found the SAME room after a
+  // transient claim failure (oldest-first pick, no exclusion). Exclude
+  // rooms whose claim already failed once this round.
+  const tried = (excludeIds || []).filter((id) => typeof id === 'string' && id);
+  if (tried.length) query = query.not('id', 'in', `(${tried.join(',')})`);
+  const { data, error } = await query.limit(1).maybeSingle();
   if (error) return { ok: false, reason: friendlyDbError(error, 'find-room') };
   return { ok: true, room: data || null };
 }
@@ -730,7 +774,10 @@ async function sbCreateMatch(room, opponentId, matchType) {
   // while it is still 'waiting'. Two seekers racing the same room: only
   // the first claim returns a row; the loser gets no row and must look
   // for the next room instead of starting an orphan race.
-  const { data: claimed, error: claimError } = await client.from('rooms').update({ status: 'playing', started_at: new Date().toISOString() }).eq('id', room.id).eq('status', 'waiting').select().maybeSingle();
+  // F1 (v1.5.19, 431): the claim also records claimed_by — the only
+  // proof of who claimed the room — so the claimer can close a
+  // matchless ghost room afterwards (rooms_update_close policy).
+  const { data: claimed, error: claimError } = await client.from('rooms').update({ status: 'playing', started_at: new Date().toISOString(), claimed_by: supabaseUser.id }).eq('id', room.id).eq('status', 'waiting').select().maybeSingle();
   if (claimError) return { ok: false, reason: friendlyDbError(claimError, 'create-match') };
   if (!claimed) return { ok: false, reason: tr('انضم لاعب آخر إلى هذه الغرفة للتو — نبحث عن غرفة أخرى', 'Another player just joined this room — looking for another one') };
   const isHost = room.host_id === supabaseUser.id;
@@ -738,47 +785,69 @@ async function sbCreateMatch(room, opponentId, matchType) {
   const { data, error } = await client.from('matches').insert(row).select().single();
   if (error) {
     // The room is claimed (playing) but the match failed — close the
-    // room so it does not stay a ghost 'playing' room.
-    try { await client.from('rooms').update({ status: 'finished', finished_at: new Date().toISOString() }).eq('id', room.id); } catch (closeError) { /* best-effort */ }
+    // room so it does not stay a ghost 'playing' room. 431 (v1.5.19):
+    // the rooms_update_close policy now lets the claimer close it
+    // (claimed_by); a refusal is warned, never swallowed — supabase-js
+    // returns { data, error } instead of throwing on RLS denial, so
+    // the old bare try/catch hid it entirely.
+    try {
+      const { error: closeError } = await client.from('rooms').update({ status: 'finished', finished_at: new Date().toISOString() }).eq('id', room.id);
+      if (closeError) console.warn('تعذّر إغلاق الغرفة بعد فشل إدراج المباراة — بقيت playing بلا مباراة', closeError);
+    } catch (closeError) { console.warn('تعذّر إغلاق الغرفة بعد فشل إدراج المباراة — بقيت playing بلا مباراة', closeError); }
     return { ok: false, reason: friendlyDbError(error, 'create-match') };
   }
   return { ok: true, match: data };
 }
 
-// 363 (v1.5.18): lazy expiry for abandoned LIVE matches — the live
-// twin of sbExpireStaleAsyncMatches. A match both sides walked away
-// from (both apps killed mid-race) used to stay 'playing' forever.
-// Called best-effort before matchmaking / joining; never throws.
+// 363 (v1.5.18) + 433/N18 (v1.5.19): lazy expiry for abandoned LIVE
+// matches — the live twin of sbExpireStaleAsyncMatches. A match both
+// sides walked away from (both apps killed mid-race) used to stay
+// 'playing' forever. Called best-effort before matchmaking / joining;
+// never throws.
+// 433/N18: the expiry runs SERVER-side now (expire_stale_live_matches
+// RPC, SECURITY DEFINER — migration-v1519-rooms-claim-close.sql),
+// not as a client SELECT+UPDATE loop. Two reasons: (1) no client-side
+// policy can expire strangers' matches if the live matches SELECT is
+// participant-only — the sweep would not even see them (433); (2) the
+// client no longer updates strangers' matches at all (N18). The RPC
+// expires stale random/friend matches (>30 min, LIVE_MATCH_STALE_MS),
+// closes their rooms, and returns how many it expired.
 async function sbExpireStaleLiveMatches() {
   try {
     const client = await getSupabaseClient();
     if (!client || !supabaseUser) return { expired: 0 };
-    const cutoff = new Date(Date.now() - LIVE_MATCH_STALE_MS).toISOString();
-    const { data: stale } = await client.from('matches').select('id,room_id').eq('status', 'playing').in('match_type', ['random', 'friend']).lt('created_at', cutoff).limit(20);
-    if (!stale || !stale.length) return { expired: 0 };
-    let expired = 0;
-    for (const m of stale) {
-      const { data } = await client.from('matches').update({ status: 'expired', winner_id: null }).eq('id', m.id).eq('status', 'playing').select().single();
-      if (data) {
-        expired += 1;
-        if (m.room_id) await sbMarkAsyncRoomFinished(client, m.room_id);
-      }
-    }
-    return { expired };
-  } catch (error) { return { expired: 0 }; }
+    const { data, error } = await client.rpc('expire_stale_live_matches');
+    if (error) { console.warn('تعذّر إنهاء المباريات الحية المهجورة', error); return { expired: 0 }; }
+    return { expired: typeof data === 'number' ? data : 0 };
+  } catch (error) { console.warn('تعذّر إنهاء المباريات الحية المهجورة', error); return { expired: 0 }; }
 }
 
 async function waitForOpponent(room, seconds, token) {
   const client = await getSupabaseClient();
   if (!client) return { ok: false, reason: tr('مكتبة Supabase غير متاحة', 'Supabase library unavailable') };
   const deadline = Date.now() + seconds * 1000;
+  // 396 (v1.5.19): one poll step — the error used to be swallowed (only
+  // `data` was destructured) so a dead network looked like "no opponent
+  // yet" for the whole wait. An error fails honestly at once.
+  const pollOnce = async () => {
+    const { data, error } = await client.from('matches').select('*').eq('room_id', room.id).eq('status', 'playing').maybeSingle();
+    if (error) return { ok: false, reason: friendlyDbError(error, 'wait-opponent') };
+    if (data) return { ok: true, match: data };
+    return null;
+  };
   while (Date.now() < deadline) {
     // 247 (v1.5.17): a cancelled wait (mini-window ✕) stops polling.
     if (token && token.cancelled) return { ok: false, reason: 'cancelled' };
-    const { data } = await client.from('matches').select('*').eq('room_id', room.id).eq('status', 'playing').maybeSingle();
-    if (data) return { ok: true, match: data };
+    const found = await pollOnce();
+    if (found) return found;
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
+  // 396 (v1.5.19): the loop used to exit with no final check — a match
+  // that landed during the last 2s sleep was missed and the room was
+  // closed. One last poll before giving up.
+  if (token && token.cancelled) return { ok: false, reason: 'cancelled' };
+  const last = await pollOnce();
+  if (last) return last;
   return { ok: false, reason: tr('لم ينضم خصم بعد', 'No opponent joined yet') };
 }
 
@@ -795,7 +864,11 @@ async function sbPushScore() {
   // (recordOnlineResult touches matches/rooms/profiles only), so nothing
   // is lost by dropping the upsert; progress is now derived from this
   // same matches UPDATE in sbSubscribeToMatch below.
-  try { await supabaseClient.from('matches').update({ [column]: state.playerScore, current_question_index: state.index }).eq('id', onlineMatch.match.id); } catch (error) { /* best-effort — the next push retries */ }
+  // 399 (v1.5.19): per-player progress columns — the shared
+  // current_question_index is still written (legacy fallback for old
+  // clients), but the opponent's bar now reads THIS player's own column.
+  const indexColumn = isPlayer1 ? 'player1_question_index' : 'player2_question_index';
+  try { await supabaseClient.from('matches').update({ [column]: state.playerScore, [indexColumn]: state.index, current_question_index: state.index }).eq('id', onlineMatch.match.id); } catch (error) { /* best-effort — the next push retries */ }
 }
 
 function pushOnlineScore() {
@@ -812,16 +885,24 @@ function sbSubscribeToMatch() {
       const iAmP1 = onlineMatch.match.player1_id === supabaseUser.id;
       const oppScore = iAmP1 ? row.player2_score : row.player1_score;
       if (typeof oppScore === 'number') { state.opponentScore = oppScore; updateScoreboard(); }
-      // N1 (v1.5.13): the opponent's progress bar is derived from the
-      // shared current_question_index, which sbPushScore writes with every
-      // answered question. The old Realtime listener on results is gone
-      // with the upsert (see sbPushScore). Note the meaning change: the bar
-      // now tracks questions passed, not correct answers — closer to what a
-      // progress runner means. Caveat: the column is shared (last writer
-      // wins), so immediately after my own push the bar briefly reflects
-      // my index until the opponent's next push arrives.
-      if (typeof row.current_question_index === 'number') {
-        state.opponentProgress = Math.min(10, ((row.current_question_index + 1) / (state.raceTotal || 10)) * 10);
+      // 399 (v1.5.19): the opponent's bar now reads the OPPONENT's own
+      // progress column — the shared current_question_index used to be
+      // overwritten by my own push ("last writer wins"), so the bar
+      // briefly showed MY progress. Fallback: a row written by an old
+      // client has 0 in the per-player column and the opponent's index
+      // in the shared one — use the shared value only when it is not my
+      // own last write (state.index), i.e. it must be the opponent's.
+      // (N1 v1.5.13: the bar tracks questions passed, not correct
+      // answers — closer to what a progress runner means.)
+      const oppIndexColumn = iAmP1 ? 'player2_question_index' : 'player1_question_index';
+      const oppIndex = row[oppIndexColumn];
+      const legacyIndex = row.current_question_index;
+      let progressIndex = null;
+      if (typeof oppIndex === 'number' && oppIndex > 0) progressIndex = oppIndex;
+      else if (typeof legacyIndex === 'number' && legacyIndex !== state.index) progressIndex = legacyIndex;
+      else if (typeof oppIndex === 'number') progressIndex = oppIndex;
+      if (progressIndex !== null) {
+        state.opponentProgress = Math.min(10, ((progressIndex + 1) / (state.raceTotal || 10)) * 10);
         updateScoreboard();
       }
     })
@@ -856,6 +937,16 @@ async function startOnlineRace(room, match, opponentName, isHost) {
 //     نتيجته، وليعرف الفرض بتكاسل هل لعب أحد أصلاً دون قراءة صفوف محجوبة.
 let asyncMatch = null;
 let asyncModalContext = null;
+
+// 400 (v1.5.19): live updates for the full «waiting for opponent» screen —
+// see openAsyncWaitingScreen. One channel at a time; it stops itself when
+// the waiting screen is no longer the open modal.
+let asyncWaitChannel = null;
+function stopAsyncWaitChannel() {
+  if (!asyncWaitChannel) return;
+  try { if (supabaseClient) supabaseClient.removeChannel(asyncWaitChannel); } catch (error) { /* ignore */ }
+  asyncWaitChannel = null;
+}
 let asyncBadgeLastCheck = 0;
 const ASYNC_MATCH_EXPIRY_HOURS = 48;
 const ASYNC_MATCH_EXPIRY_MS = ASYNC_MATCH_EXPIRY_HOURS * 60 * 60 * 1000;
@@ -990,8 +1081,16 @@ function formatAsyncCountdown(expiresAt, nowMs = Date.now()) {
   const days = Math.floor(totalMinutes / 1440);
   const hours = Math.floor((totalMinutes % 1440) / 60);
   const minutes = totalMinutes % 60;
-  if (days > 0) return tr(`${days} ${arabicCountUnit(days, 'يوم', 'يومان', 'أيام')} و${hours} ${arabicCountUnit(hours, 'ساعة', 'ساعتان', 'ساعات')}`, `${days}d ${hours}h`);
-  if (hours > 0) return tr(`${hours} ${arabicCountUnit(hours, 'ساعة', 'ساعتان', 'ساعات')} و${minutes} ${arabicCountUnit(minutes, 'دقيقة', 'دقيقتان', 'دقائق')}`, `${hours}h ${minutes}m`);
+  // 410 (v1.5.19): zero units are hidden — «1 يوم و0 ساعات» and
+  // «1 ساعة و0 دقائق» used to render.
+  if (days > 0) {
+    if (hours > 0) return tr(`${days} ${arabicCountUnit(days, 'يوم', 'يومان', 'أيام')} و${hours} ${arabicCountUnit(hours, 'ساعة', 'ساعتان', 'ساعات')}`, `${days}d ${hours}h`);
+    return tr(`${days} ${arabicCountUnit(days, 'يوم', 'يومان', 'أيام')}`, `${days}d`);
+  }
+  if (hours > 0) {
+    if (minutes > 0) return tr(`${hours} ${arabicCountUnit(hours, 'ساعة', 'ساعتان', 'ساعات')} و${minutes} ${arabicCountUnit(minutes, 'دقيقة', 'دقيقتان', 'دقائق')}`, `${hours}h ${minutes}m`);
+    return tr(`${hours} ${arabicCountUnit(hours, 'ساعة', 'ساعتان', 'ساعات')}`, `${hours}h`);
+  }
   return tr(`${minutes} ${arabicCountUnit(minutes, 'دقيقة', 'دقيقتان', 'دقائق')}`, `${minutes}m`);
 }
 
@@ -1010,6 +1109,19 @@ function buildAsyncAnswers(questions, answers) {
 }
 
 // --- Supabase: إنشاء وانضمام ---
+// 438 (v1.5.19): a scoped ASYNC group challenge — one code, one seeded
+// question set, each player plays solo on their own time, ranking from the
+// results rows. No schema change: a group room is an async room with
+// max_players > 2; each player has their OWN match row in that room
+// (player1 = self, player2 = null) instead of sharing one 2-player row.
+// No live N-way sync, no multi-player Elo — the winner is the highest
+// score when the 48h deadline ends. The full live group race stays
+// DEFERRED: the engine is 2-player end-to-end (matches has only
+// player1/player2, one opponent lane, single winner_id, 2-player Elo).
+function isGroupAsyncRoom(room) {
+  return Boolean(room && room.mode === 'async' && Number(room.max_players) > 2);
+}
+
 async function sbCreateAsyncMatch(room, forcedIds) {
   const client = await getSupabaseClient();
   if (!client || !supabaseUser) return { ok: false, reason: tr('سجّل الدخول بـ Google أولاً', 'Sign in with Google first') };
@@ -1063,6 +1175,9 @@ async function sbFetchAsyncResult(matchId, playerId) {
 async function sbJoinAsyncMatch(room) {
   const client = await getSupabaseClient();
   if (!client || !supabaseUser) return { ok: false, reason: tr('سجّل الدخول بـ Google أولاً', 'Sign in with Google first') };
+  // 438 (v1.5.19): a group room has no player-2 seat to claim — each
+  // player joins with their own match row (sbJoinAsyncGroupMatch).
+  if (isGroupAsyncRoom(room)) return { ok: false, reason: tr('هذا تحدٍّ جماعي — انضم من لوحة التحدي الجماعي', 'This is a group challenge — join from the group board') };
   const found = await sbFetchAsyncMatchByRoom(room.id);
   if (!found.ok) return found;
   const match = found.match;
@@ -1092,7 +1207,10 @@ async function sbJoinAsyncMatch(room) {
       if (retry.ok && retry.match && retry.match.player2_id === supabaseUser.id) return { ok: true, match: retry.match };
       return { ok: false, reason: friendlyDbError(error, 'join-match') };
     }
-    try { await client.from('rooms').update({ status: 'playing', started_at: new Date().toISOString() }).eq('id', room.id); } catch (error) { /* best-effort */ }
+    // F1 (v1.5.19, 431): record the claimer here too — the async-join
+    // flip is the same waiting→playing claim, and its caller is the
+    // one who must be able to close the room if the match never lands.
+    try { await client.from('rooms').update({ status: 'playing', started_at: new Date().toISOString(), claimed_by: supabaseUser.id }).eq('id', room.id); } catch (error) { /* best-effort */ }
     return { ok: true, match: data || match };
   }
   return { ok: true, match };
@@ -1144,9 +1262,75 @@ async function sbApplyMatchElo(match, winnerId) {
   if (!match || !match.id || !supabaseClient || !supabaseUser) return false;
   try {
     const { data, error } = await supabaseClient.rpc('apply_match_elo', { p_match_id: match.id, p_winner_id: winnerId || null });
-    if (error) { console.warn('تعذّر تحديث تقييم Elo', error); return false; }
-    return data === true;
-  } catch (error) { console.warn('تعذّر تحديث تقييم Elo', error); return false; }
+    if (error) { console.warn('تعذّر تحديث تقييم Elo', error); enqueueEloRetry(match.id, winnerId); return false; }
+    // 401 (v1.5.19): the RPC returning false (not applied) used to lose
+    // Elo for this match silently. Queue a retry instead — the RPC
+    // dedupes via elo_applied, so a retry can never double-apply (if it
+    // was already applied elsewhere, the retries are harmless no-ops and
+    // the entry drops after 5 tries).
+    if (data === true) return true;
+    enqueueEloRetry(match.id, winnerId);
+    return false;
+  } catch (error) { console.warn('تعذّر تحديث تقييم Elo', error); enqueueEloRetry(match.id, winnerId); return false; }
+}
+
+// 401 (v1.5.19): Elo retry queue — sbApplyMatchElo used to be a single RPC
+// call, fire-and-forget at all three call sites: one transient failure
+// froze Elo for that match forever. A failed call now queues {matchId,
+// winnerId} (one entry per match — the latest winner wins) and the queue
+// flushes on the same triggers as the profile-totals queue (reconnect,
+// foreground return, match count, live finish). Entries older than 7 days
+// or retried 5 times are dropped with a warning.
+const ELO_RETRY_QUEUE_KEY = 'sibaq-elo-retry-queue-v1';
+const ELO_RETRY_MAX_TRIES = 5;
+const ELO_RETRY_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const ELO_RETRY_BASE_DELAY_MS = 5000;
+function loadEloRetryQueue() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(ELO_RETRY_QUEUE_KEY) || '[]');
+    if (Array.isArray(saved)) return saved.filter((e) => e && typeof e.matchId === 'string');
+  } catch (error) { /* ignore */ }
+  return [];
+}
+function saveEloRetryQueue(queue) {
+  try {
+    if (!queue || !queue.length) localStorage.removeItem(ELO_RETRY_QUEUE_KEY);
+    else localStorage.setItem(ELO_RETRY_QUEUE_KEY, JSON.stringify(queue));
+  } catch (error) { /* storage unavailable — the retry just stays in memory for this session */ }
+}
+function enqueueEloRetry(matchId, winnerId) {
+  if (!matchId) return;
+  const queue = loadEloRetryQueue().filter((e) => e.matchId !== matchId);
+  queue.push({ matchId, winnerId: winnerId || null, tries: 0, at: Date.now(), nextAt: Date.now() + ELO_RETRY_BASE_DELAY_MS });
+  saveEloRetryQueue(queue);
+}
+async function flushEloRetryQueue() {
+  if (!isAppOnline() || !supabaseClient || !supabaseUser) return false;
+  const now = Date.now();
+  const queue = loadEloRetryQueue();
+  if (!queue.length) return true;
+  const kept = [];
+  let changed = false;
+  for (const entry of queue) {
+    if (entry.tries >= ELO_RETRY_MAX_TRIES || now - (entry.at || now) > ELO_RETRY_MAX_AGE_MS) {
+      console.warn('أُسقطت إعادة محاولة Elo لمباراة بعد استنفاد المحاولات', entry.matchId);
+      changed = true;
+      continue;
+    }
+    if ((entry.nextAt || 0) > now) { kept.push(entry); continue; }
+    let applied = false;
+    try {
+      const { data, error } = await supabaseClient.rpc('apply_match_elo', { p_match_id: entry.matchId, p_winner_id: entry.winnerId || null });
+      applied = !error && data === true;
+    } catch (error) { applied = false; }
+    if (applied) { changed = true; continue; }
+    entry.tries += 1;
+    entry.nextAt = now + ELO_RETRY_BASE_DELAY_MS * Math.pow(2, entry.tries);
+    kept.push(entry);
+    changed = true;
+  }
+  if (changed) saveEloRetryQueue(kept);
+  return kept.length === 0;
 }
 async function sbFetchMyRating() {
   if (!supabaseClient || !supabaseUser) return null;
@@ -1262,13 +1446,17 @@ async function maybeCountAsyncMatchLocally(match, myResult, oppResult, forcedWin
   // already consumed.
   enqueueProfileTotalsPush();
   flushProfileTotalsQueue();
+  flushEloRetryQueue();
   updateHomeStats();
   return true;
 }
 
-async function sbFinalizeAsyncMatchIfComplete(match, myResult) {
+async function sbFinalizeAsyncMatchIfComplete(match, myResult, room) {
   const client = await getSupabaseClient();
   if (!client || !supabaseUser) return { finalized: null, oppResult: null };
+  // 438 (v1.5.19): a group match has no single opponent to finalise
+  // against — its winner is the top scorer when the deadline ends.
+  if (room && isGroupAsyncRoom(room)) return { finalized: null, oppResult: null };
   const isPlayer1 = match.player1_id === supabaseUser.id;
   const otherId = isPlayer1 ? match.player2_id : match.player1_id;
   if (!otherId || !myResult) return { finalized: null, oppResult: null };
@@ -1285,7 +1473,14 @@ async function sbFinalizeAsyncMatchIfComplete(match, myResult) {
     if (reread && reread.status === 'finished') fin = reread;
   }
   if (fin) {
-    try { await client.from('rooms').update({ status: 'finished', finished_at: new Date().toISOString() }).eq('id', match.room_id); } catch (error) { /* best-effort */ }
+    // 429 (v1.5.19): the rooms_update_close policy now lets a match
+    // participant close the room (not only the host). A refusal is
+    // warned, never swallowed — supabase-js returns { data, error }
+    // instead of throwing on RLS denial.
+    try {
+      const { error: closeError } = await client.from('rooms').update({ status: 'finished', finished_at: new Date().toISOString() }).eq('id', match.room_id);
+      if (closeError) console.warn('تعذّر إغلاق الغرفة بعد حسم المباراة غير المتزامنة — بقيت playing', closeError);
+    } catch (error) { console.warn('تعذّر إغلاق الغرفة بعد حسم المباراة غير المتزامنة — بقيت playing', error); }
     await maybeCountAsyncMatchLocally(fin, myResult, oppResult);
   }
   return { finalized: fin, oppResult };
@@ -1339,16 +1534,21 @@ async function sbSubmitAsyncResult() {
   try {
     await client.rpc('bump_async_submitted', { p_match_id: match.id, p_score_col: scoreColumn, p_score: state.playerScore });
   } catch (error) { /* best-effort — the results row above is the truth; the counter is a mirror only */ }
-  const fin = await sbFinalizeAsyncMatchIfComplete(match, myResult);
+  const fin = await sbFinalizeAsyncMatchIfComplete(match, myResult, asyncMatch.room);
   const bothPlayed = Boolean(fin.oppResult);
   return { ok: true, myResult, oppResult: fin.oppResult, bothPlayed, finalized: fin.finalized, match: fin.finalized || match };
 }
 
 // --- Supabase: القائمة والشارة والفرض بتكاسل ---
-async function sbFetchMyAsyncMatches() {
+async function sbFetchMyAsyncMatches(page = {}) {
   const client = await getSupabaseClient();
   if (!client || !supabaseUser) return { ok: false, reason: tr('سجّل الدخول بـ Google أولاً', 'Sign in with Google first') };
-  const { data: matches, error } = await client.from('matches').select('*').eq('match_type', 'async').or(`player1_id.eq.${supabaseUser.id},player2_id.eq.${supabaseUser.id}`).order('created_at', { ascending: false }).limit(20);
+  // 398 (v1.5.19): «مبارياتي» fetched only the first 20 matches, with no
+  // way to reach older ones. Pages of 20 via .range(); hasMore is true
+  // when a full page came back (the next fetch proves whether more exist).
+  const offset = Number.isInteger(page.offset) && page.offset >= 0 ? page.offset : 0;
+  const limit = Number.isInteger(page.limit) && page.limit >= 1 && page.limit <= 100 ? page.limit : 20;
+  const { data: matches, error } = await client.from('matches').select('*').eq('match_type', 'async').or(`player1_id.eq.${supabaseUser.id},player2_id.eq.${supabaseUser.id}`).order('created_at', { ascending: false }).range(offset, offset + limit - 1);
   if (error) return { ok: false, reason: friendlyDbError(error, 'fetch-matches') };
   const list = matches || [];
   if (!list.length) return { ok: true, matches: [] };
@@ -1365,7 +1565,7 @@ async function sbFetchMyAsyncMatches() {
   if (myResultsError) return { ok: false, reason: friendlyDbError(myResultsError, 'fetch-results') };
   const myResultByMatch = {};
   (myResults || []).forEach((r) => { myResultByMatch[r.match_id] = r; });
-  return { ok: true, matches: list.map((m) => ({ match: m, room: roomById[m.room_id] || null, myResult: myResultByMatch[m.id] || null })) };
+  return { ok: true, matches: list.map((m) => ({ match: m, room: roomById[m.room_id] || null, myResult: myResultByMatch[m.id] || null })), hasMore: list.length === limit };
 }
 
 // 206 (v1.5.14): lazy expiry used to update `matches` only, leaving the
@@ -1374,7 +1574,14 @@ async function sbFetchMyAsyncMatches() {
 // already closes the room — so it is not repeated there.)
 async function sbMarkAsyncRoomFinished(client, roomId) {
   if (!client || !roomId) return;
-  try { await client.from('rooms').update({ status: 'finished', finished_at: new Date().toISOString() }).eq('id', roomId); } catch (error) { /* best-effort */ }
+  // 429 (v1.5.19): a refusal is warned, never swallowed — supabase-js
+  // returns { data, error } instead of throwing on RLS denial, so the
+  // old bare try/catch hid it entirely. (0 rows with no error means
+  // the room was already closed — benign, stays silent.)
+  try {
+    const { error } = await client.from('rooms').update({ status: 'finished', finished_at: new Date().toISOString() }).eq('id', roomId);
+    if (error) console.warn('تعذّر إغلاق الغرفة بعد انتهاء المباراة — بقيت playing', error);
+  } catch (error) { console.warn('تعذّر إغلاق الغرفة بعد انتهاء المباراة — بقيت playing', error); }
 }
 
 async function sbExpireStaleAsyncMatches(entries) {
@@ -1392,6 +1599,18 @@ async function sbExpireStaleAsyncMatches(entries) {
     const match = entry.match;
     if (!match || match.status !== 'playing' || !match.expires_at) continue;
     if (new Date(match.expires_at).getTime() > now) continue;
+    // 438 (v1.5.19): a group match must never hit the 2-player forfeit
+    // branches below — player2 is always null, so «I played and the
+    // opponent did not» would write a false forfeit win for me. At the
+    // deadline the match expires with the top scorer as winner (or null
+    // when nobody played), and the room closes.
+    if (entry.room && isGroupAsyncRoom(entry.room)) {
+      const board = await sbFetchAsyncGroupBoard(entry.room);
+      const top = board.ok ? board.entries.find((e) => e.played) : null;
+      const { data } = await client.from('matches').update({ status: 'expired', winner_id: top ? top.playerId : null }).eq('id', match.id).eq('status', 'playing').select().single();
+      if (data) { expired += 1; entry.match = data; await sbMarkAsyncRoomFinished(client, match.room_id); }
+      continue;
+    }
     const mine = entry.myResult;
     const otherId = match.player1_id === supabaseUser.id ? match.player2_id : match.player1_id;
     // 359 (v1.5.18): «failed fetch» is NOT «opponent did not play». A
@@ -1409,7 +1628,7 @@ async function sbExpireStaleAsyncMatches(entries) {
     if (oppFetchFailed) continue;
     // الطرفان لعبا ولم تُحسم النتيجة: حسمها كمنتهية لا كمنتهية الصلاحية (§5.1).
     if (mine && oppResult) {
-      const fin = await sbFinalizeAsyncMatchIfComplete(match, mine);
+      const fin = await sbFinalizeAsyncMatchIfComplete(match, mine, entry.room);
       if (fin.finalized) { expired += 1; entry.match = fin.finalized; }
       continue;
     }
@@ -1631,15 +1850,22 @@ async function finishAsyncRace() {
     );
     return;
   }
-  if (res.bothPlayed) openAsyncMatchScreen(match, room);
+  // 438 (v1.5.19): a group match has no single opponent to wait for —
+  // the group screen (with the board) is the landing, not the 2-player
+  // waiting screen. bothPlayed is always false for groups (the 2-player
+  // finaliser skips them), so route on the room, not the flag.
+  if (res.bothPlayed || isGroupAsyncRoom(room)) openAsyncMatchScreen(match, room);
   else openAsyncWaitingScreen(match, room, res.myResult);
   refreshAsyncTurnBadge(true);
 }
 
 async function quitAsyncRace() {
-  // 360 (v1.5.18): save the remaining time BEFORE clearing the timer —
-  // cancelling the dialog resumes from it instead of resetting startedAt.
-  const remainingBefore = typeof state.remaining === 'number' ? state.remaining : (state.questionSeconds || 15);
+  // 360 (v1.5.18) + F3 (v1.5.19): save the remaining time BEFORE
+  // clearing the timer — cancelling the dialog resumes from it instead
+  // of resetting startedAt. F3: read it LIVE from startedAt
+  // (timerRemainingSeconds), not from the 50ms-tick state.remaining,
+  // so each cancel/resume gains no tick.
+  const remainingBefore = timerRemainingSeconds();
   clearInterval(state.timerId);
   state.timerId = null;
   clearTimeout(state.nextTimer);
@@ -1682,7 +1908,8 @@ async function startLiveWait(room) {
     sbCloseRoom(prev.room);
   }
   const token = { cancelled: false };
-  liveWait = { room, token, phase: 'waiting', joinTimer: null };
+  // 404 (v1.5.19): the wait start — the mini counter counts from here.
+  liveWait = { room, token, phase: 'waiting', joinTimer: null, startedAt: Date.now() };
   openModal(tr('🚪 بانتظار صديقك…', '🚪 Waiting for Friend…'), liveWaitModalHtml(room), 'info');
   const waited = await waitForOpponent(room, 120, token);
   if (!liveWait || liveWait.token !== token) return; // superseded / cancelled
@@ -1691,8 +1918,13 @@ async function startLiveWait(room) {
     // 246: the 2-minute wait expired with no opponent — close the room
     // at once instead of leaving an orphan 'waiting' room behind.
     liveWait.phase = 'done';
-    hideWaitMini();
-    closeModal();
+    // 408 (v1.5.19): the timeout used to close ANY open modal
+    // (closeModal() unconditionally) — it could kill a modal the player
+    // opened meanwhile. Close only the wait modal (liveWaitingModal is
+    // the wait modal's own body — any other openModal destroys it), and
+    // hide the mini only if it is this live wait's mini.
+    if (waitMiniState && waitMiniState.kind === 'live') hideWaitMini();
+    if (document.getElementById('liveWaitingModal')) closeModal();
     await sbCloseRoom(room);
     showToast(tr('لم ينضم أحد إلى الغرفة خلال دقيقتين — أُغلقت الغرفة', 'No one joined the room within 2 minutes — the room was closed'));
     liveWait = null;
@@ -1721,7 +1953,13 @@ function cancelLiveWait() {
   if (w.joinTimer) window.clearTimeout(w.joinTimer);
   hideWaitMini();
   closeModal();
-  sbCloseRoom(w.room).then(() => showToast(tr('أُلغيت الغرفة', 'Room cancelled')));
+  // 409 (v1.5.19): the toast used to claim success on promise resolve,
+  // not on actual close success — sbCloseRoom returns { ok:false } on
+  // failure without throwing. Toast honestly.
+  sbCloseRoom(w.room).then((res) => {
+    if (res && res.ok) showToast(tr('أُلغيت الغرفة', 'Room cancelled'));
+    else showToast(tr('تعذّر إلغاء الغرفة — قد تكون مغلقة بالفعل', 'Could not cancel the room — it may already be closed'));
+  }, () => { showToast(tr('تعذّر إلغاء الغرفة — تحقق من الاتصال', 'Could not cancel the room — check your connection')); });
 }
 
 function waitMiniElapsedSeconds() {
@@ -1738,7 +1976,17 @@ function showWaitMini(kind, room, match, myResult) {
   if (!el) return;
   const codeEl = document.getElementById('waitMiniCode');
   if (codeEl) codeEl.textContent = room && room.code ? room.code : '—';
-  waitMiniState = { kind, room, match, myResult: myResult || null, startedAt: Date.now(), counterTimer: null, pollTimer: null };
+  // 404 (v1.5.19): the mini counter used to restart from zero on every
+  // minimize (startedAt was set at minimize time). Count continuously
+  // from the wait start instead — the live wait's start for a live wait,
+  // the challenge creation for an async wait.
+  let waitStartedAt = Date.now();
+  if (kind === 'live' && liveWait && liveWait.startedAt) waitStartedAt = liveWait.startedAt;
+  else if (kind === 'async' && match && match.created_at) {
+    const t = new Date(match.created_at).getTime();
+    if (!Number.isNaN(t)) waitStartedAt = t;
+  }
+  waitMiniState = { kind, room, match, myResult: myResult || null, startedAt: waitStartedAt, counterTimer: null, pollTimer: null };
   el.hidden = false;
   updateWaitMiniCounter();
   waitMiniState.counterTimer = window.setInterval(updateWaitMiniCounter, 1000);
@@ -1842,6 +2090,27 @@ async function openAsyncWaitingScreen(match, room, myResult) {
   );
   ensureAsyncPresence();
   refreshAsyncPresenceDots();
+  // 400 (v1.5.19): the full waiting screen used to render once and never
+  // update — the opponent could join and play while it still said
+  // «بانتظار الخصم». A Realtime subscription on the match row re-routes
+  // through openAsyncMatchScreen the moment the row changes (join / play /
+  // finish / cancel). The callback only fires while THIS waiting screen
+  // is still the open modal — minimised, replaced or closed screens stop
+  // the channel instead of hijacking the UI.
+  if (supabaseClient && match && match.id) {
+    try {
+      const channel = supabaseClient.channel(`async-wait-${match.id}`)
+        .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'matches', filter: `id=eq.${match.id}` }, (payload) => {
+          const row = payload.new || {};
+          if (ui.modal.hidden || !document.querySelector('.async-waiting')) { stopAsyncWaitChannel(); return; }
+          if (!asyncModalContext || !asyncModalContext.match || asyncModalContext.match.id !== match.id) { stopAsyncWaitChannel(); return; }
+          stopAsyncWaitChannel();
+          openAsyncMatchScreen(row, room);
+        })
+        .subscribe();
+      asyncWaitChannel = channel;
+    } catch (error) { /* Realtime unavailable — the screen stays static */ }
+  }
 }
 
 async function openAsyncExpiredScreen(match, room, myResult) {
@@ -2154,7 +2423,118 @@ async function openAsyncMatchDetailsScreen(match, room) {
 
 // موجّه واحد: يقرأ الحالة الحالية ويعرض الشاشة المناسبة — دون قراءة نتيجة
 // الخصم قبل اللعب (يقرأ صف الخصم فقط بعد انتهاء المباراة أو بعد إرسالي).
+// 438 (v1.5.19): join a group challenge — find-or-create MY match row
+// for the room (player1 = self, player2 = null). The room cap is a soft
+// cap: two simultaneous joiners can both pass the count check, so the
+// board may show one player over the cap; the cap is enforced at join
+// time, not atomically.
+async function sbJoinAsyncGroupMatch(room) {
+  const client = await getSupabaseClient();
+  if (!client || !supabaseUser) return { ok: false, reason: tr('سجّل الدخول بـ Google أولاً', 'Sign in with Google first') };
+  if (room.created_at && Date.now() - new Date(room.created_at).getTime() > ASYNC_MATCH_EXPIRY_MS) return { ok: false, reason: asyncExpiredMessage() };
+  const { data: mine, error: mineError } = await client.from('matches').select('*').eq('room_id', room.id).eq('match_type', 'async').eq('player1_id', supabaseUser.id).order('created_at', { ascending: false }).limit(1).maybeSingle();
+  if (mineError) return { ok: false, reason: friendlyDbError(mineError, 'join-group') };
+  if (mine) return { ok: true, match: mine, alreadyJoined: true };
+  const { data: rows, error: rowsError } = await client.from('matches').select('player1_id').eq('room_id', room.id).eq('match_type', 'async');
+  if (rowsError) return { ok: false, reason: friendlyDbError(rowsError, 'join-group') };
+  const players = new Set((rows || []).map((r) => r.player1_id));
+  if (players.size >= (Number(room.max_players) || 2)) return { ok: false, reason: tr('اكتمل هذا التحدي الجماعي — لا مقاعد متبقية', 'This group challenge is full — no seats left') };
+  const created = await sbCreateAsyncMatch(room);
+  if (!created.ok) return created;
+  return { ok: true, match: created.match };
+}
+
+async function joinAsyncGroupRoom(room) {
+  const joined = await sbJoinAsyncGroupMatch(room);
+  if (!joined.ok) { openModal(tr('🚪 تعذّر الانضمام', '🚪 Join Failed'), `<p>${escapeHtml(joined.reason || '')}</p>`, 'info'); return; }
+  openAsyncGroupScreen(joined.match, room);
+}
+
+// 438 (v1.5.19): the ranking board of a group challenge — all match rows
+// of the room with their results rows, sorted by score desc, then correct
+// desc, then fastest round. Unplayed players sort last. Names come from
+// sbDisplayName (441 cache), so a board of 8 costs one profiles read per
+// player at most.
+async function sbFetchAsyncGroupBoard(room) {
+  const client = await getSupabaseClient();
+  if (!client || !supabaseUser) return { ok: false, reason: tr('سجّل الدخول بـ Google أولاً', 'Sign in with Google first') };
+  const { data: matches, error } = await client.from('matches').select('id,player1_id,player2_id,status,expires_at,created_at').eq('room_id', room.id).eq('match_type', 'async');
+  if (error) return { ok: false, reason: friendlyDbError(error, 'fetch-group-board') };
+  const rows = matches || [];
+  if (!rows.length) return { ok: true, entries: [], matchCount: 0 };
+  const { data: results, error: resError } = await client.from('results').select('*').in('match_id', rows.map((m) => m.id));
+  if (resError) return { ok: false, reason: friendlyDbError(resError, 'fetch-group-board') };
+  const byMatch = {};
+  (results || []).forEach((r) => { byMatch[r.match_id] = r; });
+  const entries = [];
+  for (const m of rows) {
+    const r = byMatch[m.id];
+    entries.push({
+      playerId: m.player1_id,
+      name: await sbDisplayName(m.player1_id),
+      played: Boolean(r),
+      score: r ? Number(r.score) || 0 : 0,
+      correct: r ? Number(r.correct_answers) || 0 : 0,
+      duration: r ? Number(r.duration_seconds) || 0 : 0,
+      matchId: m.id,
+    });
+  }
+  entries.sort((a, b) => {
+    if (a.played !== b.played) return a.played ? -1 : 1;
+    if (a.score !== b.score) return b.score - a.score;
+    if (a.correct !== b.correct) return b.correct - a.correct;
+    return a.duration - b.duration;
+  });
+  return { ok: true, entries, matchCount: rows.length };
+}
+
+// 438 (v1.5.19): the group challenge screen — my round status, the
+// ranking board, the deadline. The play button reuses the existing
+// 'async-play-round' action via asyncModalContext (player1 is me in a
+// group row, so the isHost flag is right). Refresh re-opens through
+// 'open-async-match', which re-fetches the board.
+async function openAsyncGroupScreen(match, room, myResultOpt) {
+  stopAsyncWaitChannel();
+  // 438: the router already fetched my result (and checked the fetch) —
+  // reuse it instead of fetching the same row twice.
+  const mine = myResultOpt !== undefined ? { ok: true, result: myResultOpt } : await sbFetchAsyncResult(match.id, supabaseUser.id);
+  if (!mine.ok) { showToast(tr('تعذّر تحميل نتيجتك — تحقق من الاتصال وحاول مجدداً', 'Could not load your result — check your connection and try again')); return; }
+  const myResult = mine.result;
+  const board = await sbFetchAsyncGroupBoard(room);
+  const settings = room ? roomRaceSettings(room) : { count: 10, seconds: 15, totalSeconds: null };
+  const expired = isAsyncMatchExpired(match);
+  asyncModalContext = { match, room, myResult, oppResult: null, oppName: tr('تحدٍّ جماعي', 'Group challenge') };
+  const myLine = myResult
+    ? `<p>✅ ${tr('لعبت جولتك:', 'You played your round:')} <b>${myResult.score} ${tr('نقطة', 'pts')}</b> · ${myResult.correct_answers}/${settings.count} ${tr('إجابات صحيحة', 'correct')}</p>`
+    : (expired ? `<p>⏰ ${tr('انتهت مهلة التحدي', 'The challenge deadline has passed')}</p>` : `<button type="button" class="primary-button" data-action="async-play-round">🎮 ${tr('العب جولتك', 'Play Your Round')}</button>`);
+  const boardHtml = board.ok && board.entries.length
+    ? board.entries.map((e, i) => {
+        const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `${i + 1}.`;
+        const me = e.playerId === supabaseUser.id ? ` · ${tr('أنت', 'You')}` : '';
+        const line = e.played
+          ? `<b>${escapeHtml(e.name)}</b>${me} — <b>${e.score} ${tr('نقطة', 'pts')}</b> · ${e.correct}/${settings.count} ${tr('إجابات صحيحة', 'correct')}`
+          : `<b>${escapeHtml(e.name)}</b>${me} — ${tr('لم يلعب بعد', 'Has not played yet')}`;
+        return `<div class="source-item"><strong>${medal}</strong><span>${line}</span></div>`;
+      }).join('')
+    : `<div class="empty-state">${tr('تعذّر تحميل لوحة الترتيب — تحقق من الاتصال', 'Could not load the leaderboard — check your connection')}</div>`;
+  openModal(
+    tr('👥 تحدٍّ جماعي', '👥 Group Challenge'),
+    `<div class="async-details">
+      <p>🔑 ${tr('رمز التحدي:', 'Challenge code:')} <b>${escapeHtml(room.code || '')}</b> · ${tr('الإعدادات:', 'Settings:')} <b>${roomSettingsLine(settings)}</b></p>
+      <p>⏳ ${tr('المهلة:', 'Deadline:')} ${formatAsyncCountdown(match.expires_at)}</p>
+      ${myLine}
+      <div class="source-list">${boardHtml}</div>
+      <button type="button" class="ghost-button" data-action="open-async-match" data-match-id="${match.id}">🔄 ${tr('تحديث اللوحة', 'Refresh Board')}</button>
+      <button type="button" class="ghost-button" data-action="async-home">${tr('العودة للرئيسية', 'Back to Home')}</button>
+    </div>`,
+    'info',
+  );
+}
+
 async function openAsyncMatchScreen(match, room) {
+  // 400 (v1.5.19): the router re-enters on every match change — stop the
+  // waiting screen's channel first, so it is never duplicated.
+  stopAsyncWaitChannel();
   const client = await getSupabaseClient();
   if (!client || !supabaseUser) return;
   let roomRow = room;
@@ -2163,7 +2543,20 @@ async function openAsyncMatchScreen(match, room) {
     roomRow = data || null;
   }
   const mine = await sbFetchAsyncResult(match.id, supabaseUser.id);
-  const myResult = mine.ok ? mine.result : null;
+  // N23 (v1.5.19): my own result fetch failing used to be treated as
+  // absence (myResult = null) — the finished branch then opened the final
+  // screen showing me as 0. Treat it exactly like the opponent-fetch
+  // failure (R2 pattern): honest toast + stop.
+  if (!mine.ok) {
+    showToast(tr('تعذّر تحميل نتيجتك — تحقق من الاتصال وحاول مجدداً', 'Could not load your result — check your connection and try again'));
+    return;
+  }
+  const myResult = mine.result;
+  // 438 (v1.5.19): a group room has its own screen (ranking board + my
+  // round) — before the 2-player status branches below: an expired group
+  // match still shows its final board, and a group match is never
+  // 'finished' by the 2-player finaliser.
+  if (isGroupAsyncRoom(roomRow)) { openAsyncGroupScreen(match, roomRow, myResult); return; }
   const status = asyncMatchStatusForMe(match, myResult, null, supabaseUser.id);
   // 211 (v1.5.15): a cancelled challenge has no screen — say so and stop
   // (rows hide it, and joining refuses it explicitly; this is the guard
@@ -2198,7 +2591,7 @@ async function openAsyncMatchScreen(match, room) {
   }
   // لعبتُ والطرف الآخر لم يكمل بعد: إن اكتمل الطرفان دون حسم (عطل سابق)
   // حسمها الآن، وإلا شاشة الانتظار.
-  const fin = await sbFinalizeAsyncMatchIfComplete(match, myResult);
+  const fin = await sbFinalizeAsyncMatchIfComplete(match, myResult, roomRow);
   if (fin.finalized) { openAsyncFinalScreen(fin.finalized, roomRow, myResult, fin.oppResult); return; }
   openAsyncWaitingScreen(match, roomRow, myResult);
 }
@@ -2218,7 +2611,7 @@ async function openAsyncSettingsStep() {
   pendingRoomSettings = { ...DEFAULT_ROOM_SETTINGS, totalSeconds: null };
   const go = await openConfirm(
     tr('⚙️ إعدادات المباراة', '⚙️ Match Settings'),
-    roomSettingsPickerHtml({ hideTotal: true }),
+    roomSettingsPickerHtml({ hideTotal: true, showPlayers: true }),
     tr('إنشاء التحدي', 'Create Challenge'),
     tr('إلغاء', 'Cancel'),
   );
@@ -2247,9 +2640,16 @@ async function openAsync() {
   const code = created.room.code;
   const link = buildRoomInviteLink(code);
   try { await navigator.clipboard.writeText(link); } catch (error) { /* clipboard unavailable */ }
+  // 438 (v1.5.19): a group challenge says so in the created confirm.
+  const groupLineAr = isGroupAsyncRoom(created.room)
+    ? `<p>👥 تحدٍّ جماعي — يلعب كل لاعب جولته على وقته خلال 48 ساعة، وتظهر لوحة الترتيب في «مبارياتي».</p><p>أُرسل الرابط إلى أصدقائك، ويمكنك أن تلعب جولتك الآن دون انتظارهم.</p>`
+    : `<p>⏳ المهلة: 48 ساعة من الآن — يلعب كل منكما جولته على وقته.</p><p>أُرسل الرابط إلى صديقك، ويمكنك أن تلعب جولتك الآن دون انتظاره.</p>`;
+  const groupLineEn = isGroupAsyncRoom(created.room)
+    ? `<p>👥 Group challenge — each player plays their round on their own time within 48 hours; the leaderboard shows in “My Matches”.</p><p>Share the link with your friends — you can play your round now without waiting for them.</p>`
+    : `<p>⏳ Deadline: 48 hours from now — each of you plays your round on your own time.</p><p>Share the link with your friend — you can play your round now without waiting for them.</p>`;
   const play = await openConfirm(
     tr('✅ تم إنشاء التحدي', '✅ Challenge Created'),
-    tr(`<p>رمز التحدي: <b>${code}</b></p><p>الإعدادات: <b>${roomSettingsLine(roomRaceSettings(created.room))}</b></p><p>⏳ المهلة: 48 ساعة من الآن — يلعب كل منكما جولته على وقته.</p><p>رابط الدعوة: <b>${link}</b></p><p>أُرسل الرابط إلى صديقك، ويمكنك أن تلعب جولتك الآن دون انتظاره.</p>`, `<p>Challenge Code: <b>${code}</b></p><p>Settings: <b>${roomSettingsLine(roomRaceSettings(created.room))}</b></p><p>⏳ Deadline: 48 hours from now — each of you plays your round on your own time.</p><p>Invite Link: <b>${link}</b></p><p>Share the link with your friend — you can play your round now without waiting for them.</p>`),
+    tr(`<p>رمز التحدي: <b>${code}</b></p><p>الإعدادات: <b>${roomSettingsLine(roomRaceSettings(created.room))}</b></p>${groupLineAr}<p>رابط الدعوة: <b>${link}</b></p>`, `<p>Challenge Code: <b>${code}</b></p><p>Settings: <b>${roomSettingsLine(roomRaceSettings(created.room))}</b></p>${groupLineEn}<p>Invite Link: <b>${link}</b></p>`),
     tr('🎮 العب جولتك الآن', '🎮 Play Your Round Now'),
     tr('نسخ الرابط مجدداً', 'Copy Link Again'),
   );
@@ -2330,6 +2730,8 @@ async function joinAsyncByCode(code) {
 }
 
 async function joinAsyncRoom(room) {
+  // 438 (v1.5.19): a group room joins with the player's own match row.
+  if (isGroupAsyncRoom(room)) { await joinAsyncGroupRoom(room); return; }
   const joined = await sbJoinAsyncMatch(room);
   if (!joined.ok) { openModal(tr('🚪 تعذّر الانضمام', '🚪 Join Failed'), `<p>${escapeHtml(joined.reason || '')}</p>`, 'info'); return; }
   const match = joined.match;
@@ -2394,6 +2796,55 @@ async function asyncMatchRowHtml(entry) {
   return `<div class="async-match-row"><div class="async-match-info"><strong>${escapeHtml(oppName)}</strong>${presenceDot} ${badge}<span class="async-match-meta">${roomSettingsLine(settings)}${code ? ` · ${code}` : ''}</span>${remain}</div><div class="async-match-actions">${actionBtn}${copyBtn}${cancelBtn}</div></div>`;
 }
 
+// 398 (v1.5.19): «مبارياتي» pagination state — how many rows are loaded
+// and whether the server has more pages. Reset on every fresh open.
+let asyncListState = { offset: 0, hasMore: false, loading: false };
+
+// 398 (v1.5.19): append one more page of «مبارياتي» rows to the open
+// modal — active rows to the main list, finished rows into the finished
+// <details> section (creating it if this page is the first with any).
+async function appendAsyncListEntries(entries) {
+  const modal = ui.modal;
+  if (!modal || modal.hidden) return;
+  const list = modal.querySelector('.async-list');
+  if (!list) return;
+  const withStatus = entries.map((e) => ({ entry: e, status: asyncMatchStatusForMe(e.match, e.myResult, null, supabaseUser.id) }));
+  const visible = withStatus.filter((x) => x.status !== 'cancelled');
+  const activeList = visible.filter((x) => x.status !== 'finished' && x.status !== 'expired');
+  const doneAll = visible.filter((x) => x.status === 'finished' || x.status === 'expired');
+  const moreBtn = modal.querySelector('[data-action="async-list-more"]');
+  for (const x of activeList) {
+    const row = await asyncMatchRowHtml(x.entry);
+    const tmp = document.createElement('div');
+    tmp.innerHTML = row;
+    const node = tmp.firstElementChild;
+    if (node) list.insertBefore(node, moreBtn || null);
+  }
+  if (doneAll.length) {
+    let doneSection = modal.querySelector('.async-done');
+    if (!doneSection) {
+      const details = document.createElement('details');
+      details.className = 'async-done';
+      details.innerHTML = `<summary class="async-list-heading">${tr('آخر المباريات المنتهية', 'Recent finished matches')}</summary><div class="async-list"></div>`;
+      list.insertBefore(details, moreBtn || null);
+      doneSection = details;
+    }
+    const doneList = doneSection.querySelector('.async-list');
+    for (const x of doneAll) {
+      const row = await asyncMatchRowHtml(x.entry);
+      const tmp = document.createElement('div');
+      tmp.innerHTML = row;
+      const node = tmp.firstElementChild;
+      if (node && doneList) doneList.appendChild(node);
+    }
+    const summary = doneSection.querySelector('summary');
+    if (summary) {
+      const count = doneSection.querySelectorAll('.async-match-row').length;
+      summary.textContent = `${tr('آخر المباريات المنتهية', 'Recent finished matches')} (${count})`;
+    }
+  }
+}
+
 async function openAsyncMatches() {
   if (!isAppOnline()) {
     showOfflineRequiredMessage();
@@ -2423,7 +2874,7 @@ async function openAsyncMatches() {
   // حسم أي مباراة اكتمل طرفاها دون كتابة finished (عطل سابق) قبل العرض.
   for (const entry of entries) {
     if (entry.myResult && entry.match.status === 'playing') {
-      const fin = await sbFinalizeAsyncMatchIfComplete(entry.match, entry.myResult);
+      const fin = await sbFinalizeAsyncMatchIfComplete(entry.match, entry.myResult, entry.room);
       if (fin.finalized) entry.match = fin.finalized;
     }
   }
@@ -2454,10 +2905,14 @@ async function openAsyncMatches() {
       ? `<button type="button" class="ghost-button async-done-more" data-action="async-done-more">${tr('عرض المزيد', 'Show more')} (${remaining})</button>` : '';
     rows.push(`<details class="async-done"><summary class="async-list-heading">${tr('آخر المباريات المنتهية', 'Recent finished matches')} (${doneAll.length})</summary><div class="async-list">${firstBatch}${restBatches.join('')}${moreBtn}</div></details>`);
   }
-  // The fetch is capped at 20 (sbFetchMyAsyncMatches) — say so honestly
-  // when the cap was hit, instead of silently hiding older matches.
-  if (entries.length >= 20) {
-    rows.push(`<p class="async-list-note">${tr('تُعرض أحدث 20 مباراة.', 'Showing the latest 20 matches.')}</p>`);
+  // 398 (v1.5.19): the list used to stop at 20 with no way to reach older
+  // matches. A «load more» button fetches the next page and appends it
+  // (async-list-more action); the note now says how many are shown.
+  asyncListState = { offset: entries.length, hasMore: res.hasMore === true, loading: false };
+  if (asyncListState.hasMore) {
+    rows.push(`<button type="button" class="ghost-button" data-action="async-list-more">${tr('عرض مباريات أقدم', 'Show older matches')} (${tr('عرضت', 'showing')} ${entries.length})</button>`);
+  } else if (entries.length >= 20) {
+    rows.push(`<p class="async-list-note">${tr(`عرضت كل مبارياتك (${entries.length}).`, `Showing all your matches (${entries.length}).`)}</p>`);
   }
   openModal(tr('⏳ مبارياتي', '⏳ My Matches'), `<div class="async-list">${rows.join('')}</div>`, 'info');
   refreshAsyncTurnBadge(true);
@@ -2466,9 +2921,19 @@ async function openAsyncMatches() {
 }
 
 async function findMyAsyncEntry(matchId) {
-  const res = await sbFetchMyAsyncMatches();
-  if (!res.ok) return null;
-  return res.matches.find((e) => e.match.id === matchId) || null;
+  // 398 (v1.5.19): page through the list (max 5 pages / 100 matches)
+  // instead of only the first page — a match on page 2+ is reachable
+  // from the list but used to be unfindable here.
+  let offset = 0;
+  for (let page = 0; page < 5; page++) {
+    const res = await sbFetchMyAsyncMatches({ offset });
+    if (!res.ok) return null;
+    const found = res.matches.find((e) => e.match.id === matchId);
+    if (found) return found;
+    if (!res.hasMore) return null;
+    offset += res.matches.length;
+  }
+  return null;
 }
 
 async function playAsyncMatchById(matchId) {
@@ -2578,7 +3043,11 @@ async function copyAsyncInviteLink(code) {
 async function sbFetchLeaderboard() {
   const client = await getSupabaseClient();
   if (!client || !supabaseUser) return { ok: false, reason: tr('سجّل الدخول بـ Google أولاً', 'Sign in with Google first') };
-  const { data, error } = await client.from('leaderboard').select('*').limit(25);
+  // 442 (v1.5.19): the fetch used to rely on the view's own ordering
+  // (.limit(25), no .order()) — «top 10 are actually top» rested on the
+  // view definition alone, which is missing from the repo. Order
+  // explicitly by the columns the UI reads (points, then wins).
+  const { data, error } = await client.from('leaderboard').select('*').order('total_score', { ascending: false }).order('games_won', { ascending: false }).limit(25);
   if (error) return { ok: false, reason: friendlyDbError(error, 'fetch-leaderboard') };
   const cleanRows = (data || []).filter((r) => !isExcludedPlayerName(r.display_name) && !isExcludedPlayerName(r.username));
   return { ok: true, rows: cleanRows.slice(0, 10) };
@@ -2627,7 +3096,6 @@ function loadCachedRemoteQuestions() {
 
 async function mergeRemoteQuestions() {
   if (remoteQuestionsMerged || !SUPABASE_CONFIGURED || !isAppOnline()) return;
-  remoteQuestionsMerged = true;
   try {
     const res = await sbFetchRemoteQuestions();
     if (!res.ok) return;
@@ -2638,6 +3106,10 @@ async function mergeRemoteQuestions() {
       const q = mapRemoteQuestion(row);
       if (q && !seen.has(q.question)) { QUESTION_BANK.push(q); seen.add(q.question); added += 1; }
     }
+    // 440 (v1.5.19): the flag used to be set BEFORE the fetch — one
+    // transient failure disabled the merge for the whole session (no retry
+    // until app restart). Set it only after a successful merge.
+    remoteQuestionsMerged = true;
     if (added > 0) console.info(`أُضيفت ${added} أسئلة من جدول Supabase إلى بنك الأسئلة`);
   } catch (error) { console.warn('تعذّر دمج أسئلة Supabase', error); }
 }
@@ -2648,10 +3120,19 @@ async function recordDailyChallengeOnline() {
   if (!client || !supabaseUser) return;
   try {
     const today = todayKey();
+    // 397 (v1.5.19): re-check before inserting — two devices finishing
+    // the daily challenge at the same time used to record it twice.
+    // The re-check is racy; the unique index matches_daily_one_per_day
+    // is the real guarantee, and a 23505 below means "already recorded"
+    // (skip silently). The daily room row above stays in that case — a
+    // finished daily record, harmless (the daily lookup reads matches).
+    const server = await sbHasDailyChallengeToday();
+    if (server.checked && server.done) return;
     const duration = Math.round(state.times.reduce((sum, t) => sum + t, 0));
     const { data: room } = await client.from('rooms').insert({ code: genRoomCode(), host_id: supabaseUser.id, status: 'finished', mode: 'daily', max_players: 1, daily_challenge_date: today, started_at: new Date().toISOString(), finished_at: new Date().toISOString() }).select().single();
     if (!room) return;
-    const { data: match } = await client.from('matches').insert({ room_id: room.id, player1_id: supabaseUser.id, player2_id: null, player1_score: state.playerScore, player2_score: 0, status: 'finished', match_type: 'daily', challenge_date: today, current_question_index: state.raceTotal }).select().single();
+    const { data: match, error: matchError } = await client.from('matches').insert({ room_id: room.id, player1_id: supabaseUser.id, player2_id: null, player1_score: state.playerScore, player2_score: 0, status: 'finished', match_type: 'daily', challenge_date: today, current_question_index: state.raceTotal }).select().single();
+    if (matchError) return;
     if (match) await client.from('results').insert({ match_id: match.id, player_id: supabaseUser.id, score: state.playerScore, correct_answers: state.correct, wrong_answers: Math.max(0, state.raceTotal - state.correct), best_streak: state.streak, duration_seconds: duration });
   } catch (error) { /* best-effort */ }
 }
@@ -2678,7 +3159,7 @@ async function recordOnlineResult() {
     // the Elo call entirely. There is no retry trigger on this device
     // after a skip (single caller finishRace, onlineMatch = null
     // afterwards) — finalisation then falls to the opponent's finish
-    // or the 30-min lazy expiry (LIVE_MATCH_STALE_MS). Only the
+    // or the 30-min lazy expiry (server-side RPC). Only the
     // profile-totals push still runs: those totals are local and
     // winner-independent.
     let myScore = state.playerScore;
@@ -2708,22 +3189,45 @@ async function recordOnlineResult() {
     if (!storedReadFailed && isAppOnline() && supabaseClient && supabaseUser) {
       // Guarded write: only the first finisher lands; the loser's
       // device gets no row back and does not overwrite it.
-      const { data } = await supabaseClient.from('matches').update({ status: 'finished', winner_id: winnerId }).eq('id', match.id).eq('status', 'playing').select().maybeSingle();
-      if (data) {
+      // N16/N24 (v1.5.19): the update used to destructure `data` only —
+      // an update ERROR looked exactly like "the opponent finished first"
+      // (empty data), and the branch below then called Elo with the
+      // LOCALLY computed winnerId. Check the error first; on empty data
+      // re-read the STORED winner_id and pass that to Elo instead of the
+      // local computation — the loser device must not decide the winner.
+      const { data, error: finishError } = await supabaseClient.from('matches').update({ status: 'finished', winner_id: winnerId }).eq('id', match.id).eq('status', 'playing').select().maybeSingle();
+      if (finishError) {
+        console.warn('تعذّر حسم المباراة الحية — لم يُستدعَ Elo', finishError);
+      } else if (data) {
         // 242 (v1.5.17): Elo moves once per match (RPC dedupes via elo_applied).
         if (opponentId) sbApplyMatchElo(match, winnerId);
       } else if (opponentId) {
         // The opponent finished first — Elo is still owed once, and the
-        // RPC itself dedupes, so calling it here is safe.
-        sbApplyMatchElo(match, winnerId);
+        // RPC itself dedupes, so calling it here is safe — but with the
+        // STORED winner, not the locally computed one, and only when the
+        // stored match is actually finished.
+        let storedWinnerId = null;
+        let storedWinnerOk = false;
+        try {
+          const { data: stored, error: storedError } = await supabaseClient.from('matches').select('status,winner_id').eq('id', match.id).maybeSingle();
+          if (!storedError && stored && stored.status === 'finished') { storedWinnerId = stored.winner_id || null; storedWinnerOk = true; }
+        } catch (error) { /* fall through — no Elo call */ }
+        if (storedWinnerOk) sbApplyMatchElo(match, storedWinnerId);
+        else console.warn('تعذّر قراءة الفائز المخزّن — لم يُستدعَ Elo', match.id);
       }
-      supabaseClient.from('rooms').update({ status: 'finished', finished_at: new Date().toISOString() }).eq('id', room.id).then(() => {}, () => {});
+      // 430 (v1.5.19): the rooms_update_close policy now lets the
+      // joiner close the room too (not only the host). A refusal is
+      // warned, never swallowed — the old .then(() => {}, () => {})
+      // discarded the RLS error entirely. (0 rows with no error means
+      // the opponent already closed it — benign, stays silent.)
+      supabaseClient.from('rooms').update({ status: 'finished', finished_at: new Date().toISOString() }).eq('id', room.id).then((res) => { if (res && res.error) console.warn('تعذّر إغلاق الغرفة بعد السباق الحي — بقيت playing', res.error); }, (error) => { console.warn('تعذّر إغلاق الغرفة بعد السباق الحي — بقيت playing', error); });
     }
     // R1: the totals push is winner-independent, so it still runs when
     // the stored re-read failed and the winner write was skipped.
     if (isAppOnline() && supabaseClient && supabaseUser) {
       enqueueProfileTotalsPush();
       flushProfileTotalsQueue();
+      flushEloRetryQueue();
     }
     if (channel) { try { supabaseClient.removeChannel(channel); } catch (error) { /* ignore */ } }
     onlineMatch = null;
@@ -2776,41 +3280,41 @@ window.sibaqSupabase = {
 
 
 const BASE_QUESTIONS = [
-  { id: 1, category: 'القرآن', difficulty: 'سهل', type: 'mcq', question: 'ما أول سورة في ترتيب المصحف؟', options: ['الفاتحة', 'البقرة', 'الإخلاص', 'الناس'], correct: 0, source: 'سورة الفاتحة، ترتيب المصحف' },
-  { id: 2, category: 'القرآن', difficulty: 'سهل', type: 'mcq', question: 'ما أطول سورة في القرآن الكريم؟', options: ['البقرة', 'آل عمران', 'النساء', 'المائدة'], correct: 0, source: 'سورة البقرة، أطول سورة' },
-  { id: 3, category: 'القرآن', difficulty: 'سهل', type: 'mcq', question: 'كم عدد سور القرآن الكريم؟', options: ['110 سور', '112 سورة', '114 سورة', '120 سورة'], correct: 2, source: 'المصحف الشريف، عدد السور' },
-  { id: 4, category: 'القرآن', difficulty: 'متوسط', type: 'mcq', question: 'في أي شهر أنزل القرآن؟', options: ['رجب', 'شعبان', 'رمضان', 'ذو الحجة'], correct: 2, source: 'سورة البقرة، الآية 185' },
-  { id: 5, category: 'القرآن', difficulty: 'متوسط', type: 'mcq', question: 'ما السورة التي لا تبدأ بالبسملة؟', options: ['الأنفال', 'التوبة', 'يونس', 'هود'], correct: 1, source: 'سورة التوبة، افتتاح السورة' },
-  { id: 6, category: 'القرآن', difficulty: 'متوسط', type: 'mcq', question: 'في أي سورة توجد آية الكرسي؟', options: ['آل عمران', 'طه', 'البقرة', 'الرحمن'], correct: 2, source: 'سورة البقرة، الآية 255' },
-  { id: 7, category: 'الفقه', difficulty: 'سهل', type: 'boolean', question: 'الصلوات المفروضة في اليوم والليلة خمس صلوات.', options: ['صحيح', 'خطأ'], correct: 0, source: 'حديث جبريل، صحيح مسلم، حديث 8' },
-  { id: 8, category: 'الفقه', difficulty: 'سهل', type: 'mcq', question: 'إلى أي جهة يتوجه المسلمون في الصلاة؟', options: ['إلى الكعبة المشرفة', 'إلى جبل عرفات', 'إلى المدينة المنورة', 'إلى المسجد الأقصى'], correct: 0, source: 'سورة البقرة، الآية 144' },
-  { id: 9, category: 'الفقه', difficulty: 'سهل', type: 'mcq', question: 'ما الشهر الذي يصومه المسلمون فرضاً؟', options: ['محرم', 'رمضان', 'شوال', 'ذو القعدة'], correct: 1, source: 'سورة البقرة، الآية 185' },
-  { id: 10, category: 'الفقه', difficulty: 'متوسط', type: 'boolean', question: 'صلاة الجمعة تؤدى جماعة في يوم الجمعة.', options: ['صحيح', 'خطأ'], correct: 0, source: 'سورة الجمعة، الآيات 9-10' },
-  { id: 11, category: 'الفقه', difficulty: 'متوسط', type: 'mcq', question: 'ما العبادة التي تسبقها الطهارة غالبا؟', options: ['الحج', 'الصيام', 'الصلاة', 'الصدقة'], correct: 2, source: 'سورة المائدة، الآية 6' },
-  { id: 13, category: 'السيرة', difficulty: 'سهل', type: 'mcq', question: 'أين نزل أول الوحي على النبي محمد ﷺ؟', options: ['في غار ثور', 'في غار حراء', 'في مسجد قباء', 'في جبل عرفات'], correct: 1, source: 'كتب السيرة النبوية، حديث 3' },
-  { id: 14, category: 'السيرة', difficulty: 'سهل', type: 'mcq', question: 'ما أول كلمة نزلت من الوحي؟', options: ['قل', 'اقرأ', 'سبح', 'استغفر'], correct: 1, source: 'سورة العلق، الآيات 1-5؛ صحيح البخاري، حديث 3' },
-  { id: 15, category: 'السيرة', difficulty: 'سهل', type: 'mcq', question: 'في أي مدينة وُلد النبي محمد ﷺ؟', options: ['المدينة المنورة', 'الطائف', 'مكة المكرمة', 'القدس'], correct: 2, source: 'كتب السيرة النبوية، مولده' },
-  { id: 16, category: 'السيرة', difficulty: 'سهل', type: 'mcq', question: 'إلى أي مدينة هاجر النبي ﷺ من مكة؟', options: ['إلى الطائف', 'إلى المدينة المنورة', 'إلى اليمن', 'إلى مصر'], correct: 1, source: 'سورة التوبة، الآية 40' },
-  { id: 17, category: 'السيرة', difficulty: 'متوسط', type: 'mcq', question: 'من صاحب النبي ﷺ في الهجرة؟', options: ['علي بن أبي طالب', 'عمر بن الخطاب', 'أبو بكر الصديق', 'عثمان بن عفان'], correct: 2, source: 'سورة التوبة، الآية 40' },
-  { id: 18, category: 'السيرة', difficulty: 'متوسط', type: 'mcq', question: 'ما اسم أول مسجد بناه النبي ﷺ عند قدومه إلى المدينة؟', options: ['مسجد قباء', 'المسجد الحرام', 'مسجد القبلتين', 'المسجد النبوي'], correct: 0, source: 'صحيح البخاري، كتاب الصلاة' },
-  { id: 19, category: 'السيرة', difficulty: 'متوسط', type: 'mcq', question: 'في أي غار اختبأ النبي ﷺ وأبو بكر أثناء الهجرة؟', options: ['في غار ثور', 'في غار حراء', 'في غار الكهف', 'في غار أُحد'], correct: 0, source: 'سورة التوبة، الآية 40؛ كتب السيرة النبوية' },
-  { id: 20, category: 'السيرة', difficulty: 'صعب', type: 'mcq', question: 'في أي سنة هجرية كان فتح مكة؟', options: ['5 هـ', '8 هـ', '10 هـ', '2 هـ'], correct: 1, source: 'كتب السيرة النبوية، غزوة فتح مكة' },
-  { id: 21, category: 'الحديث', difficulty: 'سهل', type: 'mcq', question: 'ما أول الأعمال بالنيات كما في الحديث المشهور؟', options: ['الأعمال بالنيات', 'الأعمال بالأقوال', 'الأعمال بالأموال', 'الأعمال بالعدد'], correct: 0, source: 'صحيح البخاري، حديث 1' },
-  { id: 22, category: 'الحديث', difficulty: 'سهل', type: 'boolean', question: 'بُني الإسلام على خمسة أركان.', options: ['صحيح', 'خطأ'], correct: 0, source: 'صحيح البخاري، حديث 8؛ صحيح مسلم، حديث 16' },
-  { id: 23, category: 'الحديث', difficulty: 'متوسط', type: 'mcq', question: 'من الصحابي المعروف بكثرة رواية الحديث؟', options: ['أبو هريرة', 'زيد بن ثابت', 'سعد بن أبي وقاص', 'عبد الله بن عمر'], correct: 0, source: 'كتب التراجم، أبو هريرة' },
-  { id: 24, category: 'الحديث', difficulty: 'متوسط', type: 'mcq', question: 'من الملك الذي جاء في حديث جبريل عليه السلام؟', options: ['إسرافيل', 'جبريل', 'ميكائيل', 'ملك الموت'], correct: 1, source: 'صحيح مسلم، حديث 8' },
-  { id: 25, category: 'الحديث', difficulty: 'سهل', type: 'boolean', question: 'حديث «إنما الأعمال بالنيات» رواه البخاري ومسلم.', options: ['صحيح', 'خطأ'], correct: 0, source: 'صحيح البخاري، حديث 1؛ صحيح مسلم، حديث 1907' },
-  { id: 26, category: 'الحديث', difficulty: 'متوسط', type: 'mcq', question: 'ما العمل الذي وُصف بأنه من الإيمان في حديث شعب الإيمان؟', options: ['إماطة الأذى عن الطريق', 'كثرة المال', 'جمع الصدقة', 'السفر'], correct: 0, source: 'صحيح مسلم، حديث 35' },
-  { id: 27, category: 'التاريخ', difficulty: 'سهل', type: 'mcq', question: 'ما الاسم القديم للمدينة المنورة؟', options: ['مكة', 'يثرب', 'بدر', 'الطائف'], correct: 1, source: 'سورة الأحزاب، الآية 13' },
-  { id: 28, category: 'التاريخ', difficulty: 'متوسط', type: 'mcq', question: 'في أي سنة هجرية وقعت غزوة بدر الكبرى؟', options: ['1 هـ', '2 هـ', '3 هـ', '4 هـ'], correct: 1, source: 'كتب السيرة، التاريخ الإسلامي، غزوة بدر' },
-  { id: 29, category: 'التاريخ', difficulty: 'متوسط', type: 'mcq', question: 'ماذا سُمّي المسلمون الذين هاجروا من مكة إلى المدينة؟', options: ['الأنصار', 'المهاجرون', 'التابعون', 'الأعراب'], correct: 1, source: 'سورة الحشر، الآية 8' },
-  { id: 30, category: 'التاريخ', difficulty: 'متوسط', type: 'mcq', question: 'ماذا سُمّي أهل المدينة الذين نصروا النبي ﷺ؟', options: ['المهاجرون', 'الأعراب', 'الأنصار', 'الأحزاب'], correct: 2, source: 'سورة الحشر، الآية 9' },
-  { id: 31, category: 'التاريخ', difficulty: 'سهل', type: 'mcq', question: 'من أول الخلفاء الراشدين؟', options: ['عمر بن الخطاب', 'أبو بكر الصديق', 'عثمان بن عفان', 'علي بن أبي طالب'], correct: 1, source: 'التاريخ الإسلامي، الخلافة الراشدة' },
-  { id: 32, category: 'التاريخ', difficulty: 'سهل', type: 'mcq', question: 'من أول مؤذن في الإسلام؟', options: ['بلال بن رباح', 'عبد الله بن مسعود', 'زيد بن ثابت', 'خالد بن الوليد'], correct: 0, source: 'كتب السيرة النبوية' },
-  { id: 33, category: 'العقيدة', difficulty: 'سهل', type: 'mcq', question: 'كم عدد أركان الإيمان المذكورة في حديث جبريل؟', options: ['أربعة أركان', 'خمسة أركان', 'ستة أركان', 'سبعة أركان'], correct: 2, source: 'صحيح مسلم، حديث 8' },
-  { id: 34, category: 'العقيدة', difficulty: 'سهل', type: 'boolean', question: 'الإيمان بالملائكة أحد أركان الإيمان.', options: ['صحيح', 'خطأ'], correct: 0, source: 'صحيح مسلم، حديث 8' },
-  { id: 35, category: 'العقيدة', difficulty: 'سهل', type: 'mcq', question: 'من خاتم الأنبياء والمرسلين؟', options: ['موسى عليه السلام', 'عيسى عليه السلام', 'محمد ﷺ', 'إبراهيم عليه السلام'], correct: 2, source: 'سورة الأحزاب، الآية 40' },
-  { id: 36, category: 'العقيدة', difficulty: 'متوسط', type: 'mcq', question: 'ما السورة التي اشتهرت ببيان توحيد الله؟', options: ['الفلق', 'الإخلاص', 'الكوثر', 'الماعون'], correct: 1, source: 'سورة الإخلاص، الآيات 1-4' },
+  { id: 1, category: 'القرآن', difficulty: 'سهل', type: 'mcq', question: 'ما أول سورة في ترتيب المصحف؟', options: ['الفاتحة', 'البقرة', 'الإخلاص', 'الناس'], correct: 0, explanation: 'سورة الفاتحة هي فاتحة كتاب الله وأول سور المصحف ترتيباً.', source: 'سورة الفاتحة، ترتيب المصحف' },
+  { id: 2, category: 'القرآن', difficulty: 'سهل', type: 'mcq', question: 'ما أطول سورة في القرآن الكريم؟', options: ['البقرة', 'آل عمران', 'النساء', 'المائدة'], correct: 0, explanation: 'سورة البقرة أطول سور القرآن الكريم، وعدد آياتها 286 آية.', source: 'سورة البقرة، أطول سورة' },
+  { id: 3, category: 'القرآن', difficulty: 'سهل', type: 'mcq', question: 'كم عدد سور القرآن الكريم؟', options: ['110 سور', '112 سورة', '114 سورة', '120 سورة'], correct: 2, explanation: 'عدد سور القرآن الكريم 114 سورة.', source: 'المصحف الشريف، عدد السور' },
+  { id: 4, category: 'القرآن', difficulty: 'متوسط', type: 'mcq', question: 'في أي شهر أنزل القرآن؟', options: ['رجب', 'شعبان', 'رمضان', 'ذو الحجة'], correct: 2, explanation: 'قال تعالى: «شَهْرُ رَمَضَانَ الَّذِي أُنزِلَ فِيهِ الْقُرْآنُ» (البقرة: 185).', source: 'سورة البقرة، الآية 185' },
+  { id: 5, category: 'القرآن', difficulty: 'متوسط', type: 'mcq', question: 'ما السورة التي لا تبدأ بالبسملة؟', options: ['الأنفال', 'التوبة', 'يونس', 'هود'], correct: 1, explanation: 'سورة التوبة (براءة) تبدأ بلا بسملة، وهي السورة الوحيدة كذلك.', source: 'سورة التوبة، افتتاح السورة' },
+  { id: 6, category: 'القرآن', difficulty: 'متوسط', type: 'mcq', question: 'في أي سورة توجد آية الكرسي؟', options: ['آل عمران', 'طه', 'البقرة', 'الرحمن'], correct: 2, explanation: 'آية الكرسي هي الآية 255 من سورة البقرة.', source: 'سورة البقرة، الآية 255' },
+  { id: 7, category: 'الفقه', difficulty: 'سهل', type: 'boolean', question: 'الصلوات المفروضة في اليوم والليلة خمس صلوات.', options: ['صحيح', 'خطأ'], correct: 0, explanation: 'الصلوات الخمس المفروضة: الفجر والظهر والعصر والمغرب والعشاء.', source: 'حديث جبريل، صحيح مسلم، حديث 8' },
+  { id: 8, category: 'الفقه', difficulty: 'سهل', type: 'mcq', question: 'إلى أي جهة يتوجه المسلمون في الصلاة؟', options: ['إلى الكعبة المشرفة', 'إلى جبل عرفات', 'إلى المدينة المنورة', 'إلى المسجد الأقصى'], correct: 0, explanation: 'يتوجه المسلمون إلى القبلة — الكعبة المشرفة في مكة المكرمة.', source: 'سورة البقرة، الآية 144' },
+  { id: 9, category: 'الفقه', difficulty: 'سهل', type: 'mcq', question: 'ما الشهر الذي يصومه المسلمون فرضاً؟', options: ['محرم', 'رمضان', 'شوال', 'ذو القعدة'], correct: 1, explanation: 'صيام شهر رمضان هو الركن الرابع من أركان الإسلام.', source: 'سورة البقرة، الآية 185' },
+  { id: 10, category: 'الفقه', difficulty: 'متوسط', type: 'boolean', question: 'صلاة الجمعة تؤدى جماعة في يوم الجمعة.', options: ['صحيح', 'خطأ'], correct: 0, explanation: 'صلاة الجمعة واجبة جماعةً يوم الجمعة.', source: 'سورة الجمعة، الآيات 9-10' },
+  { id: 11, category: 'الفقه', difficulty: 'متوسط', type: 'mcq', question: 'ما العبادة التي تسبقها الطهارة غالبا؟', options: ['الحج', 'الصيام', 'الصلاة', 'الصدقة'], correct: 2, explanation: 'الطهارة (الوضوء) شرط لصحة الصلاة.', source: 'سورة المائدة، الآية 6' },
+  { id: 13, category: 'السيرة', difficulty: 'سهل', type: 'mcq', question: 'أين نزل أول الوحي على النبي محمد ﷺ؟', options: ['في غار ثور', 'في غار حراء', 'في مسجد قباء', 'في جبل عرفات'], correct: 1, explanation: 'نزل أول الوحي على النبي ﷺ في غار حراء بجبل النور.', source: 'كتب السيرة النبوية، حديث 3' },
+  { id: 14, category: 'السيرة', difficulty: 'سهل', type: 'mcq', question: 'ما أول كلمة نزلت من الوحي؟', options: ['قل', 'اقرأ', 'سبح', 'استغفر'], correct: 1, explanation: 'أول كلمة نزلت من الوحي «اقرأ» من سورة العلق.', source: 'سورة العلق، الآيات 1-5؛ صحيح البخاري، حديث 3' },
+  { id: 15, category: 'السيرة', difficulty: 'سهل', type: 'mcq', question: 'في أي مدينة وُلد النبي محمد ﷺ؟', options: ['المدينة المنورة', 'الطائف', 'مكة المكرمة', 'القدس'], correct: 2, explanation: 'وُلد النبي محمد ﷺ في مكة المكرمة.', source: 'كتب السيرة النبوية، مولده' },
+  { id: 16, category: 'السيرة', difficulty: 'سهل', type: 'mcq', question: 'إلى أي مدينة هاجر النبي ﷺ من مكة؟', options: ['إلى الطائف', 'إلى المدينة المنورة', 'إلى اليمن', 'إلى مصر'], correct: 1, explanation: 'هاجر النبي ﷺ من مكة إلى المدينة المنورة (يثرب).', source: 'سورة التوبة، الآية 40' },
+  { id: 17, category: 'السيرة', difficulty: 'متوسط', type: 'mcq', question: 'من صاحب النبي ﷺ في الهجرة؟', options: ['علي بن أبي طالب', 'عمر بن الخطاب', 'أبو بكر الصديق', 'عثمان بن عفان'], correct: 2, explanation: 'صاحب النبي ﷺ في الهجرة أبو بكر الصديق رضي الله عنه، وكان معه في الغار.', source: 'سورة التوبة، الآية 40' },
+  { id: 18, category: 'السيرة', difficulty: 'متوسط', type: 'mcq', question: 'ما اسم أول مسجد بناه النبي ﷺ عند قدومه إلى المدينة؟', options: ['مسجد قباء', 'المسجد الحرام', 'مسجد القبلتين', 'المسجد النبوي'], correct: 0, explanation: 'مسجد قباء هو أول مسجد أُسس عند قدوم النبي ﷺ إلى المدينة.', source: 'صحيح البخاري، كتاب الصلاة' },
+  { id: 19, category: 'السيرة', difficulty: 'متوسط', type: 'mcq', question: 'في أي غار اختبأ النبي ﷺ وأبو بكر أثناء الهجرة؟', options: ['في غار ثور', 'في غار حراء', 'في غار الكهف', 'في غار أُحد'], correct: 0, explanation: 'اختبأ النبي ﷺ وأبو بكر في غار ثور جنوب مكة ثلاث ليالٍ.', source: 'سورة التوبة، الآية 40؛ كتب السيرة النبوية' },
+  { id: 20, category: 'السيرة', difficulty: 'صعب', type: 'mcq', question: 'في أي سنة هجرية كان فتح مكة؟', options: ['5 هـ', '8 هـ', '10 هـ', '2 هـ'], correct: 1, explanation: 'كان فتح مكة في رمضان سنة 8 هـ.', source: 'كتب السيرة النبوية، غزوة فتح مكة' },
+  { id: 21, category: 'الحديث', difficulty: 'سهل', type: 'mcq', question: 'ما أول الأعمال بالنيات كما في الحديث المشهور؟', options: ['الأعمال بالنيات', 'الأعمال بالأقوال', 'الأعمال بالأموال', 'الأعمال بالعدد'], correct: 0, explanation: 'يفتتح الحديث: «إنما الأعمال بالنيات».', source: 'صحيح البخاري، حديث 1' },
+  { id: 22, category: 'الحديث', difficulty: 'سهل', type: 'boolean', question: 'بُني الإسلام على خمسة أركان.', options: ['صحيح', 'خطأ'], correct: 0, explanation: 'نعم: الشهادتان والصلاة والزكاة وصيام رمضان والحج.', source: 'صحيح البخاري، حديث 8؛ صحيح مسلم، حديث 16' },
+  { id: 23, category: 'الحديث', difficulty: 'متوسط', type: 'mcq', question: 'من الصحابي المعروف بكثرة رواية الحديث؟', options: ['أبو هريرة', 'زيد بن ثابت', 'سعد بن أبي وقاص', 'عبد الله بن عمر'], correct: 0, explanation: 'أبو هريرة رضي الله عنه أكثر الصحابة روايةً للحديث.', source: 'كتب التراجم، أبو هريرة' },
+  { id: 24, category: 'الحديث', difficulty: 'متوسط', type: 'mcq', question: 'من الملك الذي جاء في حديث جبريل عليه السلام؟', options: ['إسرافيل', 'جبريل', 'ميكائيل', 'ملك الموت'], correct: 1, explanation: 'جاء جبريل عليه السلام في صورة رجل ليعلّم الصحابة الإسلام والإيمان والإحسان.', source: 'صحيح مسلم، حديث 8' },
+  { id: 25, category: 'الحديث', difficulty: 'سهل', type: 'boolean', question: 'حديث «إنما الأعمال بالنيات» رواه البخاري ومسلم.', options: ['صحيح', 'خطأ'], correct: 0, explanation: 'الحديث متفق عليه رواه البخاري ومسلم.', source: 'صحيح البخاري، حديث 1؛ صحيح مسلم، حديث 1907' },
+  { id: 26, category: 'الحديث', difficulty: 'متوسط', type: 'mcq', question: 'ما العمل الذي وُصف بأنه من الإيمان في حديث شعب الإيمان؟', options: ['إماطة الأذى عن الطريق', 'كثرة المال', 'جمع الصدقة', 'السفر'], correct: 0, explanation: 'ذكر النبي ﷺ إماطة الأذى عن الطريق أدنى شعب الإيمان.', source: 'صحيح مسلم، حديث 35' },
+  { id: 27, category: 'التاريخ', difficulty: 'سهل', type: 'mcq', question: 'ما الاسم القديم للمدينة المنورة؟', options: ['مكة', 'يثرب', 'بدر', 'الطائف'], correct: 1, explanation: 'كانت المدينة المنورة تُعرف قبل الهجرة باسم يثرب.', source: 'سورة الأحزاب، الآية 13' },
+  { id: 28, category: 'التاريخ', difficulty: 'متوسط', type: 'mcq', question: 'في أي سنة هجرية وقعت غزوة بدر الكبرى؟', options: ['1 هـ', '2 هـ', '3 هـ', '4 هـ'], correct: 1, explanation: 'وقعت غزوة بدر الكبرى في 2 هـ في 17 رمضان.', source: 'كتب السيرة، التاريخ الإسلامي، غزوة بدر' },
+  { id: 29, category: 'التاريخ', difficulty: 'متوسط', type: 'mcq', question: 'ماذا سُمّي المسلمون الذين هاجروا من مكة إلى المدينة؟', options: ['الأنصار', 'المهاجرون', 'التابعون', 'الأعراب'], correct: 1, explanation: 'المهاجرون هم الذين هاجروا من مكة إلى المدينة في سبيل الله.', source: 'سورة الحشر، الآية 8' },
+  { id: 30, category: 'التاريخ', difficulty: 'متوسط', type: 'mcq', question: 'ماذا سُمّي أهل المدينة الذين نصروا النبي ﷺ؟', options: ['المهاجرون', 'الأعراب', 'الأنصار', 'الأحزاب'], correct: 2, explanation: 'الأنصار هم أهل المدينة الذين نصروا النبي ﷺ وآووه.', source: 'سورة الحشر، الآية 9' },
+  { id: 31, category: 'التاريخ', difficulty: 'سهل', type: 'mcq', question: 'من أول الخلفاء الراشدين؟', options: ['عمر بن الخطاب', 'أبو بكر الصديق', 'عثمان بن عفان', 'علي بن أبي طالب'], correct: 1, explanation: 'أبو بكر الصديق رضي الله عنه أول الخلفاء الراشدين (11–13 هـ).', source: 'التاريخ الإسلامي، الخلافة الراشدة' },
+  { id: 32, category: 'التاريخ', difficulty: 'سهل', type: 'mcq', question: 'من أول مؤذن في الإسلام؟', options: ['بلال بن رباح', 'عبد الله بن مسعود', 'زيد بن ثابت', 'خالد بن الوليد'], correct: 0, explanation: 'بلال بن رباح رضي الله عنه أول مؤذن في الإسلام.', source: 'كتب السيرة النبوية' },
+  { id: 33, category: 'العقيدة', difficulty: 'سهل', type: 'mcq', question: 'كم عدد أركان الإيمان المذكورة في حديث جبريل؟', options: ['أربعة أركان', 'خمسة أركان', 'ستة أركان', 'سبعة أركان'], correct: 2, explanation: 'أركان الإيمان الستة: الإيمان بالله وملائكته وكتبه ورسله واليوم الآخر والقدر.', source: 'صحيح مسلم، حديث 8' },
+  { id: 34, category: 'العقيدة', difficulty: 'سهل', type: 'boolean', question: 'الإيمان بالملائكة أحد أركان الإيمان.', options: ['صحيح', 'خطأ'], correct: 0, explanation: 'نعم، الإيمان بالملائكة هو الركن الثاني من أركان الإيمان.', source: 'صحيح مسلم، حديث 8' },
+  { id: 35, category: 'العقيدة', difficulty: 'سهل', type: 'mcq', question: 'من خاتم الأنبياء والمرسلين؟', options: ['موسى عليه السلام', 'عيسى عليه السلام', 'محمد ﷺ', 'إبراهيم عليه السلام'], correct: 2, explanation: 'محمد ﷺ خاتم الأنبياء والمرسلين (الأحزاب: 40).', source: 'سورة الأحزاب، الآية 40' },
+  { id: 36, category: 'العقيدة', difficulty: 'متوسط', type: 'mcq', question: 'ما السورة التي اشتهرت ببيان توحيد الله؟', options: ['الفلق', 'الإخلاص', 'الكوثر', 'الماعون'], correct: 1, explanation: 'سورة الإخلاص تُثبت توحيد الله خالصاً.', source: 'سورة الإخلاص، الآيات 1-4' },
 ];
 
 const EN_BASE_TRANSLATIONS = {
@@ -3377,7 +3881,7 @@ function applyLanguageToDOM() {
   }
   const verFooter = document.getElementById('appVersionFooter');
   if (verFooter) {
-    verFooter.textContent = tr('سباق المعلومات · v1.5.18', 'Knowledge Race · v1.5.18');
+    verFooter.textContent = tr('سباق المعلومات · v1.5.19', 'Knowledge Race · v1.5.19');
   }
   updateHomeStats();
   applyKidsMode();
@@ -3497,11 +4001,13 @@ let discoverStats = loadDiscoverStats();
 let teacherState = loadTeacherState();
 let confirmResolver = null;
 
+// 402 (v1.5.19): backup of the last good profile save — see saveProfile.
+const PROFILE_BACKUP_KEY = 'sibaq-profile-backup-v1';
 function loadProfile() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-    if (saved) {
-      return {
+  const parseSaved = (raw) => {
+    const saved = JSON.parse(raw || 'null');
+    if (!saved) return null;
+    return {
         name: saved.name || 'ضيف',
         isGuest: saved.isGuest !== undefined ? Boolean(saved.isGuest) : !saved.google,
         wins: saved.wins || 0,
@@ -3517,16 +4023,36 @@ function loadProfile() {
         google: saved.google || null,
         avatarId: saved.avatarId || 'default',
         companionId: saved.companionId || 'siraj',
-      };
-    }
+    };
+  };
+  try {
+    const parsed = parseSaved(localStorage.getItem(STORAGE_KEY));
+    if (parsed) return parsed;
   } catch (error) {
     console.warn('Could not load profile', error);
   }
+  // 402 (v1.5.19): the primary save is corrupt — fall back to the backup
+  // of the last good save instead of resetting the player to a guest.
+  try {
+    const backup = parseSaved(localStorage.getItem(PROFILE_BACKUP_KEY));
+    if (backup) return backup;
+  } catch (error) { /* backup corrupt too — default below */ }
   return { name: 'ضيف', isGuest: true, wins: 0, games: 0, totalAnswered: 0, totalCorrect: 0, bestStreak: 0, bestSurvivalStreak: 0, soundFx: true, music: false, xp: 0, achievements: [], google: null, avatarId: 'default', companionId: 'siraj' };
 }
 
 function saveProfile() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(profile));
+  // 402 (v1.5.19): saveProfile used to be a bare localStorage.setItem —
+  // one quota/corruption failure threw out of every caller, and a corrupt
+  // primary save reset the player to a guest on next load. Save a backup
+  // of the last good save first (loadProfile falls back to it); every
+  // write is guarded like the siblings (saveHifz/saveCampaign/saveLeague).
+  let serialized = null;
+  try { serialized = JSON.stringify(profile); } catch (error) { return; }
+  try {
+    const prev = localStorage.getItem(STORAGE_KEY);
+    if (prev) { try { localStorage.setItem(PROFILE_BACKUP_KEY, prev); } catch (error) { /* backup best-effort */ } }
+    localStorage.setItem(STORAGE_KEY, serialized);
+  } catch (error) { /* storage unavailable — the in-memory profile survives this session */ }
 }
 
 function loadHifz() {
@@ -4904,11 +5430,20 @@ function startSpectatorMode(roomCode = '') {
             if (!state.spectating) return;
             if (typeof row.player1_score === 'number') state.playerScore = row.player1_score;
             if (typeof row.player2_score === 'number') state.opponentScore = row.player2_score;
-            if (typeof row.current_question_index === 'number') {
-              state.index = Math.min(state.questions.length - 1, row.current_question_index);
+            // 399 (v1.5.19): each racer's bar reads their OWN progress
+            // column now; the shared column is only the fallback for a
+            // race driven by an old client (both per-player columns 0).
+            // The shown question follows the furthest racer.
+            if (typeof row.player1_question_index === 'number' || typeof row.player2_question_index === 'number' || typeof row.current_question_index === 'number') {
+              const p1Idx = typeof row.player1_question_index === 'number' ? row.player1_question_index : 0;
+              const p2Idx = typeof row.player2_question_index === 'number' ? row.player2_question_index : 0;
+              const legacyIdx = typeof row.current_question_index === 'number' ? row.current_question_index : 0;
+              const showP1 = (p1Idx > 0 || p2Idx > 0) ? p1Idx : legacyIdx;
+              const showP2 = (p1Idx > 0 || p2Idx > 0) ? p2Idx : legacyIdx;
               const liveTotal = state.raceTotal || 10;
-              state.playerProgress = Math.min(10, ((state.index + 1) / liveTotal) * 10);
-              state.opponentProgress = Math.min(10, ((state.index + 1) / liveTotal) * 10);
+              state.index = Math.min(state.questions.length - 1, Math.max(showP1, showP2));
+              state.playerProgress = Math.min(10, ((showP1 + 1) / liveTotal) * 10);
+              state.opponentProgress = Math.min(10, ((showP2 + 1) / liveTotal) * 10);
               renderQuestion();
             }
             updateScoreboard();
@@ -5496,7 +6031,17 @@ function startTiebreakRound() {
   const unused = baseSource.filter((q) => !usedIds.has(q.id));
   const enUnused = unused.filter((q) => Boolean(q.en && q.en.question));
   const pool = isEn() && enUnused.length ? enUnused : unused;
-  const question = pool[Math.floor(Math.random() * pool.length)];
+  // 395 (v1.5.19): the tiebreak question used to be drawn with Math.random
+  // per device — both devices could play DIFFERENT questions. In an online
+  // race both devices share the room code and the tiebreak round number,
+  // so the draw is seeded from them (mulberry32, same as seededPick):
+  // both devices draw the same question. Local modes have no shared room,
+  // so they keep the Math.random draw. (Same-language pools are assumed —
+  // a device playing in English draws from its EN pool.)
+  const tiebreakIndex = (state.mode === 'online' && onlineMatch && onlineMatch.room && onlineMatch.room.code && pool.length)
+    ? Math.floor(mulberry32((roomSeed(onlineMatch.room.code) + state.tiebreakRound * 7919) >>> 0)() * pool.length)
+    : Math.floor(Math.random() * pool.length);
+  const question = pool[tiebreakIndex];
   state.questions = [question];
   state.index = 0;
   state.raceTotal += 1;
@@ -5823,6 +6368,24 @@ function startTimer(resumeSeconds = null) {
     }
   }, 50);
   updateTimer();
+}
+
+// F3 (v1.5.19, independent reviewer F3 / QA M1): the remaining time,
+// derived LIVE from startedAt — never from the 50ms-tick snapshot.
+// state.remaining is only refreshed on the tick, so cancelling between
+// ticks used to resume from a stale (too large) value and gain up to
+// one tick (~50ms) per cancel (~34ms measured over 20 cancels, +682ms
+// total). It also fixed the N17 sub-case: cancelling inside the first
+// 50ms of a question resumed from the PREVIOUS question's remaining.
+// While the timer runs, startedAt is the effective start (set by
+// renderQuestion on a fresh question, by startTimer on a resume), so
+// this is exact; otherwise fall back to the stored remaining.
+function timerRemainingSeconds() {
+  const total = state.questionSeconds || 15;
+  if (state.timerId !== null && state.startedAt > 0) {
+    return Math.max(0, total - (performance.now() - state.startedAt) / 1000);
+  }
+  return typeof state.remaining === 'number' ? state.remaining : total;
 }
 
 function updateTimer() {
@@ -6330,7 +6893,9 @@ function finishRace() {
   let xpGain = state.playerScore + (won ? 15 : 5);
   if (state.mode === 'daily') {
     xpGain += 50;
-    localStorage.setItem(DAILY_KEY, todayKey());
+    // 402 (v1.5.19): same guard as the other DAILY_KEY writes — a
+    // storage failure must not throw out of finishRace.
+    try { localStorage.setItem(DAILY_KEY, todayKey()); } catch (error) { /* no storage */ }
     unlockAchievement('daily');
   }
   profile.xp += xpGain;
@@ -6912,7 +7477,10 @@ async function openOnlineQuick() {
   // 364 (v1.5.18): up to 3 rooms — a lost atomic claim means another
   // seeker took that room; look for the next one instead of starting
   // an orphan race against a host who will never play.
-  let found = await sbFindRandomRoom();
+  // 439 (v1.5.19): track the rooms whose claim failed, so the next search
+  // skips them instead of re-finding the same (oldest) room.
+  const triedRoomIds = [];
+  let found = await sbFindRandomRoom(triedRoomIds);
   for (let attempt = 0; attempt < 3 && found.ok && found.room; attempt++) {
     const matchRes = await sbCreateMatch(found.room, found.room.host_id, 'random');
     if (matchRes.ok) {
@@ -6921,7 +7489,8 @@ async function openOnlineQuick() {
       startOnlineRace(found.room, matchRes.match, hostName, false);
       return;
     }
-    found = await sbFindRandomRoom();
+    triedRoomIds.push(found.room.id);
+    found = await sbFindRandomRoom(triedRoomIds);
   }
   if (found.ok === false) { openModal(tr('🌐 تعذّرت المطابقة', '🌐 Match Failed'), `<p>${found.reason || tr('حاول مجدداً', 'Try again')}</p>`, 'info'); return; }
   const created = await sbCreateRoom('random');
@@ -6933,7 +7502,11 @@ async function openOnlineQuick() {
   );
   const waited = await waitForOpponent(created.room, 60);
   if (!waited.ok || !waited.match) {
-    try { if (supabaseClient) await supabaseClient.from('rooms').delete().eq('id', created.room.id); } catch (error) { /* best-effort */ }
+    // 432 (v1.5.19): there is NO DELETE policy on rooms — a delete is
+    // always refused (0 rows, silent), so the timed-out room used to
+    // stay 'waiting' forever. Close it as its host instead (sbCloseRoom
+    // is host-scoped and proven to succeed; it warns on failure).
+    try { await sbCloseRoom(created.room); } catch (error) { console.warn('تعذّر إغلاق الغرفة بعد مهلة انتظار المضيف', error); }
     const playBot = await openConfirm(
       tr('🌐 لم ينضم خصم بعد', '🌐 No Opponent Joined'),
       tr('<p>لم ينضم أي خصم خلال 60 ثانية. هل تريد اللعب ضد الكمبيوتر الآن؟</p>', '<p>No opponent joined within 60 seconds. Play against the computer instead?</p>'),
@@ -7252,7 +7825,7 @@ function openProfile() {
   `;
   openModal(
     tr('👤 ملف اللاعب واللغة', '👤 Player Profile & Settings'),
-    `<div class="profile-sheet">${statusBadge}<p><b>${escapeHtml(displayProfileName())}</b> · ${tr('اللقب', 'Title')}: ${title} · ${tr('المستوى', 'Level')} ${level}</p>${kpiGrid}${enCounterBox}${avatarPicker}${companionPicker}${leagueBox}<div class="ach-grid">${ach}</div><div class="update-section" id="updateSection"><h3>${tr('🔄 التحديثات', '🔄 Updates')}</h3><p>${tr('الإصدار الحالي', 'Current version')}: <b>v1.5.18</b></p><p class="update-status" id="updateStatus"></p><button type="button" class="ghost-button" data-action="check-update">${tr('التحقق من وجود تحديث', 'Check for updates')}</button></div><div class="profile-actions">${accountBtn}<button type="button" class="ghost-button" data-action="edit-name">${tr('تعديل الاسم', 'Edit Name')}</button><button type="button" class="ghost-button" data-action="toggle-sound-fx">${profile.soundFx === false ? tr('🔇 المؤثرات: مكتومة', '🔇 Sound FX: muted') : tr('🔊 المؤثرات: مفعّلة', '🔊 Sound FX: on')}</button><button type="button" class="ghost-button" data-action="toggle-music">${profile.music === true ? tr('🎵 الموسيقى: مفعّلة', '🎵 Music: on') : tr('🎵 الموسيقى: متوقفة', '🎵 Music: off')}</button><button type="button" class="ghost-button" data-action="enable-notifications">${tr('تفعيل الإشعارات', 'Enable Notifications')}</button><button type="button" class="ghost-button" data-action="open-our-apps">${tr('📱 تطبيقاتنا', '📱 Our Apps')}</button></div><p class="app-version-footer"><small>${tr('الإصدار v1.5.18', 'Version v1.5.18')}</small></p></div>`,
+    `<div class="profile-sheet">${statusBadge}<p><b>${escapeHtml(displayProfileName())}</b> · ${tr('اللقب', 'Title')}: ${title} · ${tr('المستوى', 'Level')} ${level}</p>${kpiGrid}${enCounterBox}${avatarPicker}${companionPicker}${leagueBox}<div class="ach-grid">${ach}</div><div class="update-section" id="updateSection"><h3>${tr('🔄 التحديثات', '🔄 Updates')}</h3><p>${tr('الإصدار الحالي', 'Current version')}: <b>v1.5.19</b></p><p class="update-status" id="updateStatus"></p><button type="button" class="ghost-button" data-action="check-update">${tr('التحقق من وجود تحديث', 'Check for updates')}</button></div><div class="profile-actions">${accountBtn}<button type="button" class="ghost-button" data-action="edit-name">${tr('تعديل الاسم', 'Edit Name')}</button><button type="button" class="ghost-button" data-action="toggle-sound-fx">${profile.soundFx === false ? tr('🔇 المؤثرات: مكتومة', '🔇 Sound FX: muted') : tr('🔊 المؤثرات: مفعّلة', '🔊 Sound FX: on')}</button><button type="button" class="ghost-button" data-action="toggle-music">${profile.music === true ? tr('🎵 الموسيقى: مفعّلة', '🎵 Music: on') : tr('🎵 الموسيقى: متوقفة', '🎵 Music: off')}</button><button type="button" class="ghost-button" data-action="enable-notifications">${tr('تفعيل الإشعارات', 'Enable Notifications')}</button><button type="button" class="ghost-button" data-action="open-our-apps">${tr('📱 تطبيقاتنا', '📱 Our Apps')}</button></div><p class="app-version-footer"><small>${tr('الإصدار v1.5.19', 'Version v1.5.19')}</small></p></div>`,
     'info',
   );
   // 242 (v1.5.17): Elo rating is server-side (profiles.rating) — fetch
@@ -7443,7 +8016,11 @@ function bindEvents() {
       else if (action === 'open-friends') openFriendsScreen();
       else if (action === 'challenge-friend') challengeFriend(actionTarget.dataset.friendIdx);
       else if (action === 'toggle-sound-fx') { profile.soundFx = profile.soundFx === false; saveProfile(); if (profile.soundFx) playSoundEffect('click'); openProfile(); }
-      else if (action === 'toggle-music') { profile.music = profile.music !== true; saveProfile(); if (profile.music) startBackgroundMusic(); else stopBackgroundMusic(); openProfile(); }
+      // N19 (v1.5.19): the toggle used to start the music immediately
+      // from anywhere (even the profile sheet outside any race). Music
+      // starts in startRace only; the toggle just flips the preference
+      // (and stops the music when turning it off).
+      else if (action === 'toggle-music') { profile.music = profile.music !== true; saveProfile(); if (!profile.music) stopBackgroundMusic(); openProfile(); }
       else if (action === 'play-guest') playAsGuest();
       else if (action === 'open-campaign') openCampaign();
       else if (action === 'play-next-campaign') startCampaignLevel(campaignState.unlockedLevel);
@@ -7509,6 +8086,8 @@ function bindEvents() {
       }
       else if (action === 'room-set-seconds') { pendingRoomSettings.seconds = Number(actionTarget.dataset.value) || 15; refreshRoomSettingsChips(); }
       else if (action === 'room-set-total') { pendingRoomSettings.totalSeconds = actionTarget.dataset.value === 'none' ? null : (Number(actionTarget.dataset.value) || null); refreshRoomSettingsChips(); }
+      // 438 (v1.5.19): group size for async challenges (2 = duel).
+      else if (action === 'room-set-players') { pendingRoomSettings.maxPlayers = Number(actionTarget.dataset.value) || 2; refreshRoomSettingsChips(); }
       else if (action === 'open-leagues') openLeaguesModal();
       else if (action === 'settle-season') { closeModal(); evaluateSeasonSettlement(true); }
       else if (action === 'start-online') openOnlineQuick();
@@ -7520,6 +8099,44 @@ function bindEvents() {
       else if (action === 'async-remind') copyAsyncRemind();
       else if (action === 'async-copy-link') copyAsyncInviteLink(actionTarget.dataset.roomCode);
       else if (action === 'async-compare') openAsyncCompareScreen();
+      else if (action === 'async-list-more') {
+        // 398 (v1.5.19): fetch the next page of «مبارياتي» and append it
+        // to the open list; hide the button when the last page arrives.
+        if (asyncListState.loading || !asyncListState.hasMore) return;
+        asyncListState.loading = true;
+        actionTarget.disabled = true;
+        (async () => {
+          try {
+            const res = await sbFetchMyAsyncMatches({ offset: asyncListState.offset });
+            if (!res.ok || !res.matches.length) {
+              asyncListState.hasMore = false;
+              if (actionTarget) actionTarget.hidden = true;
+              return;
+            }
+            const expiredRes = await sbExpireStaleAsyncMatches(res.matches);
+            const pageEntries = expiredRes.entries || res.matches;
+            for (const entry of pageEntries) {
+              if (entry.myResult && entry.match.status === 'playing') {
+                const fin = await sbFinalizeAsyncMatchIfComplete(entry.match, entry.myResult, entry.room);
+                if (fin.finalized) entry.match = fin.finalized;
+              }
+            }
+            asyncListState.offset += pageEntries.length;
+            asyncListState.hasMore = res.hasMore === true;
+            await appendAsyncListEntries(pageEntries);
+            if (!asyncListState.hasMore) {
+              if (actionTarget) actionTarget.hidden = true;
+            } else if (actionTarget) {
+              actionTarget.textContent = `${tr('عرض مباريات أقدم', 'Show older matches')} (${tr('عرضت', 'showing')} ${asyncListState.offset})`;
+            }
+          } catch (error) {
+            if (actionTarget) actionTarget.disabled = false;
+          } finally {
+            asyncListState.loading = false;
+            if (actionTarget && asyncListState.hasMore) actionTarget.disabled = false;
+          }
+        })();
+      }
       else if (action === 'async-done-more') {
         // 212 (v1.5.15): reveal the next hidden batch of 5 finished
         // matches; hide the button when nothing is left hidden.
@@ -7668,6 +8285,7 @@ function bindEvents() {
         ).then((name) => {
           if (name && name.trim()) {
             profile.name = name.trim();
+            clearDisplayNameCache(supabaseUser && supabaseUser.id);
             saveProfile();
             updateHomeStats();
             openProfile();
@@ -7716,6 +8334,7 @@ function bindEvents() {
     // totals push (365) — previously this only happened on a
     // foreground return, a match count, or a live finish.
     flushProfileTotalsQueue();
+    flushEloRetryQueue();
     showToast(tr('عاد الاتصال بالإنترنت ✓', 'Back online ✓'));
   });
   window.addEventListener('offline', () => {
@@ -7734,7 +8353,7 @@ function bindEvents() {
     if (!document.hidden && state.screen === 'home') refreshAsyncTurnBadge();
     // 365 (v1.5.18): a foreground return also retries any queued
     // profiles totals push, on any screen.
-    if (!document.hidden) flushProfileTotalsQueue();
+    if (!document.hidden) { flushProfileTotalsQueue(); flushEloRetryQueue(); }
   });
   // O1 (v1.5.17): the poll is owned by showScreen() now (starts on
   // entering home, stops on leaving) — no timer is created here.
