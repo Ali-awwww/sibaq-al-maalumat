@@ -3057,9 +3057,24 @@ async function sbFetchRemoteQuestions() {
   if (!isAppOnline()) return { ok: false, reason: tr('هذا الوضع يحتاج اتصالاً بالإنترنت', 'This mode requires an internet connection') };
   const client = await getSupabaseClient();
   if (!client) return { ok: false, reason: tr('مكتبة Supabase غير متاحة', 'Supabase library unavailable') };
-  const { data, error } = await client.from('questions').select('*').eq('is_active', true).limit(1000);
-  if (error) return { ok: false, reason: friendlyDbError(error, 'fetch-questions') };
-  return { ok: true, rows: data || [] };
+  // 449 (v1.5.20): the single .limit(1000) read silently dropped every active
+  // row past the first 1,000 — after the v1.5.20 bank sync the table holds
+  // 1,110 active rows. Page with .range() (page size 1000) until a short page;
+  // .order() is required for stable pagination (supabase-js docs: a range
+  // without an order clause "could behave unexpectedly") — created_at, then
+  // id as the tiebreak. The { ok, rows } shape and the error path are unchanged.
+  const rows = [];
+  const PAGE = 1000;
+  let from = 0;
+  for (;;) {
+    const { data, error } = await client.from('questions').select('*').eq('is_active', true).order('created_at', { ascending: true }).order('id', { ascending: true }).range(from, from + PAGE - 1);
+    if (error) return { ok: false, reason: friendlyDbError(error, 'fetch-questions') };
+    const page = data || [];
+    rows.push(...page);
+    if (page.length < PAGE) break;
+    from += PAGE;
+  }
+  return { ok: true, rows };
 }
 
 function mapRemoteQuestion(row) {
@@ -3881,7 +3896,7 @@ function applyLanguageToDOM() {
   }
   const verFooter = document.getElementById('appVersionFooter');
   if (verFooter) {
-    verFooter.textContent = tr('سباق المعلومات · v1.5.19', 'Knowledge Race · v1.5.19');
+    verFooter.textContent = tr('سباق المعلومات · v1.5.20', 'Knowledge Race · v1.5.20');
   }
   updateHomeStats();
   applyKidsMode();
@@ -7825,7 +7840,7 @@ function openProfile() {
   `;
   openModal(
     tr('👤 ملف اللاعب واللغة', '👤 Player Profile & Settings'),
-    `<div class="profile-sheet">${statusBadge}<p><b>${escapeHtml(displayProfileName())}</b> · ${tr('اللقب', 'Title')}: ${title} · ${tr('المستوى', 'Level')} ${level}</p>${kpiGrid}${enCounterBox}${avatarPicker}${companionPicker}${leagueBox}<div class="ach-grid">${ach}</div><div class="update-section" id="updateSection"><h3>${tr('🔄 التحديثات', '🔄 Updates')}</h3><p>${tr('الإصدار الحالي', 'Current version')}: <b>v1.5.19</b></p><p class="update-status" id="updateStatus"></p><button type="button" class="ghost-button" data-action="check-update">${tr('التحقق من وجود تحديث', 'Check for updates')}</button></div><div class="profile-actions">${accountBtn}<button type="button" class="ghost-button" data-action="edit-name">${tr('تعديل الاسم', 'Edit Name')}</button><button type="button" class="ghost-button" data-action="toggle-sound-fx">${profile.soundFx === false ? tr('🔇 المؤثرات: مكتومة', '🔇 Sound FX: muted') : tr('🔊 المؤثرات: مفعّلة', '🔊 Sound FX: on')}</button><button type="button" class="ghost-button" data-action="toggle-music">${profile.music === true ? tr('🎵 الموسيقى: مفعّلة', '🎵 Music: on') : tr('🎵 الموسيقى: متوقفة', '🎵 Music: off')}</button><button type="button" class="ghost-button" data-action="enable-notifications">${tr('تفعيل الإشعارات', 'Enable Notifications')}</button><button type="button" class="ghost-button" data-action="open-our-apps">${tr('📱 تطبيقاتنا', '📱 Our Apps')}</button></div><p class="app-version-footer"><small>${tr('الإصدار v1.5.19', 'Version v1.5.19')}</small></p></div>`,
+    `<div class="profile-sheet">${statusBadge}<p><b>${escapeHtml(displayProfileName())}</b> · ${tr('اللقب', 'Title')}: ${title} · ${tr('المستوى', 'Level')} ${level}</p>${kpiGrid}${enCounterBox}${avatarPicker}${companionPicker}${leagueBox}<div class="ach-grid">${ach}</div><div class="update-section" id="updateSection"><h3>${tr('🔄 التحديثات', '🔄 Updates')}</h3><p>${tr('الإصدار الحالي', 'Current version')}: <b>v1.5.20</b></p><p class="update-status" id="updateStatus"></p><button type="button" class="ghost-button" data-action="check-update">${tr('التحقق من وجود تحديث', 'Check for updates')}</button></div><div class="profile-actions">${accountBtn}<button type="button" class="ghost-button" data-action="edit-name">${tr('تعديل الاسم', 'Edit Name')}</button><button type="button" class="ghost-button" data-action="toggle-sound-fx">${profile.soundFx === false ? tr('🔇 المؤثرات: مكتومة', '🔇 Sound FX: muted') : tr('🔊 المؤثرات: مفعّلة', '🔊 Sound FX: on')}</button><button type="button" class="ghost-button" data-action="toggle-music">${profile.music === true ? tr('🎵 الموسيقى: مفعّلة', '🎵 Music: on') : tr('🎵 الموسيقى: متوقفة', '🎵 Music: off')}</button><button type="button" class="ghost-button" data-action="enable-notifications">${tr('تفعيل الإشعارات', 'Enable Notifications')}</button><button type="button" class="ghost-button" data-action="open-our-apps">${tr('📱 تطبيقاتنا', '📱 Our Apps')}</button></div><p class="app-version-footer"><small>${tr('الإصدار v1.5.20', 'Version v1.5.20')}</small></p></div>`,
     'info',
   );
   // 242 (v1.5.17): Elo rating is server-side (profiles.rating) — fetch
