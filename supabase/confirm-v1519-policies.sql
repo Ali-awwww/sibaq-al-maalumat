@@ -33,7 +33,7 @@ SELECT policyname, tablename, cmd, roles, qual, with_check
   WHERE tablename IN ('rooms', 'matches', 'results', 'profiles')
   ORDER BY tablename, policyname;
 --    المتوقع: rooms = 5 صفوف بالأسماء أعلاه؛ matches = سياساتها
---    الحية + matches_update_expire_stale؛ results وprofiles كما هي
+--    الحية؛ results وprofiles كما هي
 --    حياً. أي سياسة باسم مختلف عن خط الأساس أو تعبير مختلف:
 --    أوقف وبلّغ المنسق قبل النشر.
 

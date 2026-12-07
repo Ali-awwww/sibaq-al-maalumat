@@ -5,9 +5,10 @@
 -- (أ) capture the live view definition (paste into leaderboard-view-record.sql):
 SELECT pg_get_viewdef('public.leaderboard'::regclass, true) AS leaderboard_viewdef;
 --
--- (ب) the view exists with the columns the client reads — expected:
+-- (ب) the view exists with 10 columns; the client reads a 7-column subset —
+--     expected (in the order the client reads them):
 --     rank_position, display_name, username, total_score, games_won,
---     best_streak, rating (7 columns, in this order):
+--     best_streak, rating:
 SELECT column_name, data_type
 FROM information_schema.columns
 WHERE table_schema = 'public' AND table_name = 'leaderboard'
