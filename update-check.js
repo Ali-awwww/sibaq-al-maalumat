@@ -7,7 +7,7 @@
   // الإصدار الحالي للتطبيق.
   // ملاحظة: ارفع هذا الثابت مع كل إصدار جديد، ومعه package.json وversionName في android/app/build.gradle.
   // التطبيق لا يستخدم App.getInfo() من @capacitor/app، لذلك يُقرأ الإصدار الحالي من هذا الثابت.
-  var CURRENT_VERSION = '1.5.21';
+  var CURRENT_VERSION = '1.5.22';
 
   var API_URL = 'https://apps-showcase.pages.dev/api/latest';
   var REPO = 'sibaq-al-maalumat';
@@ -132,6 +132,15 @@
     var card = document.getElementById('updateCard');
     if (!card) return;
     card.innerHTML = '';
+    // UI-04 (v1.5.22): dismiss «×» — hides the card for this showing
+    // only; it does not touch the once-a-day «لا تذكرني اليوم» flag.
+    var closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'update-card-close';
+    closeBtn.setAttribute('aria-label', isEnglish() ? 'Dismiss' : 'إغلاق');
+    closeBtn.textContent = '×';
+    closeBtn.addEventListener('click', function () { card.hidden = true; });
+    card.appendChild(closeBtn);
     var title = document.createElement('p');
     title.className = 'update-card-title';
     title.textContent = t('updateAvailable') + ' ' + info.version;

@@ -31,6 +31,9 @@
 }
 
 .google-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   border: 1px solid var(--line-strong);
   background: var(--card-soft);
   color: var(--text);
@@ -40,6 +43,16 @@
   font-weight: 800;
   white-space: nowrap;
   transition: border-color 0.2s ease, background 0.2s ease, transform 0.2s ease;
+}
+
+/* UI-03 (v1.5.22): the «G» mark shows only when the button collapses
+   to icon-only at ≤560px (see the media query below); on wider screens
+   the button keeps its full text exactly as before. */
+.google-button .google-g-icon {
+  display: none;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
 }
 
 .google-button:hover {
@@ -144,6 +157,7 @@
 
 .mode-card-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -760,6 +774,25 @@
 .quit-button:hover {
   border-color: var(--gold-bright);
   background: rgba(228, 178, 79, 0.14);
+}
+
+/* UI-06/D3 (v1.5.22, fix round 2): the Time Trial eyebrow wrapped at
+   360px in Arabic once the streak reached 2 digits (pill 87.5px vs an
+   82.7px middle at streak 10; worst case 7.7px short) — a regression vs
+   the shipped version in the common state for a competent player. SPEC
+   granted by the coordinator: the quit button's HORIZONTAL padding only
+   shrinks at <=680px, 14px -> 8px (vertical padding, height, text,
+   handler and the desktop rule are untouched). The button stays 94.9px
+   wide in Arabic (70.0px in English), still clearly tappable; the
+   middle column grows by 12px in every state, so the Time Trial
+   eyebrow fits the true worst case (streak «80» + chip «0:00») with
+   +4.3px spare and the Time Trial title with +11.4px at 360px AR.
+   Placed here (features.css loads AFTER styles.css) so this rule wins
+   over the base rule above at equal specificity. */
+@media (max-width: 680px) {
+  .quit-button {
+    padding: 9px 8px;
+  }
 }
 
 /* Campaign Map */
@@ -1706,7 +1739,27 @@
 }
 
 @media (max-width: 560px) {
-  .google-button { font-size: 0.74rem; padding: 6px 10px; }
+  /* UI-03 (v1.5.22, fix round 1): the guest topbar stays ONE row at
+     360px in BOTH languages. The v1.5.22 collapse alone was not enough:
+     the decorative brand tagline is wider than the name in English
+     («Knowledge faster than you expect», ~164px in Tajawal Bold 11.2px)
+     and pushed the theme toggle off-screen. The tagline is now hidden
+     at <=560px (decorative only; the brand name stays), and the row is
+     tightened a little more — brand-mark 36->32px, topbar gap 8->6px,
+     top-actions gap 6->4px — so both languages fit with >=10px margin.
+     Measured totals (real fonts, PIL+raqm): AR 316.4px / EN 308.7px in
+     a 336px bar at 360px (margins 19.6 / 27.3px); at 390px the margins
+     are 49.6 / 57.3px. Sign-in (40px icon), language switch and theme
+     toggle (38px) are untouched and stay one tap away. */
+  .topbar { gap: 6px; flex-wrap: nowrap; }
+  .top-actions { gap: 4px; flex-wrap: nowrap; }
+  .brand { gap: 8px; flex-shrink: 0; }
+  .brand-mark { width: 32px; height: 32px; }
+  .brand-copy small { display: none; }
+  .brand-copy strong { font-size: 0.95rem; }
+  .google-button { padding: 6px; min-width: 40px; min-height: 40px; justify-content: center; }
+  .google-button .google-button-text { display: none; }
+  .google-button .google-g-icon { display: block; }
   .lang-btn { padding: 4px 8px; font-size: 0.7rem; }
   .ach-grid { grid-template-columns: 1fr; }
   .profile-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

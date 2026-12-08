@@ -1309,7 +1309,8 @@ svg {
 }
 
 .streak-chip,
-.question-chip {
+.question-chip,
+.total-time-chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1325,6 +1326,22 @@ svg {
 
 .streak-chip span {
   color: var(--gold-bright);
+}
+
+/* UI-06 (v1.5.22): Time Trial total-time chip — hidden everywhere
+   except Time Trial, where the race screen carries .is-timetrial.
+   Its value is written by updateMatchClock from the same remaining
+   seconds as the eyebrow. */
+.total-time-chip {
+  display: none;
+}
+
+.total-time-chip #totalTimeValue {
+  color: var(--gold-bright);
+}
+
+.race-screen.is-timetrial .total-time-chip {
+  display: inline-flex;
 }
 
 .race-board {
@@ -2641,8 +2658,8 @@ svg {
   position: absolute;
   top: 14px;
   inset-inline-end: 14px;
-  width: 32px;
-  height: 32px;
+  width: 44px;
+  height: 44px;
   border-radius: 10px;
   border: 1px solid var(--line);
   background: rgba(255, 255, 255, 0.04);
@@ -2820,9 +2837,34 @@ svg {
     flex-direction: column;
     align-items: flex-start;
   }
+  /* UI-09 (v1.5.22, fix round 1): the v1.5.22 centring attempt
+     (105px-floor side columns) is WITHDRAWN — both gates proved
+     it geometrically impossible at 360px: equal sides >=104px leave a
+     <=112px middle, but «السؤال 10 من 10» needs 131px in Cairo 900
+     (142px in English), so the title wrapped to two lines. The topline
+     is back to the base geometry (`auto 1fr auto`, middle ~160px at
+     360px) and the heading is start-aligned at <=680px, so the title and
+     the short eyebrows fit on one line in both languages at 360/390px.
+     Measured (real fonts, PIL+raqm): title AR 131.0 / EN 142.0px vs a
+     >=156px middle; local eyebrow pill AR 152.2 / EN 155.1px vs the same
+     middle. Time Trial eyebrow (BUILD §11): the clock suffix is gone —
+     the eyebrow is the mode name alone (pill AR 87.5 / EN 78.2px with
+     the 1px border counted) because the total-time chip already shows
+     the same time. Fix round 2 (D3): the quit button's horizontal
+     padding is 8px at <=680px (features.css, spec exception), so the
+     middle grows by 12px and the eyebrow fits the TRUE worst case
+     (streak chip «80» 59.5px + chip value «0:00» 65.8px) with +4.3px
+     spare at 360px AR (+11.9px at race start) and the Time Trial title
+     with +11.4px; the local eyebrow's thinnest margin widens to +13.2px.
+     Long eyebrows (online/daily/campaign/async/hifz) wrapped in the
+     base too and still wrap — same geometry as the base, not a
+     regression. */
   .race-topline {
     grid-template-columns: auto 1fr auto;
     gap: 8px;
+  }
+  .race-heading {
+    text-align: start;
   }
   .question-chip {
     display: none;
@@ -2947,7 +2989,7 @@ svg {
 .async-badge-waiting { background: #713f12; color: #fde68a; }
 .async-badge-created { background: #1e3a8a; color: #bfdbfe; }
 .async-badge-finished { background: #3f3f46; color: #e4e4e7; }
-.async-badge-expired { background: #52525b; color: #d4d4d8; opacity: 0.75; }
+.async-badge-expired { background: #52525b; color: #e4e4e7; opacity: 0.75; }
 
 .async-list { display: grid; gap: 10px; text-align: start; }
 .async-list-heading { margin: 6px 0 0; font-size: 0.82rem; font-weight: 800; color: var(--muted); }

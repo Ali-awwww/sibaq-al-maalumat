@@ -3653,8 +3653,8 @@ const I18N = {
     boostersLabel: 'تعزيزاتك',
     oncePerRace: 'مرة واحدة في كل سباق',
     boosterSkip: 'تخطّ',
-    boosterFreeze: 'تجميد',
-    boosterDouble: 'مضاعفة',
+    boosterFreeze: 'جمّد الخصم',
+    boosterDouble: 'ضاعف التالية',
     raceTip: 'أجب قبل الخصم لتحصل على 10 نقاط بدلاً من 5.',
     pointsLabel: 'النقاط',
     correctAnswersLabel: 'إجابات صحيحة',
@@ -3662,6 +3662,7 @@ const I18N = {
     campaignMapBtn: 'خريطة الحملة',
     shareResultBtn: 'شارك النتيجة',
     navHome: 'الرئيسية',
+    navCampaign: 'الحملة',
     navRace: 'السباق',
     navStart: 'ابدأ',
     navRanks: 'الترتيب',
@@ -3676,7 +3677,7 @@ const I18N = {
     modeTeacherDesc: 'أنشئ جلسة حية برمز من 5 أرقام لطلابك وتابع إجاباتهم مباشرة.',
     modeOpenTeacher: 'افتح الجلسة <b>←</b>',
     discoverEyebrow: 'تفاعلات الأسبوع',
-    discoverTitle: 'اكتشف Discover',
+    discoverTitle: 'اكتشف',
     discoverAllRanks: 'لوحة المتصدرين',
     discoverTopPlayersTitle: '🌟 أفضل لاعبي الأسبوع',
     discoverTrendingTitle: '🔥 المواضيع الرائجة',
@@ -3755,8 +3756,8 @@ const I18N = {
     boostersLabel: 'Boosters',
     oncePerRace: 'Once per race',
     boosterSkip: 'Skip',
-    boosterFreeze: 'Freeze',
-    boosterDouble: 'Double',
+    boosterFreeze: 'Freeze Opponent',
+    boosterDouble: 'Double Next',
     raceTip: 'Answer before your opponent to earn 10 points instead of 5.',
     pointsLabel: 'Score',
     correctAnswersLabel: 'Correct Answers',
@@ -3764,6 +3765,7 @@ const I18N = {
     campaignMapBtn: 'Campaign Map',
     shareResultBtn: 'Share Result',
     navHome: 'Home',
+    navCampaign: 'Campaign',
     navRace: 'Race',
     navStart: 'Start',
     navRanks: 'Ranks',
@@ -3843,6 +3845,7 @@ const ui = {
   opponentAvatar: document.querySelector('#opponentAvatar'),
   opponentRoleLabel: document.querySelector('#opponentRoleLabel'),
   raceStreak: document.querySelector('#raceStreak'),
+  totalTimeValue: document.querySelector('#totalTimeValue'),
   finalScore: document.querySelector('#finalScore'),
   finalCorrect: document.querySelector('#finalCorrect'),
   finalAccuracy: document.querySelector('#finalAccuracy'),
@@ -3906,7 +3909,7 @@ function applyLanguageToDOM() {
   }
   const verFooter = document.getElementById('appVersionFooter');
   if (verFooter) {
-    verFooter.textContent = tr('سباق المعلومات · v1.5.21', 'Knowledge Race · v1.5.21');
+    verFooter.textContent = tr('سباق المعلومات · v1.5.22', 'Knowledge Race · v1.5.22');
   }
   updateHomeStats();
   applyKidsMode();
@@ -4409,9 +4412,16 @@ function updateHomeStats() {
     ttBestEl.textContent = parts.length ? tr(`أفضل نتيجة: ${parts.join(' · ')}`, `Best: ${parts.join(' · ')}`) : '';
   }
   if (ui.googleSignInTopBtn) {
-    ui.googleSignInTopBtn.textContent = isLinkedGoogleAccount()
+    // UI-03 (v1.5.22): the label lives in .google-button-text now, so
+    // the ≤560px icon-only collapse can hide the text without losing it;
+    // the aria-label carries the same text for the icon-only state.
+    const googleLabel = isLinkedGoogleAccount()
       ? tr('حساب Gmail ✓', 'Gmail Linked ✓')
       : tr('تسجيل الدخول بـ Google', 'Sign in with Google');
+    const googleLabelEl = ui.googleSignInTopBtn.querySelector('.google-button-text');
+    if (googleLabelEl) googleLabelEl.textContent = googleLabel;
+    else ui.googleSignInTopBtn.textContent = googleLabel;
+    ui.googleSignInTopBtn.setAttribute('aria-label', googleLabel);
   }
   updateLeagueHomeUI();
   updateCampaignHomeUI();
@@ -6293,6 +6303,14 @@ function refreshRaceLanguage() {
     if (ui.opponentName) ui.opponentName.textContent = displayOpponent(state.opponentName);
     if (ui.raceEyebrow) ui.raceEyebrow.textContent = onlineEyebrowBase || tr('سباق مباشر عبر الإنترنت · 10 أسئلة', 'Live Online Race · 10 Questions');
     updateMatchClock();
+  } else if (state.mode === 'timetrial') {
+    // UI-06 (v1.5.22): a mid-race language switch must keep the
+    // «سباق الزمن» eyebrow — the old else-branch fell through to
+    // «تدريب محلي · سباق جديد». Re-derive the base in the new language,
+    // then let updateMatchClock rewrite the eyebrow and the total-time chip.
+    if (ui.opponentName) ui.opponentName.textContent = tr('سباق الزمن', 'Time Trial');
+    onlineEyebrowBase = tr('سباق الزمن', 'Time Trial');
+    updateMatchClock();
   } else {
     if (ui.opponentName) ui.opponentName.textContent = displayOpponent(state.opponentName);
     if (ui.raceEyebrow) {
@@ -6546,7 +6564,17 @@ function stopMatchClock() {
 function updateMatchClock() {
   if (!ui.raceEyebrow || !state.matchEndsAt) return;
   const remainSec = Math.max(0, Math.ceil((state.matchEndsAt - performance.now()) / 1000));
-  ui.raceEyebrow.textContent = `${onlineEyebrowBase} · ⏱ ${formatClock(remainSec)}`;
+  // UI-06 follow-up (v1.5.22, BUILD §11): in Time Trial the eyebrow
+  // shows the mode name alone — the total-time chip next to the streak
+  // chip already shows the same remaining time, so the clock suffix
+  // only duplicated it and squeezed the eyebrow out of its ~84px middle
+  // column at 360px. Other modes keep the clock suffix exactly as before.
+  ui.raceEyebrow.textContent = state.mode === 'timetrial'
+    ? onlineEyebrowBase
+    : `${onlineEyebrowBase} · ⏱ ${formatClock(remainSec)}`;
+  // UI-06 (v1.5.22): the Time Trial total-time chip shows the same
+  // remaining time as the eyebrow, from the same value.
+  if (ui.totalTimeValue) ui.totalTimeValue.textContent = formatClock(remainSec);
 }
 
 function startBot() {
@@ -7297,7 +7325,16 @@ function updatePowers() {
     const btn = document.getElementById(btnId);
     const count = document.getElementById(countId);
     if (count) count.textContent = left;
-    if (btn) btn.classList.toggle('disabled', left <= 0);
+    if (!btn) continue;
+    // UI-13 (v1.5.22): freeze has no opponent in Daily / Campaign /
+    // Online — disable it outright (visible .disabled state + the
+    // disabled attribute, so no tap and no post-tap toast) instead of
+    // letting the player tap it and learn it does nothing. The
+    // once-per-race rule and the 5-second freeze are unchanged.
+    const freezeNoOpponent = btnId === 'powerFreeze'
+      && (state.mode === 'daily' || state.mode === 'campaign' || state.mode === 'online');
+    btn.classList.toggle('disabled', left <= 0 || freezeNoOpponent);
+    btn.disabled = freezeNoOpponent;
   }
 }
 
@@ -7990,7 +8027,7 @@ function openProfile() {
   `;
   openModal(
     tr('👤 ملف اللاعب واللغة', '👤 Player Profile & Settings'),
-    `<div class="profile-sheet">${statusBadge}<p><b>${escapeHtml(displayProfileName())}</b> · ${tr('اللقب', 'Title')}: ${title} · ${tr('المستوى', 'Level')} ${level}</p>${kpiGrid}${enCounterBox}${avatarPicker}${companionPicker}${leagueBox}<div class="ach-grid">${ach}</div><div class="update-section" id="updateSection"><h3>${tr('🔄 التحديثات', '🔄 Updates')}</h3><p>${tr('الإصدار الحالي', 'Current version')}: <b>v1.5.21</b></p><p class="update-status" id="updateStatus"></p><button type="button" class="ghost-button" data-action="check-update">${tr('التحقق من وجود تحديث', 'Check for updates')}</button></div><div class="profile-actions">${accountBtn}<button type="button" class="ghost-button" data-action="edit-name">${tr('تعديل الاسم', 'Edit Name')}</button><button type="button" class="ghost-button" data-action="toggle-sound-fx">${profile.soundFx === false ? tr('🔇 المؤثرات: مكتومة', '🔇 Sound FX: muted') : tr('🔊 المؤثرات: مفعّلة', '🔊 Sound FX: on')}</button><button type="button" class="ghost-button" data-action="toggle-music">${profile.music === true ? tr('🎵 الموسيقى: مفعّلة', '🎵 Music: on') : tr('🎵 الموسيقى: متوقفة', '🎵 Music: off')}</button><button type="button" class="ghost-button" data-action="enable-notifications">${tr('تفعيل الإشعارات', 'Enable Notifications')}</button><button type="button" class="ghost-button" data-action="open-our-apps">${tr('📱 تطبيقاتنا', '📱 Our Apps')}</button></div><p class="app-version-footer"><small>${tr('الإصدار v1.5.21', 'Version v1.5.21')}</small></p></div>`,
+    `<div class="profile-sheet">${statusBadge}<p><b>${escapeHtml(displayProfileName())}</b> · ${tr('اللقب', 'Title')}: ${title} · ${tr('المستوى', 'Level')} ${level}</p>${kpiGrid}${enCounterBox}${avatarPicker}${companionPicker}${leagueBox}<div class="ach-grid">${ach}</div><div class="update-section" id="updateSection"><h3>${tr('🔄 التحديثات', '🔄 Updates')}</h3><p>${tr('الإصدار الحالي', 'Current version')}: <b>v1.5.22</b></p><p class="update-status" id="updateStatus"></p><button type="button" class="ghost-button" data-action="check-update">${tr('التحقق من وجود تحديث', 'Check for updates')}</button></div><div class="profile-actions">${accountBtn}<button type="button" class="ghost-button" data-action="edit-name">${tr('تعديل الاسم', 'Edit Name')}</button><button type="button" class="ghost-button" data-action="toggle-sound-fx">${profile.soundFx === false ? tr('🔇 المؤثرات: مكتومة', '🔇 Sound FX: muted') : tr('🔊 المؤثرات: مفعّلة', '🔊 Sound FX: on')}</button><button type="button" class="ghost-button" data-action="toggle-music">${profile.music === true ? tr('🎵 الموسيقى: مفعّلة', '🎵 Music: on') : tr('🎵 الموسيقى: متوقفة', '🎵 Music: off')}</button><button type="button" class="ghost-button" data-action="enable-notifications">${tr('تفعيل الإشعارات', 'Enable Notifications')}</button><button type="button" class="ghost-button" data-action="open-our-apps">${tr('📱 تطبيقاتنا', '📱 Our Apps')}</button></div><p class="app-version-footer"><small>${tr('الإصدار v1.5.22', 'Version v1.5.22')}</small></p></div>`,
     'info',
   );
   // 242 (v1.5.17): Elo rating is server-side (profiles.rating) — fetch
