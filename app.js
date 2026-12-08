@@ -3604,6 +3604,11 @@ const I18N = {
     modeReady: 'جاهز',
     modeTrainingTitle: 'تدريب ضد الكمبيوتر',
     modeTrainingDesc: 'سباق 10 أسئلة ضد سراج، كل سؤال 15 ثانية.',
+    modeTimeTrialTitle: 'سباق الزمن',
+    modeTimeTrialDesc: 'كم إجابة صحيحة تستطيع قبل انتهاء الوقت؟ 15 ثانية لكل سؤال، بلا قدرات.',
+    modeTimeTrialStatus: '60 أو 120 ثانية',
+    modeTimeTrial60: '60 ثانية',
+    modeTimeTrial120: '120 ثانية',
     modePlayNow: 'العب الآن <b>←</b>',
     modeCampaignTitle: 'الحملة الفردية',
     modeOpenMap: 'افتح الخريطة <b>←</b>',
@@ -3701,6 +3706,11 @@ const I18N = {
     modeReady: 'Ready',
     modeTrainingTitle: 'Practice vs Computer',
     modeTrainingDesc: 'A 10-question race against Siraj, 15 seconds per question.',
+    modeTimeTrialTitle: 'Time Trial',
+    modeTimeTrialDesc: 'How many correct answers before the clock runs out? 15 seconds per question, no powers.',
+    modeTimeTrialStatus: '60 or 120 seconds',
+    modeTimeTrial60: '60 seconds',
+    modeTimeTrial120: '120 seconds',
     modePlayNow: 'Play Now <b>→</b>',
     modeCampaignTitle: 'Solo Campaign',
     modeOpenMap: 'Open Map <b>→</b>',
@@ -3896,7 +3906,7 @@ function applyLanguageToDOM() {
   }
   const verFooter = document.getElementById('appVersionFooter');
   if (verFooter) {
-    verFooter.textContent = tr('سباق المعلومات · v1.5.20', 'Knowledge Race · v1.5.20');
+    verFooter.textContent = tr('سباق المعلومات · v1.5.21', 'Knowledge Race · v1.5.21');
   }
   updateHomeStats();
   applyKidsMode();
@@ -4005,6 +4015,11 @@ const networkAdapter = {
   },
 };
 window.sibaqNetwork = networkAdapter;
+// FIX2 — QA-1.5.21 finding 1: this const MUST be declared before
+// `loadProfile()` runs — it was below the call, so on a fresh load the
+// backup branch threw a TDZ ReferenceError (swallowed by the empty catch)
+// and a corrupt primary save fell through to guest defaults.
+const PROFILE_BACKUP_KEY = 'sibaq-profile-backup-v1';
 let profile = loadProfile();
 let campaignState = loadCampaign();
 let leagueState = loadLeague();
@@ -4017,23 +4032,35 @@ let teacherState = loadTeacherState();
 let confirmResolver = null;
 
 // 402 (v1.5.19): backup of the last good profile save — see saveProfile.
-const PROFILE_BACKUP_KEY = 'sibaq-profile-backup-v1';
+// (FIX2: the const itself moved above `let profile = loadProfile()`;
+// it used to sit here, below the call, dead on a fresh load.)
 function loadProfile() {
   const parseSaved = (raw) => {
     const saved = JSON.parse(raw || 'null');
     if (!saved) return null;
+    // FIX2 — QA-1.5.21 finding 2: `|| 0` keeps a truthy non-numeric
+    // string ('abc'), which then can never be beaten or replaced
+    // (`state.correct > "abc"` is always false). Coerce every numeric
+    // field; non-finite → 0. Legitimate stored values are numbers (or
+    // missing), so this changes no real-play behaviour.
+    const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
     return {
         name: saved.name || 'ضيف',
         isGuest: saved.isGuest !== undefined ? Boolean(saved.isGuest) : !saved.google,
-        wins: saved.wins || 0,
-        games: saved.games || 0,
-        totalAnswered: saved.totalAnswered || 0,
-        totalCorrect: saved.totalCorrect || 0,
-        bestStreak: saved.bestStreak || 0,
-        bestSurvivalStreak: saved.bestSurvivalStreak || 0,
+        wins: num(saved.wins),
+        games: num(saved.games),
+        totalAnswered: num(saved.totalAnswered),
+        totalCorrect: num(saved.totalCorrect),
+        bestStreak: num(saved.bestStreak),
+        bestSurvivalStreak: num(saved.bestSurvivalStreak),
+        // 453 (v1.5.21): best correct-count per Time Trial length —
+        // sanitised like bestSurvivalStreak; unknown keys are dropped.
+        bestTimeTrial: (saved.bestTimeTrial && typeof saved.bestTimeTrial === 'object')
+          ? { '60': num(saved.bestTimeTrial['60']), '120': num(saved.bestTimeTrial['120']) }
+          : { '60': 0, '120': 0 },
         soundFx: saved.soundFx !== false,
         music: saved.music === true,
-        xp: saved.xp || 0,
+        xp: num(saved.xp),
         achievements: Array.isArray(saved.achievements) ? saved.achievements : [],
         google: saved.google || null,
         avatarId: saved.avatarId || 'default',
@@ -4052,7 +4079,7 @@ function loadProfile() {
     const backup = parseSaved(localStorage.getItem(PROFILE_BACKUP_KEY));
     if (backup) return backup;
   } catch (error) { /* backup corrupt too — default below */ }
-  return { name: 'ضيف', isGuest: true, wins: 0, games: 0, totalAnswered: 0, totalCorrect: 0, bestStreak: 0, bestSurvivalStreak: 0, soundFx: true, music: false, xp: 0, achievements: [], google: null, avatarId: 'default', companionId: 'siraj' };
+  return { name: 'ضيف', isGuest: true, wins: 0, games: 0, totalAnswered: 0, totalCorrect: 0, bestStreak: 0, bestSurvivalStreak: 0, bestTimeTrial: { '60': 0, '120': 0 }, soundFx: true, music: false, xp: 0, achievements: [], google: null, avatarId: 'default', companionId: 'siraj' };
 }
 
 function saveProfile() {
@@ -4369,6 +4396,17 @@ function updateHomeStats() {
     ui.dailyMiniText.textContent = done
       ? tr('أكملت تحدي اليوم ✓ — عُد غداً', 'Daily Challenge done ✓ — Come back tomorrow')
       : tr('لم تُكمل تحدي اليوم بعد', 'Daily Challenge ready — Play now');
+  }
+  // 453 (v1.5.21): the Time Trial card shows the stored best per length —
+  // only when a best exists, so the first sight has no zero-clutter.
+  const ttBestEl = document.getElementById('timeTrialBestLine');
+  if (ttBestEl) {
+    const best = profile.bestTimeTrial || { '60': 0, '120': 0 };
+    const parts = [];
+    if ((best['60'] || 0) > 0) parts.push(tr(`60 ثانية: ${best['60']}`, `60s: ${best['60']}`));
+    if ((best['120'] || 0) > 0) parts.push(tr(`120 ثانية: ${best['120']}`, `120s: ${best['120']}`));
+    ttBestEl.hidden = parts.length === 0;
+    ttBestEl.textContent = parts.length ? tr(`أفضل نتيجة: ${parts.join(' · ')}`, `Best: ${parts.join(' · ')}`) : '';
   }
   if (ui.googleSignInTopBtn) {
     ui.googleSignInTopBtn.textContent = isLinkedGoogleAccount()
@@ -6028,6 +6066,77 @@ async function startDaily() {
   showToast(tr('تحدي اليوم: 5 أسئلة — بالتوفيق!', 'Daily Challenge: 5 questions — Good luck!'));
 }
 
+// 453 (v1.5.21): Time Trial («سباق الزمن») — solo, clock-bound.
+// Two lengths (60s / 120s, default 120). Questions come one after another
+// from the local bank — a seeded shuffle of the WHOLE bank, no repeats
+// within the run, no count cap: the run ends only when the mode clock
+// hits zero. The bank can never run out mid-run in practice: the fastest
+// possible cycle (answer + tap «next») is ~0.5s, so 120s reaches at most
+// ~240 questions < 1000 bank questions (AR); a 15s-timeout cycle reaches
+// at most 8. In EN mode the translated pool is smaller (230), so only a
+// superhuman sub-0.5s pace could exhaust it — advanceQuestion then ends
+// the run early through the existing finish path, with correct counts.
+// No powers (same as Survival), no bot, no online/Elo/leaderboard.
+function startTimeTrial(seconds = 120) {
+  const length = seconds === 60 ? 60 : 120;
+  clearRoundTimers();
+  startBackgroundMusic();
+  ghostRace = null;
+  state.mode = 'timetrial';
+  state.spectating = false;
+  state.categoryFilter = null;
+  state.teamBattle = null;
+  if (ui.race) ui.race.classList.remove('is-spectating');
+  if (ui.race) ui.race.classList.toggle('is-async', false);
+  if (ui.race) ui.race.classList.add('is-timetrial');
+  if (ui.spectatorBanner) ui.spectatorBanner.hidden = true;
+  if (ui.teamBattleBanner) ui.teamBattleBanner.hidden = true;
+  state.campaignLevel = null;
+  state.opponentName = tr('سباق الزمن', 'Time Trial');
+  state.tiebreakRound = 0;
+  // Clock-bound, not count-bound: raceTotal stays null for the whole run;
+  // finishRace sets it to the answered count (see there).
+  state.raceTotal = null;
+  state.powers = { skip: 0, freeze: 0, double: 0 };
+  state.questionSeconds = 15;
+  state.matchSeconds = length;
+  state.matchEndsAt = null;
+  state.matchEndedByTotalTime = false;
+  state.doubleNext = false;
+  state.frozenUntil = 0;
+  state.tournament = null;
+  state.enShortfall = null;
+  const seed = (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0;
+  const rand = mulberry32(seed);
+  const source = getModeQuestionSource();
+  const pool = isEn() ? source.filter((q) => Boolean(q.en && q.en.question)) : [...source];
+  const bank = pool.length ? pool : [...source];
+  for (let i = bank.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [bank[i], bank[j]] = [bank[j], bank[i]];
+  }
+  state.questions = bank;
+  resetRaceState();
+  if (ui.opponentName) ui.opponentName.textContent = tr('سباق الزمن', 'Time Trial');
+  if (ui.opponentAvatar) ui.opponentAvatar.textContent = '⏱';
+  if (ui.raceEyebrow) ui.raceEyebrow.textContent = tr(`⏱ سباق الزمن · ${length} ثانية — أجب أكبر عدد ممكن!`, `⏱ Time Trial · ${length}s — answer as many as you can!`);
+  // FIX2 — QA-1.5.21 finding 4: the ⏱ lived here AND updateMatchClock
+  // prepends another one, so the eyebrow read «⏱ سباق الزمن · ⏱ 2:00».
+  // The clock keeps its ⏱; the base keeps only the name.
+  onlineEyebrowBase = tr('سباق الزمن', 'Time Trial');
+  const raceTipEl = document.querySelector('.race-tip');
+  if (raceTipEl) {
+    raceTipEl.textContent = tr('أجب أكبر عدد ممكن من الإجابات الصحيحة قبل انتهاء الوقت — كل إجابة صحيحة 10 نقاط.', 'Answer as many questions correctly as you can before time runs out — each correct answer is 10 points.');
+  }
+  if (ui.tiebreakBanner) ui.tiebreakBanner.hidden = true;
+  showScreen('race');
+  renderQuestion();
+  // The mode clock IS the match clock: matchEndsAt is derived from
+  // performance.now() (F3 pattern), so minimising/backgrounding cannot
+  // drift it — the 250ms tick only reads the derived remaining time.
+  startMatchClock();
+}
+
 function startTournament() {
   if (!isAppOnline()) {
     showOfflineRequiredMessage();
@@ -6441,7 +6550,7 @@ function updateMatchClock() {
 }
 
 function startBot() {
-  if (state.mode === 'daily' || state.mode === 'online' || state.mode === 'campaign' || state.mode === 'hifz' || state.mode === 'async' || state.mode === 'ghost') return;
+  if (state.mode === 'daily' || state.mode === 'online' || state.mode === 'campaign' || state.mode === 'hifz' || state.mode === 'async' || state.mode === 'ghost' || state.mode === 'timetrial') return;
   const delay = 2200 + Math.random() * 3900;
   state.botTimer = window.setTimeout(botRespond, delay);
 }
@@ -6571,7 +6680,7 @@ function scoreAnswer(isCorrect, wrongFeedback, chosen = null) {
   }
   if (state.currentQuestion && state.currentQuestion.category) recordCategoryPlay(state.currentQuestion.category);
   state.lastPlayerCorrect = isCorrect;
-  const hasOpponent = state.mode !== 'daily' && state.mode !== 'campaign' && state.mode !== 'hifz' && state.mode !== 'async';
+  const hasOpponent = state.mode !== 'daily' && state.mode !== 'campaign' && state.mode !== 'hifz' && state.mode !== 'async' && state.mode !== 'timetrial';
   if (isCorrect) {
     const faster = !hasOpponent || !state.botResponded;
     // الوضع غير المتزامن (§6.2): 10 نقاط في النصف الأول من وقت السؤال، 5 في
@@ -6698,11 +6807,23 @@ function showAnimatedFinalScore(score) {
 }
 
 function finishRace() {
+  // FIX2 — QA-1.5.21 finding 3: defense-in-depth idempotency guard. A
+  // second call used to count the game twice (games/xp double-counted).
+  // All six call sites already guard on state.gameOver or are cleared by
+  // clearRoundTimers, and every new run resets gameOver in
+  // resetRaceState — so no site depends on double-finish behaviour.
+  if (state.gameOver) return;
   state.gameOver = true;
   clearRoundTimers();
   stopBackgroundMusic();
   clearRunnerReactions();
   if (ui.race) ui.race.classList.remove('is-racing');
+  // 453 (v1.5.21): Time Trial is clock-bound — raceTotal is null during
+  // the run. At the finish the run's total IS the answered count
+  // (state.times has exactly one entry per scored answer; the question
+  // abandoned by the clock has none), so accuracy, profile totals,
+  // the result «correct/total» and the race history all read answered.
+  if (state.mode === 'timetrial') state.raceTotal = state.times.length;
   const accuracy = state.raceTotal ? Math.round((state.correct / state.raceTotal) * 100) : 0;
   const average = state.times.length ? (state.times.reduce((sum, time) => sum + time, 0) / state.times.length).toFixed(1) : '—';
   const speedSuffix = tr('ث', 's');
@@ -6890,7 +7011,7 @@ function finishRace() {
   // Fix round (B2): survival ends on the first wrong answer, always —
   // a tie with the bot (including 0–0 on question 1, the common case
   // since the bot answers seconds later) must never open a tiebreak.
-  if (tie && !state.matchEndedByTotalTime && state.mode !== 'daily' && state.mode !== 'survival' && state.tiebreakRound < 3) { startTiebreakRound(); return; }
+  if (tie && !state.matchEndedByTotalTime && state.mode !== 'daily' && state.mode !== 'survival' && state.mode !== 'timetrial' && state.tiebreakRound < 3) { startTiebreakRound(); return; }
   const won = playerWon && !tie;
   profile.games += 1;
   profile.wins += won ? 1 : 0;
@@ -6905,6 +7026,14 @@ function finishRace() {
   // profile sheet shows it) — the longest run of consecutive correct
   // answers before the run-ending mistake.
   if (state.mode === 'survival') profile.bestSurvivalStreak = Math.max(profile.bestSurvivalStreak || 0, runBestStreak);
+  // 453 (v1.5.21): best correct-count per Time Trial length — updated
+  // only when beaten. Quitting mid-run never reaches finishRace, so a
+  // quit records nothing.
+  if (state.mode === 'timetrial') {
+    const key = String(state.matchSeconds || 120);
+    const best = profile.bestTimeTrial || (profile.bestTimeTrial = { '60': 0, '120': 0 });
+    if (state.correct > (best[key] || 0)) best[key] = state.correct;
+  }
   let xpGain = state.playerScore + (won ? 15 : 5);
   if (state.mode === 'daily') {
     xpGain += 50;
@@ -6915,7 +7044,9 @@ function finishRace() {
   }
   profile.xp += xpGain;
   if (won) unlockAchievement('first-win');
-  if (state.correct === state.raceTotal && state.raceTotal > 0) unlockAchievement('perfect');
+  // 453 (v1.5.21): «perfect» means every question of a fixed-count race
+  // — a clock-bound run with all-answered-correct is not a perfect race.
+  if (state.mode !== 'timetrial' && state.correct === state.raceTotal && state.raceTotal > 0) unlockAchievement('perfect');
   if (profile.games >= 10) unlockAchievement('races-10');
   if (profile.xp >= 500) unlockAchievement('xp-500');
   saveProfile();
@@ -6980,6 +7111,24 @@ function finishRace() {
     ui.resultTitle.textContent = tr(`سلسلتك: ${state.maxStreak || 0} إجابات صحيحة متتالية`, `Your streak: ${state.maxStreak || 0} correct in a row`);
     ui.resultSubtitle.textContent = tr(`أطول سلسلة بقاء لك: ${profile.bestSurvivalStreak || 0} إجابات صحيحة متتالية.`, `Your longest survival streak: ${profile.bestSurvivalStreak || 0} correct in a row.`);
   }
+  // 453 (v1.5.21): the Time Trial result names the run's correct count
+  // and the stored best for this length; «play again» replays the same
+  // length. The standard result screen is otherwise untouched.
+  if (state.mode === 'timetrial') {
+    const key = String(state.matchSeconds || 120);
+    const best = (profile.bestTimeTrial && profile.bestTimeTrial[key]) || 0;
+    ui.resultEyebrow.textContent = tr(`⏱ سباق الزمن · ${key} ثانية`, `⏱ Time Trial · ${key}s`);
+    ui.resultTitle.textContent = tr(`أجبت ${state.correct} إجابة صحيحة!`, `You answered ${state.correct} correctly!`);
+    ui.resultSubtitle.textContent = tr(
+      `أفضل نتيجة لك في ${key} ثانية: ${best} إجابة صحيحة.`,
+      `Your best in ${key}s: ${best} correct answers.`,
+    );
+    if (ui.resultPrimaryBtn) {
+      ui.resultPrimaryBtn.textContent = tr('العب مجدداً', 'Play Again');
+      ui.resultPrimaryBtn.dataset.action = 'start-timetrial';
+      ui.resultPrimaryBtn.dataset.seconds = key;
+    }
+  }
   setResultVictoryState(won || state.mode === 'daily');
   showScreen('result');
   updateHomeStats();
@@ -7034,6 +7183,7 @@ async function handleTournamentFinish(won) {
 function clearRoundTimers() {
   stopMatchClock();
   if (ui.race) ui.race.classList.remove('is-async');
+  if (ui.race) ui.race.classList.remove('is-timetrial');
   clearInterval(state.timerId);
   state.timerId = null;
   clearTimeout(state.botTimer);
@@ -7840,7 +7990,7 @@ function openProfile() {
   `;
   openModal(
     tr('👤 ملف اللاعب واللغة', '👤 Player Profile & Settings'),
-    `<div class="profile-sheet">${statusBadge}<p><b>${escapeHtml(displayProfileName())}</b> · ${tr('اللقب', 'Title')}: ${title} · ${tr('المستوى', 'Level')} ${level}</p>${kpiGrid}${enCounterBox}${avatarPicker}${companionPicker}${leagueBox}<div class="ach-grid">${ach}</div><div class="update-section" id="updateSection"><h3>${tr('🔄 التحديثات', '🔄 Updates')}</h3><p>${tr('الإصدار الحالي', 'Current version')}: <b>v1.5.20</b></p><p class="update-status" id="updateStatus"></p><button type="button" class="ghost-button" data-action="check-update">${tr('التحقق من وجود تحديث', 'Check for updates')}</button></div><div class="profile-actions">${accountBtn}<button type="button" class="ghost-button" data-action="edit-name">${tr('تعديل الاسم', 'Edit Name')}</button><button type="button" class="ghost-button" data-action="toggle-sound-fx">${profile.soundFx === false ? tr('🔇 المؤثرات: مكتومة', '🔇 Sound FX: muted') : tr('🔊 المؤثرات: مفعّلة', '🔊 Sound FX: on')}</button><button type="button" class="ghost-button" data-action="toggle-music">${profile.music === true ? tr('🎵 الموسيقى: مفعّلة', '🎵 Music: on') : tr('🎵 الموسيقى: متوقفة', '🎵 Music: off')}</button><button type="button" class="ghost-button" data-action="enable-notifications">${tr('تفعيل الإشعارات', 'Enable Notifications')}</button><button type="button" class="ghost-button" data-action="open-our-apps">${tr('📱 تطبيقاتنا', '📱 Our Apps')}</button></div><p class="app-version-footer"><small>${tr('الإصدار v1.5.20', 'Version v1.5.20')}</small></p></div>`,
+    `<div class="profile-sheet">${statusBadge}<p><b>${escapeHtml(displayProfileName())}</b> · ${tr('اللقب', 'Title')}: ${title} · ${tr('المستوى', 'Level')} ${level}</p>${kpiGrid}${enCounterBox}${avatarPicker}${companionPicker}${leagueBox}<div class="ach-grid">${ach}</div><div class="update-section" id="updateSection"><h3>${tr('🔄 التحديثات', '🔄 Updates')}</h3><p>${tr('الإصدار الحالي', 'Current version')}: <b>v1.5.21</b></p><p class="update-status" id="updateStatus"></p><button type="button" class="ghost-button" data-action="check-update">${tr('التحقق من وجود تحديث', 'Check for updates')}</button></div><div class="profile-actions">${accountBtn}<button type="button" class="ghost-button" data-action="edit-name">${tr('تعديل الاسم', 'Edit Name')}</button><button type="button" class="ghost-button" data-action="toggle-sound-fx">${profile.soundFx === false ? tr('🔇 المؤثرات: مكتومة', '🔇 Sound FX: muted') : tr('🔊 المؤثرات: مفعّلة', '🔊 Sound FX: on')}</button><button type="button" class="ghost-button" data-action="toggle-music">${profile.music === true ? tr('🎵 الموسيقى: مفعّلة', '🎵 Music: on') : tr('🎵 الموسيقى: متوقفة', '🎵 Music: off')}</button><button type="button" class="ghost-button" data-action="enable-notifications">${tr('تفعيل الإشعارات', 'Enable Notifications')}</button><button type="button" class="ghost-button" data-action="open-our-apps">${tr('📱 تطبيقاتنا', '📱 Our Apps')}</button></div><p class="app-version-footer"><small>${tr('الإصدار v1.5.21', 'Version v1.5.21')}</small></p></div>`,
     'info',
   );
   // 242 (v1.5.17): Elo rating is server-side (profiles.rating) — fetch
@@ -8028,6 +8178,7 @@ function bindEvents() {
         if (reopenProfile) openProfile();
       } else if (action === 'start-race') startRace();
       else if (action === 'start-survival') startRace('سراج', 'survival');
+      else if (action === 'start-timetrial') startTimeTrial(Number(actionTarget.dataset.seconds) || 120);
       else if (action === 'open-friends') openFriendsScreen();
       else if (action === 'challenge-friend') challengeFriend(actionTarget.dataset.friendIdx);
       else if (action === 'toggle-sound-fx') { profile.soundFx = profile.soundFx === false; saveProfile(); if (profile.soundFx) playSoundEffect('click'); openProfile(); }
@@ -8476,9 +8627,12 @@ function drawResultCanvas() {
   ctx.fillStyle = '#00E5FF';
   ctx.font = 'bold 64px Cairo, "Segoe UI", sans-serif';
   ctx.fillText(state.opponentScore + tr(' نقطة', ' pts'), 400, 575);
-  const raceTotal = state.raceTotal || 10;
+  // 453 (v1.5.21): a Time Trial ending with 0 answered has raceTotal 0 —
+  // the `|| 10` fallback would print a phantom «10 questions» on the
+  // share card (and 0/0 would be NaN accuracy). Other modes never reach 0.
+  const raceTotal = state.mode === 'timetrial' ? state.times.length : (state.raceTotal || 10);
   const correct = state.correct || 0;
-  const accuracy = Math.round((correct / raceTotal) * 100);
+  const accuracy = raceTotal ? Math.round((correct / raceTotal) * 100) : 0;
   ctx.fillStyle = '#FFFFFF';
   ctx.font = '28px Cairo, "Segoe UI", sans-serif';
   ctx.fillText(tr('عدد الأسئلة: ' + raceTotal + ' | إجابات صحيحة: ' + correct, 'Questions: ' + raceTotal + ' | Correct: ' + correct), 400, 650);

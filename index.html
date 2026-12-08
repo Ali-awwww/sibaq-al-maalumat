@@ -273,6 +273,20 @@
               <span class="mode-action">العب الآن <b>←</b></span>
             </article>
 
+            <article class="mode-card" aria-label="سباق الزمن — كم إجابة صحيحة قبل انتهاء الوقت؟">
+              <div class="mode-top">
+                <span class="mode-icon mode-icon-one"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span>
+                <span class="mode-status ready" data-i18n="modeTimeTrialStatus">60 أو 120 ثانية</span>
+              </div>
+              <h3 data-i18n="modeTimeTrialTitle">سباق الزمن</h3>
+              <p data-i18n="modeTimeTrialDesc">كم إجابة صحيحة تستطيع قبل انتهاء الوقت؟ 15 ثانية لكل سؤال، بلا قدرات.</p>
+              <p id="timeTrialBestLine" hidden></p>
+              <div class="mode-card-footer">
+                <button type="button" class="spectate-inline-btn" data-action="start-timetrial" data-seconds="60" data-i18n="modeTimeTrial60">60 ثانية</button>
+                <button type="button" class="spectate-inline-btn" data-action="start-timetrial" data-seconds="120" data-i18n="modeTimeTrial120">120 ثانية</button>
+              </div>
+            </article>
+
             <article class="mode-card campaign-mode-card" data-action="open-campaign" tabindex="0" role="button" aria-label="الحملة الفردية — 50 مستوى متدرجاً">
               <div class="mode-top">
                 <span class="mode-icon mode-icon-campaign"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19 10 5l5 8 5-4-1 10Z" /><circle cx="10" cy="5" r="1.5" /></svg></span>
@@ -393,7 +407,7 @@
             <button type="button" class="ghost-button" data-action="open-sources" data-i18n="usedSources">المصادر المستخدمة</button>
           </div>
 
-          <footer class="app-version-footer" id="appVersionFooter">سباق المعلومات · v1.5.20</footer>
+          <footer class="app-version-footer" id="appVersionFooter">سباق المعلومات · v1.5.21</footer>
         </section>
 
         <section class="screen campaign-screen" id="campaignScreen" hidden aria-labelledby="campaignTitle">

@@ -2925,6 +2925,15 @@ svg {
 .race-screen.is-async .opponent-lane { display: none; }
 .race-screen.is-async .booster-area { display: none; }
 
+/* 453 (v1.5.21): سباق الزمن فردي بلا خصم وبلا قدرات — وبما أن الجولة
+   مربوطة بالساعة لا بعدد الأسئلة، فإن عدّاد «سؤال x من y» وشريحة
+   «أُجيب/المجموع» بلا معنى، فيُخفيان معاً. */
+.race-screen.is-timetrial .opponent-lane { display: none; }
+.race-screen.is-timetrial .booster-area { display: none; }
+.race-screen.is-timetrial .question-chip { display: none; }
+.race-screen.is-timetrial .race-title [data-i18n="ofWord"],
+.race-screen.is-timetrial .race-title #questionTotal { display: none; }
+
 /* شارات حالات المباراة في قائمة «مبارياتي» (§2.7). */
 .async-badge {
   display: inline-block;
