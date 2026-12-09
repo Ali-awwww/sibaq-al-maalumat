@@ -432,7 +432,7 @@ function roomSeed(code) {
 }
 
 // إعدادات غرفة السباق — يحددها منشئ الغرفة: عدد الأسئلة، وقت كل سؤال (قيمة واحدة عامة لكل الأسئلة)، وقت المباراة كلها
-// بنك الأسئلة الكامل = 1000 سؤال (35 أساسية + 965 إضافية في questions.js)؛ آخر خيار هو البنك كله.
+// بنك الأسئلة الكامل = 1030 سؤال (35 أساسية + 995 إضافية في questions.js)؛ آخر خيار هو البنك كله.
 // أي عدد صحيح بين 1 والبنك الكامل مقبول عند قراءة غرفة مخزّنة (لا يُرفض عدد غير موجود في القائمة).
 const ROOM_QUESTION_COUNT_STEPS = [5, 10, 15, 20, 30, 50, 100, 200, 500];
 const ROOM_QUESTION_COUNT_LARGE = 100;
@@ -3602,28 +3602,24 @@ const I18N = {
     chooseMode: 'اختر نمط اللعب',
     modeSectionNote: 'الحملة الفردية والتدريب والتحدي اليومي تعمل دون إنترنت — وأوضاع الأونلاين متاحة عند الاتصال',
     modeReady: 'جاهز',
+    modeNeedsInternet: 'يحتاج إنترنت',
     modeTrainingTitle: 'تدريب ضد الكمبيوتر',
     modeTrainingDesc: 'سباق 10 أسئلة ضد سراج، كل سؤال 15 ثانية.',
     modeTimeTrialTitle: 'سباق الزمن',
     modeTimeTrialDesc: 'كم إجابة صحيحة تستطيع قبل انتهاء الوقت؟ 15 ثانية لكل سؤال، بلا قدرات.',
-    modeTimeTrialStatus: '60 أو 120 ثانية',
     modeTimeTrial60: '60 ثانية',
     modeTimeTrial120: '120 ثانية',
     modePlayNow: 'العب الآن <b>←</b>',
     modeCampaignTitle: 'الحملة الفردية',
     modeOpenMap: 'افتح الخريطة <b>←</b>',
-    modeOnlineStatus: 'مطابقة عشوائية',
     modeOnlineTitle: 'سباق سريع عبر الإنترنت',
     modeOnlineDesc: 'ابحث عن منافس عشوائي والعب ضده لحظياً (يعمل عند ربط Supabase).',
     modeFindMatch: 'ابحث عن منافس <b>←</b>',
-    modeTourneyStatus: '3 جولات',
     modeTourneyTitle: 'بطولة الموسم',
     modeTourneyDesc: 'ثلاث جولات إقصائية ضد سراج وحافظ وقارئ — فُز بها كلها لتصبح البطل.',
     modeStartTourney: 'ابدأ البطولة <b>←</b>',
     modeHifzTitle: 'اختبر حفظك',
-    modeHifzDesc: 'أكمل الآية، رتّب الآيات، المتشابهات، وحدّد السورة — مع تتبّع السور المحفوظة.',
     modeStartHifz: 'ابدأ الحفظ <b>←</b>',
-    modeRoomStatus: 'رمز ورابط دعوة',
     modeRoomTitle: 'غرفة الأصدقاء',
     modeRoomDesc: 'أنشئ غرفة خاصة برمز ورابط دعوة، أو انضم إلى غرفة صديقك.',
     modeOpenRoom: 'إنشاء / انضمام <b>←</b>',
@@ -3670,9 +3666,7 @@ const I18N = {
     modalGotIt: 'فهمت',
     spectateBtn: '👁️ مشاهدة',
     modeTeamsTitle: 'الفرق والتحالفات',
-    modeTeamsDesc: 'أنشئ فريقك بشعار خاص أو انضم برمز، وخض معركة فريق ضد فريق.',
     modeOpenTeams: 'إدارة الفريق <b>←</b>',
-    modeTeacherStatus: 'رمز 5 أرقام',
     modeTeacherTitle: 'وضع المعلم',
     modeTeacherDesc: 'أنشئ جلسة حية برمز من 5 أرقام لطلابك وتابع إجاباتهم مباشرة.',
     modeOpenTeacher: 'افتح الجلسة <b>←</b>',
@@ -3705,28 +3699,24 @@ const I18N = {
     chooseMode: 'Choose Game Mode',
     modeSectionNote: 'Solo Campaign, Practice, and Daily Challenge work offline — Online modes unlock when connected',
     modeReady: 'Ready',
+    modeNeedsInternet: 'Needs internet',
     modeTrainingTitle: 'Practice vs Computer',
     modeTrainingDesc: 'A 10-question race against Siraj, 15 seconds per question.',
     modeTimeTrialTitle: 'Time Trial',
     modeTimeTrialDesc: 'How many correct answers before the clock runs out? 15 seconds per question, no powers.',
-    modeTimeTrialStatus: '60 or 120 seconds',
     modeTimeTrial60: '60 seconds',
     modeTimeTrial120: '120 seconds',
     modePlayNow: 'Play Now <b>→</b>',
     modeCampaignTitle: 'Solo Campaign',
     modeOpenMap: 'Open Map <b>→</b>',
-    modeOnlineStatus: 'Random Match',
     modeOnlineTitle: 'Quick Online Race',
     modeOnlineDesc: 'Find a random opponent and race live in real time (powered by Supabase).',
     modeFindMatch: 'Find Match <b>→</b>',
-    modeTourneyStatus: '3 Rounds',
     modeTourneyTitle: 'Season Tournament',
     modeTourneyDesc: 'Three knockout rounds against Siraj, Hafiz, and Qari — win them all to become champion.',
     modeStartTourney: 'Start Tournament <b>→</b>',
     modeHifzTitle: 'Test Your Hifz',
-    modeHifzDesc: 'Complete verse, order verses, similar verses, and identify the Surah — with saved Surah tracking.',
     modeStartHifz: 'Start Hifz <b>→</b>',
-    modeRoomStatus: 'Code & Invite Link',
     modeRoomTitle: 'Friends Room',
     modeRoomDesc: 'Create a private room with a code and invite link, or join a friend’s room.',
     modeOpenRoom: 'Create / Join <b>→</b>',
@@ -3773,9 +3763,7 @@ const I18N = {
     modalGotIt: 'Got it',
     spectateBtn: '👁️ Watch',
     modeTeamsTitle: 'Teams & Clans',
-    modeTeamsDesc: 'Create a team with an avatar emblem or join by code, and play Team vs Team battles.',
     modeOpenTeams: 'Manage Team <b>→</b>',
-    modeTeacherStatus: '5-Digit Code',
     modeTeacherTitle: 'Teacher Mode',
     modeTeacherDesc: 'Host a live 5-digit classroom session and track student answers live.',
     modeOpenTeacher: 'Open Session <b>→</b>',
@@ -3909,7 +3897,7 @@ function applyLanguageToDOM() {
   }
   const verFooter = document.getElementById('appVersionFooter');
   if (verFooter) {
-    verFooter.textContent = tr('سباق المعلومات · v1.5.22', 'Knowledge Race · v1.5.22');
+    verFooter.textContent = tr('سباق المعلومات · v1.5.23', 'Knowledge Race · v1.5.23');
   }
   updateHomeStats();
   applyKidsMode();
@@ -4472,10 +4460,8 @@ function updateLeagueHomeUI() {
 
 function updateCampaignHomeUI() {
   const completedCount = Object.keys(campaignState.completed || {}).length;
-  const badgeEl = document.getElementById('campaignHomeBadge');
   const descEl = document.getElementById('campaignHomeDesc');
-  if (badgeEl) badgeEl.textContent = tr(`${completedCount}/${CAMPAIGN_TOTAL_LEVELS} مستوى · أوفلاين`, `${completedCount}/${CAMPAIGN_TOTAL_LEVELS} Levels · Offline`);
-  if (descEl) descEl.textContent = tr(`المستوى المتاح الآن: ${campaignState.unlockedLevel} من ${CAMPAIGN_TOTAL_LEVELS} — صعوبة تصاعدية وتعمل دون إنترنت.`, `Unlocked now: Level ${campaignState.unlockedLevel} of ${CAMPAIGN_TOTAL_LEVELS} — rising difficulty, works offline.`);
+  if (descEl) descEl.textContent = tr(`أنجزت ${completedCount} من ${CAMPAIGN_TOTAL_LEVELS} مستوى · المستوى المتاح الآن: ${campaignState.unlockedLevel} — صعوبة تصاعدية وتعمل دون إنترنت.`, `Completed ${completedCount} of ${CAMPAIGN_TOTAL_LEVELS} levels · Unlocked now: Level ${campaignState.unlockedLevel} — rising difficulty, works offline.`);
 }
 
 function getQuestProgress(quest) {
@@ -4489,9 +4475,9 @@ function getQuestProgress(quest) {
 function updatePhase5HomeUI() {
   ensureQuestsToday();
   const hifzCount = (hifzState.memorized || []).length;
-  const hifzBadge = document.getElementById('hifzHomeBadge');
-  if (hifzBadge) {
-    hifzBadge.textContent = tr(`${hifzCount}/${HIFZ_SURAH_TRACKER.length} محفوظ · أوفلاين`, `${hifzCount}/${HIFZ_SURAH_TRACKER.length} Memorized · Offline`);
+  const hifzDesc = document.getElementById('hifzHomeDesc');
+  if (hifzDesc) {
+    hifzDesc.textContent = tr(`أكمل الآية، رتّب الآيات، المتشابهات، وحدّد السورة — محفوظ لديك ${hifzCount} من ${HIFZ_SURAH_TRACKER.length} سورة.`, `Complete verse, order verses, similar verses, and identify the Surah — you have memorized ${hifzCount} of ${HIFZ_SURAH_TRACKER.length} Surahs.`);
   }
   const kidsBtn = document.getElementById('kidsToggleBtn');
   const kidsLbl = document.getElementById('kidsToggleLabel');
@@ -4861,17 +4847,14 @@ function getTeamTotalPoints(team = teamState) {
 }
 
 function updateTeamsHomeUI() {
-  const badge = document.getElementById('teamsHomeBadge');
   const desc = document.getElementById('teamsHomeDesc');
   if (teamState) {
     const total = getTeamTotalPoints(teamState);
-    if (badge) badge.textContent = `${teamState.icon || '🛡️'} ${teamState.name}`;
     if (desc) desc.textContent = tr(
-      `الرمز: ${teamState.code} · الأعضاء: ${teamState.members.length} · مجموع النقاط: ${total}`,
-      `Code: ${teamState.code} · Members: ${teamState.members.length} · Total: ${total} pts`,
+      `فريقك: ${teamState.icon || '🛡️'} ${teamState.name} · الرمز: ${teamState.code} · النقاط: ${total} · الأعضاء: ${teamState.members.length}`,
+      `Your team: ${teamState.icon || '🛡️'} ${teamState.name} · Code: ${teamState.code} · Points: ${total} · Members: ${teamState.members.length}`,
     );
   } else {
-    if (badge) badge.textContent = tr('بلا فريق', 'No Team');
     if (desc) desc.textContent = tr('أنشئ فريقك بشعار خاص أو انضم برمز، وخض معركة فريق ضد فريق.', 'Create a team with an avatar emblem or join by code, and play Team vs Team battles.');
   }
 }
@@ -8027,7 +8010,7 @@ function openProfile() {
   `;
   openModal(
     tr('👤 ملف اللاعب واللغة', '👤 Player Profile & Settings'),
-    `<div class="profile-sheet">${statusBadge}<p><b>${escapeHtml(displayProfileName())}</b> · ${tr('اللقب', 'Title')}: ${title} · ${tr('المستوى', 'Level')} ${level}</p>${kpiGrid}${enCounterBox}${avatarPicker}${companionPicker}${leagueBox}<div class="ach-grid">${ach}</div><div class="update-section" id="updateSection"><h3>${tr('🔄 التحديثات', '🔄 Updates')}</h3><p>${tr('الإصدار الحالي', 'Current version')}: <b>v1.5.22</b></p><p class="update-status" id="updateStatus"></p><button type="button" class="ghost-button" data-action="check-update">${tr('التحقق من وجود تحديث', 'Check for updates')}</button></div><div class="profile-actions">${accountBtn}<button type="button" class="ghost-button" data-action="edit-name">${tr('تعديل الاسم', 'Edit Name')}</button><button type="button" class="ghost-button" data-action="toggle-sound-fx">${profile.soundFx === false ? tr('🔇 المؤثرات: مكتومة', '🔇 Sound FX: muted') : tr('🔊 المؤثرات: مفعّلة', '🔊 Sound FX: on')}</button><button type="button" class="ghost-button" data-action="toggle-music">${profile.music === true ? tr('🎵 الموسيقى: مفعّلة', '🎵 Music: on') : tr('🎵 الموسيقى: متوقفة', '🎵 Music: off')}</button><button type="button" class="ghost-button" data-action="enable-notifications">${tr('تفعيل الإشعارات', 'Enable Notifications')}</button><button type="button" class="ghost-button" data-action="open-our-apps">${tr('📱 تطبيقاتنا', '📱 Our Apps')}</button></div><p class="app-version-footer"><small>${tr('الإصدار v1.5.22', 'Version v1.5.22')}</small></p></div>`,
+    `<div class="profile-sheet">${statusBadge}<p><b>${escapeHtml(displayProfileName())}</b> · ${tr('اللقب', 'Title')}: ${title} · ${tr('المستوى', 'Level')} ${level}</p>${kpiGrid}${enCounterBox}${avatarPicker}${companionPicker}${leagueBox}<div class="ach-grid">${ach}</div><div class="update-section" id="updateSection"><h3>${tr('🔄 التحديثات', '🔄 Updates')}</h3><p>${tr('الإصدار الحالي', 'Current version')}: <b>v1.5.23</b></p><p class="update-status" id="updateStatus"></p><button type="button" class="ghost-button" data-action="check-update">${tr('التحقق من وجود تحديث', 'Check for updates')}</button></div><div class="profile-actions">${accountBtn}<button type="button" class="ghost-button" data-action="edit-name">${tr('تعديل الاسم', 'Edit Name')}</button><button type="button" class="ghost-button" data-action="toggle-sound-fx">${profile.soundFx === false ? tr('🔇 المؤثرات: مكتومة', '🔇 Sound FX: muted') : tr('🔊 المؤثرات: مفعّلة', '🔊 Sound FX: on')}</button><button type="button" class="ghost-button" data-action="toggle-music">${profile.music === true ? tr('🎵 الموسيقى: مفعّلة', '🎵 Music: on') : tr('🎵 الموسيقى: متوقفة', '🎵 Music: off')}</button><button type="button" class="ghost-button" data-action="enable-notifications">${tr('تفعيل الإشعارات', 'Enable Notifications')}</button><button type="button" class="ghost-button" data-action="open-our-apps">${tr('📱 تطبيقاتنا', '📱 Our Apps')}</button></div><p class="app-version-footer"><small>${tr('الإصدار v1.5.23', 'Version v1.5.23')}</small></p></div>`,
     'info',
   );
   // 242 (v1.5.17): Elo rating is server-side (profiles.rating) — fetch

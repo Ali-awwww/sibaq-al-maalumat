@@ -288,7 +288,7 @@
             <article class="mode-card" data-action="start-survival" tabindex="0" role="button" aria-label="وضع البقاء — خطأ واحد ينهي الجولة">
               <div class="mode-top">
                 <span class="mode-icon mode-icon-one"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c1 4-4 6-4 11a4 4 0 0 0 8 0c0-2-1-3-1-3s3 2 3 5a6 6 0 0 1-12 0C6 8 12 6 12 2Z" /></svg></span>
-                <span class="mode-status ready">حياة واحدة</span>
+                <span class="mode-status ready" data-i18n="modeReady">جاهز</span>
               </div>
               <h3>وضع البقاء</h3>
               <p>سلسلة بلا أخطاء ضد سراج — خطأ واحد ينهي الجولة، وأطول سلسلة تُحفظ في ملفك.</p>
@@ -298,7 +298,7 @@
             <article class="mode-card" aria-label="سباق الزمن — كم إجابة صحيحة قبل انتهاء الوقت؟">
               <div class="mode-top">
                 <span class="mode-icon mode-icon-one"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span>
-                <span class="mode-status ready" data-i18n="modeTimeTrialStatus">60 أو 120 ثانية</span>
+                <span class="mode-status ready" data-i18n="modeReady">جاهز</span>
               </div>
               <h3 data-i18n="modeTimeTrialTitle">سباق الزمن</h3>
               <p data-i18n="modeTimeTrialDesc">كم إجابة صحيحة تستطيع قبل انتهاء الوقت؟ 15 ثانية لكل سؤال، بلا قدرات.</p>
@@ -312,7 +312,7 @@
             <article class="mode-card campaign-mode-card" data-action="open-campaign" tabindex="0" role="button" aria-label="الحملة الفردية — 50 مستوى متدرجاً">
               <div class="mode-top">
                 <span class="mode-icon mode-icon-campaign"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19 10 5l5 8 5-4-1 10Z" /><circle cx="10" cy="5" r="1.5" /></svg></span>
-                <span class="mode-status ready" id="campaignHomeBadge">50 مستوى · أوفلاين</span>
+                <span class="mode-status ready" data-i18n="modeReady">جاهز</span>
               </div>
               <h3 data-i18n="modeCampaignTitle">الحملة الفردية</h3>
               <p id="campaignHomeDesc">50 مستوى متدرجاً من السهل إلى الصعب — افتح كل مستوى بإكمال سابقه.</p>
@@ -322,7 +322,7 @@
             <article class="mode-card" data-action="start-online" tabindex="0" role="button" aria-label="سباق سريع عبر الإنترنت">
               <div class="mode-top">
                 <span class="mode-icon mode-icon-two"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6Z" /></svg></span>
-                <span class="mode-status" data-i18n="modeOnlineStatus">مطابقة عشوائية</span>
+                <span class="mode-status" data-i18n="modeNeedsInternet">يحتاج إنترنت</span>
               </div>
               <h3 data-i18n="modeOnlineTitle">سباق سريع عبر الإنترنت</h3>
               <p data-i18n="modeOnlineDesc">ابحث عن منافس عشوائي والعب ضده لحظياً (يعمل عند ربط Supabase).</p>
@@ -332,7 +332,7 @@
             <article class="mode-card" data-action="start-tournament" tabindex="0" role="button" aria-label="بطولة الموسم">
               <div class="mode-top">
                 <span class="mode-icon mode-icon-three"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4h8v5a4 4 0 0 1-8 0Z" /><path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8 21h8M10 17h4" /></svg></span>
-                <span class="mode-status" data-i18n="modeTourneyStatus">3 جولات</span>
+                <span class="mode-status ready" data-i18n="modeReady">جاهز</span>
               </div>
               <h3 data-i18n="modeTourneyTitle">بطولة الموسم</h3>
               <p data-i18n="modeTourneyDesc">ثلاث جولات إقصائية ضد سراج وحافظ وقارئ — فُز بها كلها لتصبح البطل.</p>
@@ -342,17 +342,17 @@
             <article class="mode-card hifz-mode-card" data-action="open-hifz" tabindex="0" role="button" aria-label="اختبر حفظك للقرآن الكريم">
               <div class="mode-top">
                 <span class="mode-icon mode-icon-hifz"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v17H6.5A2.5 2.5 0 0 0 4 22Z" /><path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H12v17h5.5a2.5 2.5 0 0 1 2.5 2Z" /></svg></span>
-                <span class="mode-status ready" id="hifzHomeBadge">0/12 محفوظ · أوفلاين</span>
+                <span class="mode-status ready" data-i18n="modeReady">جاهز</span>
               </div>
               <h3 data-i18n="modeHifzTitle">اختبر حفظك</h3>
-              <p id="hifzHomeDesc" data-i18n="modeHifzDesc">أكمل الآية، رتّب الآيات، المتشابهات، وحدّد السورة — مع تتبّع السور المحفوظة.</p>
+              <p id="hifzHomeDesc">أكمل الآية، رتّب الآيات، المتشابهات، وحدّد السورة — مع تتبّع السور المحفوظة.</p>
               <span class="mode-action" data-i18n-html="modeStartHifz">ابدأ الحفظ <b>←</b></span>
             </article>
 
             <article class="mode-card" data-action="start-room" tabindex="0" role="button" aria-label="غرفة أصدقاء خاصة">
               <div class="mode-top">
                 <span class="mode-icon mode-icon-four"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5" /><circle cx="17" cy="10" r="2.5" /><path d="M2.5 20c.8-3.2 3.4-5 6.5-5s5.7 1.8 6.5 5M14.5 20c.5-2.4 2-4 4-4.5" /></svg></span>
-                <span class="mode-status" data-i18n="modeRoomStatus">رمز ورابط دعوة</span>
+                <span class="mode-status" data-i18n="modeNeedsInternet">يحتاج إنترنت</span>
               </div>
               <h3 data-i18n="modeRoomTitle">غرفة الأصدقاء</h3>
               <p data-i18n="modeRoomDesc">أنشئ غرفة خاصة برمز ورابط دعوة، أو انضم إلى غرفة صديقك.</p>
@@ -365,7 +365,7 @@
             <article class="mode-card" data-action="start-async" tabindex="0" role="button" aria-label="مباراة غير متزامنة">
               <div class="mode-top">
                 <span class="mode-icon mode-icon-async"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span>
-                <span class="mode-status">48 ساعة · على وقتك</span>
+                <span class="mode-status" data-i18n="modeNeedsInternet">يحتاج إنترنت</span>
               </div>
               <h3>مباراة غير متزامنة</h3>
               <p>تحدَّ صديقاً: كل منكما يلعب جولته على وقته خلال 48 ساعة — نفس الأسئلة للطرفين.</p>
@@ -380,17 +380,17 @@
             <article class="mode-card teams-mode-card" data-action="open-teams" tabindex="0" role="button" aria-label="الفرق والتحالفات">
               <div class="mode-top">
                 <span class="mode-icon mode-icon-teams"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 7v6c0 5 3.4 8.5 8 10 4.6-1.5 8-5 8-10V7Z" /><path d="M9 12l2 2 4-4" /></svg></span>
-                <span class="mode-status ready" id="teamsHomeBadge">بلا فريق</span>
+                <span class="mode-status" data-i18n="modeNeedsInternet">يحتاج إنترنت</span>
               </div>
               <h3 data-i18n="modeTeamsTitle">الفرق والتحالفات</h3>
-              <p id="teamsHomeDesc" data-i18n="modeTeamsDesc">أنشئ فريقك بشعار خاص أو انضم برمز، وخض معركة فريق ضد فريق.</p>
+              <p id="teamsHomeDesc">أنشئ فريقك بشعار خاص أو انضم برمز، وخض معركة فريق ضد فريق.</p>
               <span class="mode-action" data-i18n-html="modeOpenTeams">إدارة الفريق <b>←</b></span>
             </article>
 
             <article class="mode-card teacher-mode-card" data-action="open-teacher" tabindex="0" role="button" aria-label="وضع المعلم">
               <div class="mode-top">
                 <span class="mode-icon mode-icon-teacher"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4M7 9h6M7 12h4" /></svg></span>
-                <span class="mode-status" data-i18n="modeTeacherStatus">رمز 5 أرقام</span>
+                <span class="mode-status" data-i18n="modeNeedsInternet">يحتاج إنترنت</span>
               </div>
               <h3 data-i18n="modeTeacherTitle">وضع المعلم</h3>
               <p data-i18n="modeTeacherDesc">أنشئ جلسة حية برمز من 5 أرقام لطلابك وتابع إجاباتهم مباشرة.</p>
@@ -429,7 +429,7 @@
             <button type="button" class="ghost-button" data-action="open-sources" data-i18n="usedSources">المصادر المستخدمة</button>
           </div>
 
-          <footer class="app-version-footer" id="appVersionFooter">سباق المعلومات · v1.5.22</footer>
+          <footer class="app-version-footer" id="appVersionFooter">سباق المعلومات · v1.5.23</footer>
         </section>
 
         <section class="screen campaign-screen" id="campaignScreen" hidden aria-labelledby="campaignTitle">

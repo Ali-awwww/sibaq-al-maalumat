@@ -1740,7 +1740,7 @@
 
 @media (max-width: 560px) {
   /* UI-03 (v1.5.22, fix round 1): the guest topbar stays ONE row at
-     360px in BOTH languages. The v1.5.22 collapse alone was not enough:
+     360px in BOTH languages. The collapse alone was not enough:
      the decorative brand tagline is wider than the name in English
      («Knowledge faster than you expect», ~164px in Tajawal Bold 11.2px)
      and pushed the theme toggle off-screen. The tagline is now hidden
