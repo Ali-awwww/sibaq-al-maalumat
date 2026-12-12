@@ -113,3 +113,7 @@ node build.mjs    # ينتج مجلد dist/
 - `config.js` — إعدادات الربط (Supabase وGoogle)
 - `build.mjs` — بناء نسخة `dist/` الثابتة
 - `server.mjs` — خادم تطوير محلي
+
+---
+
+© 2026 Ali Abu Mu'adh — All rights reserved.
