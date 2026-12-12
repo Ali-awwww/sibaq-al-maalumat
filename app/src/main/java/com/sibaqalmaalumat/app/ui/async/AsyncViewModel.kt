@@ -169,7 +169,7 @@ class AsyncViewModel(
             matchId = pending?.matchId ?: "local",
             playerName = playerName,
             questionIds = result.answers.map { it.question.id },
-            chosen = result.answers.map { it.chosenIndex },
+            ghostScore = result.playerScore,
         )
     }
 
@@ -186,8 +186,15 @@ class AsyncViewModel(
                 _error.value = "تعذر تحميل أسئلة الشبح"
                 return@launch
             }
+            // Legacy v1 links replay their recorded round exactly; align it
+            // with the questions that still exist in the bank.
+            val legacy = payload.legacyCorrect?.let { correct ->
+                payload.questionIds.zip(correct)
+                    .filter { (id, _) -> byId.containsKey(id) }
+                    .map { (_, wasCorrect) -> wasCorrect }
+            }
             raceVm.reset()
-            raceVm.startGhost(picked, payload.correct, payload.playerName)
+            raceVm.startGhost(picked, payload.ghostScore, payload.playerName, legacy)
             onRaceReady()
         }
     }

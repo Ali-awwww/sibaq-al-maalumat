@@ -79,3 +79,48 @@ object RoomRules {
     fun isValidTeacherCode(code: String): Boolean =
         code.length == TEACHER_CODE_LENGTH && code.all { it.isDigit() }
 }
+
+/**
+ * Fair live-result decision (v1.0.2): a live race is decided only after
+ * BOTH players have answered the same last question. Before that, the
+ * opponent's late answer can still tie or overtake, so declaring a win
+ * from a stale polled score is unfair — the race waits instead.
+ *
+ * Sudden death: tied after both answered -> one more question, up to
+ * [RoomRules.MAX_TIEBREAK_ROUNDS] rounds; still tied after that is a draw.
+ * Each round is also decided only after both answered it, and a decided
+ * round finishes at once (no extra spare questions are played).
+ */
+object LiveResultRules {
+
+    enum class Decision { WAIT_FOR_OPPONENT, NEXT_TIEBREAK, FINISH }
+
+    /**
+     * @param myAnsweredIndex index of the last question I answered
+     * @param opponentAnsweredIndex index of the last question the opponent
+     *   is known to have answered (from polling)
+     * @param tiebreakRound sudden-death rounds already played (0 = regular)
+     * @param spareAvailable a spare tiebreak question exists to play
+     * @param waitExpired the bounded wait for the opponent ran out (or the
+     *   match clock ended): finish with the last known score, labelled so
+     */
+    fun decide(
+        playerScore: Int,
+        opponentScore: Int,
+        myAnsweredIndex: Int,
+        opponentAnsweredIndex: Int,
+        tiebreakRound: Int,
+        spareAvailable: Boolean,
+        waitExpired: Boolean,
+    ): Decision {
+        if (opponentAnsweredIndex < myAnsweredIndex && !waitExpired) {
+            return Decision.WAIT_FOR_OPPONENT
+        }
+        if (playerScore == opponentScore &&
+            tiebreakRound < RoomRules.MAX_TIEBREAK_ROUNDS && spareAvailable
+        ) {
+            return Decision.NEXT_TIEBREAK
+        }
+        return Decision.FINISH
+    }
+}

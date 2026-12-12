@@ -30,6 +30,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,6 +79,7 @@ fun RaceScreen(
     val secondsLeft by viewModel.secondsLeft.collectAsState()
     val modeSecondsLeft by viewModel.modeSecondsLeft.collectAsState()
     val pickedOrder by viewModel.pickedOrder.collectAsState()
+    val reportedIds by viewModel.reportedQuestionIds.collectAsState()
 
     LaunchedEffect(mode, level) {
         // Start only when there is no live race (first entry, or a rematch
@@ -109,12 +112,9 @@ fun RaceScreen(
 
     // Deterministic answer order per question (seeded by question id).
     val displayOptions = remember(question.id, english) {
-        val options = if (question.type == QuestionType.ORDER) {
-            question.correctOrder ?: question.options
-        } else {
-            question.displayOptions(english)
-        }
-        seededShuffle(options, Mulberry32(question.id * 31 + 7))
+        // ORDER pool = the options in the player's language (English options
+        // are parallel to Arabic), shuffled; the check accepts either order.
+        seededShuffle(question.displayOptions(english), Mulberry32(question.id * 31 + 7))
     }
     // The current question is answered once an answer record exists for it.
     val answered = s.answers.size > s.questionIndex
@@ -197,10 +197,19 @@ fun RaceScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // One banner at a time (SPEC §3.2): tiebreak, kids mode, spectating.
-        if (s.tiebreakActive) {
+        // One banner at a time (SPEC §3.2): waiting, tiebreak, kids mode.
+        if (s.waitingForOpponent) {
             Text(
-                "⚡ سؤال فاصل!",
+                "أنهيت أسئلتك — بانتظار إجابة ${s.opponentName} الأخيرة…",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
+                color = SibaqColors.Gold,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+        } else if (s.tiebreakActive) {
+            Text(
+                "⚡ سؤال فاصل — من يجيب صحيحاً وحده يفوز",
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
                 color = SibaqColors.Gold,
                 modifier = Modifier.fillMaxWidth(),
@@ -220,6 +229,8 @@ fun RaceScreen(
             onAnswer = { viewModel.answer(it) },
             onToggleOrder = { viewModel.toggleOrderOption(it) },
             onConfirmOrder = { viewModel.confirmOrder() },
+            reported = question.id in reportedIds,
+            onReport = { reason -> viewModel.reportCurrentQuestion(reason) },
         )
 
         if (answered && lastAnswer != null) {
@@ -258,7 +269,7 @@ fun RaceScreen(
                         color = SibaqColors.Gold,
                     )
                     Spacer(modifier = Modifier.height(10.dp))
-                    Button(
+                    if (!s.waitingForOpponent) Button(
                         onClick = { viewModel.nextEarly() },
                         modifier = Modifier.fillMaxWidth().height(48.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
@@ -330,7 +341,7 @@ private fun PowerButton(
 
 private fun correctAnswerText(question: Question, english: Boolean): String {
     return when (question.type) {
-        QuestionType.ORDER -> (question.correctOrder ?: emptyList()).joinToString(" ← ")
+        QuestionType.ORDER -> question.displayCorrectOrder(english).joinToString(" ← ")
         else -> {
             val idx = question.correctIndex ?: return ""
             question.displayOptions(english).getOrNull(idx) ?: ""
@@ -349,7 +360,10 @@ private fun QuestionCard(
     onAnswer: (Int) -> Unit,
     onToggleOrder: (String) -> Unit,
     onConfirmOrder: () -> Unit,
+    reported: Boolean = false,
+    onReport: (String) -> Unit = {},
 ) {
+    var showReportDialog by remember(question.id) { mutableStateOf(false) }
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -390,7 +404,7 @@ private fun QuestionCard(
                     displayOptions.forEach { option ->
                         val pickedIndex = pickedOrder.indexOf(option)
                         val chosen = pickedIndex >= 0
-                        val correctOrder = question.correctOrder ?: emptyList()
+                        val correctOrder = question.displayCorrectOrder(english)
                         val bg = when {
                             answered && chosen && correctOrder.getOrNull(pickedIndex) == option -> SibaqColors.Emerald
                             answered && chosen -> SibaqColors.Red
@@ -479,17 +493,69 @@ private fun QuestionCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text(
-                    text = "⚑ أبلغ عن خطأ",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = "المصدر",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Spacer(modifier = Modifier.height(6.dp))
+            // Report this question: one tap, reason choice, saved on the
+            // device at once (no account), sent later when online.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = { showReportDialog = true },
+                    enabled = !reported,
+                    modifier = Modifier.height(48.dp)
+                        .semantics { contentDescription = "أبلغ عن سؤال" },
+                ) {
+                    Text(
+                        text = if (reported) "تم الإبلاغ ✓" else "⚑ أبلغ عن سؤال",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (reported) SibaqColors.Emerald
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (reported) {
+                    Text(
+                        text = "حُفظ بلاغك وسيُرسل عند الاتصال",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (showReportDialog) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { showReportDialog = false },
+                    title = { Text("ما مشكلة هذا السؤال؟") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(
+                                "wrong_answer" to "الإجابة الصحيحة خاطئة",
+                                "unclear" to "الصياغة غير واضحة",
+                                "duplicate" to "سؤال مكرر",
+                            ).forEach { (reason, label) ->
+                                OutlinedButton(
+                                    onClick = {
+                                        onReport(reason)
+                                        showReportDialog = false
+                                    },
+                                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                                ) {
+                                    Text(label, style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                            Text(
+                                "يُحفظ البلاغ على جهازك فوراً، دون حساب، ويُرسل عند الاتصال.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    confirmButton = {},
+                    dismissButton = {
+                        TextButton(onClick = { showReportDialog = false }) {
+                            Text("إلغاء")
+                        }
+                    },
                 )
             }
         }

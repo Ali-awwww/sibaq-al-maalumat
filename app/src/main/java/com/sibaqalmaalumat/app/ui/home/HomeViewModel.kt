@@ -43,6 +43,8 @@ data class HomeUiState(
     val recentOpponents: List<Pair<String, Int>> = emptyList(),
     /** Update card (slice 8, SPEC §4.14): shown only for a newer version. */
     val updateInfo: LatestInfo? = null,
+    /** Bank questions never answered yet; null until the bank is known. */
+    val newQuestionsCount: Int? = null,
 )
 
 /** Home screen state: profile, streak, daily gift + daily challenge + quests. */
@@ -90,6 +92,14 @@ class HomeViewModel(
                 ?.map { (name, races) -> name to (races.maxOfOrNull { it.score } ?: 0) }
                 ?.sortedByDescending { it.second }
                 ?.take(5) ?: emptyList()
+            // «أسئلة جديدة لك»: regular-bank questions never answered.
+            val newQuestionsCount = db?.let {
+                val bankIds = it.questionDao().allRegular().map { q -> q.id }
+                if (bankIds.isEmpty()) null else {
+                    com.sibaqalmaalumat.app.domain.usecase.SeenQuestionsRules
+                        .newQuestionsCount(bankIds, settings.getSeenQuestionIds())
+                }
+            }
             _ui.value = HomeUiState(
                 profile = profile,
                 streakDays = streak,
@@ -103,6 +113,7 @@ class HomeViewModel(
                 trending = trending,
                 recentOpponents = recentOpponents,
                 updateInfo = _ui.value.updateInfo,
+                newQuestionsCount = newQuestionsCount,
             )
             checkUpdate()
         }

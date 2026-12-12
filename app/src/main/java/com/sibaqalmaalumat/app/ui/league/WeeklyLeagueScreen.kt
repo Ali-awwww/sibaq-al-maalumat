@@ -44,11 +44,10 @@ fun WeeklyLeagueScreen(
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
     ) {
-        Text("← رجوع", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 12.dp))
         Text("🏆 الدوري الأسبوعي", style = MaterialTheme.typography.displaySmall)
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            "نقاط الأسبوع (الاثنين–الأحد) → درجة أسبوعية.",
+            "اجمع نقاط خبرة هذا الأسبوع، من الاثنين إلى الأحد، لتصعد إلى درجة أعلى.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

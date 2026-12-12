@@ -42,11 +42,19 @@ object AsyncRules {
 
 /**
  * Ghost link (SPEC §4.11): a base64 payload for a finished round — opening
- * it starts a ghost race against the recorded answers. Format (v1):
- * `v1|matchId|playerName|qid,qid|chosen,chosen|correct,correct` where
- * chosen is the option index or -1 for a timeout, and correct is 1/0 per
- * question (ORDER questions have no option index, so correctness rides
- * along explicitly). Base64 URL-safe, no padding.
+ * it starts a ghost race against the recorded score.
+ *
+ * Format v2 (v1.0.2): `v2|matchId|playerName|qid,qid|ghostScore`.
+ * The link carries ONLY the total ghost score — no chosen options and no
+ * per-question correct list — so decoding a shared link cannot reveal any
+ * answer. The ghost's score climbs evenly toward the total during the race
+ * ([scoreAfterQuestion]); which questions the original player got right is
+ * not in the link and is not shown.
+ *
+ * Old v1 links (`v1|matchId|playerName|qid,qid|chosen,chosen|correct,correct`)
+ * still decode: their recorded correctness rides in [Payload.legacyCorrect]
+ * for an exact replay, and the total is derived from it. New links are
+ * never written in v1 form.
  */
 object GhostLink {
 
@@ -54,24 +62,22 @@ object GhostLink {
         val matchId: String,
         val playerName: String,
         val questionIds: List<Int>,
-        val chosen: List<Int?>,
-        val correct: List<Boolean> = emptyList(),
+        /** The ghost's final score; the only result data a v2 link carries. */
+        val ghostScore: Int,
+        /** Per-question correctness, only from a decoded legacy v1 link. */
+        val legacyCorrect: List<Boolean>? = null,
     )
 
     fun encode(payload: Payload): String {
-        val correct = if (payload.correct.size == payload.questionIds.size) payload.correct
-            else payload.chosen.map { it != null && it != -1 }
         val raw = buildString {
-            append("v1|")
+            append("v2|")
             append(payload.matchId.replace("|", ""))
             append("|")
             append(payload.playerName.replace("|", ""))
             append("|")
             append(payload.questionIds.joinToString(","))
             append("|")
-            append(payload.chosen.joinToString(",") { (it ?: -1).toString() })
-            append("|")
-            append(correct.joinToString(",") { if (it) "1" else "0" })
+            append(payload.ghostScore.coerceAtLeast(0))
         }
         val encoded = Base64.getUrlEncoder().withoutPadding()
             .encodeToString(raw.toByteArray(Charsets.UTF_8))
@@ -83,20 +89,54 @@ object GhostLink {
         return try {
             val raw = String(Base64.getUrlDecoder().decode(encoded), Charsets.UTF_8)
             val parts = raw.split("|")
-            if (parts.size !in 5..6 || parts[0] != "v1") return null
-            val qids = parts[3].split(",").filter { it.isNotEmpty() }.map { it.toInt() }
-            val chosen = parts[4].split(",").filter { it.isNotEmpty() }.map { it.toIntOrNull() }
-            if (qids.size != chosen.size) return null
-            val correct = if (parts.size == 6) {
-                parts[5].split(",").filter { it.isNotEmpty() }.map { it == "1" }
-            } else {
-                chosen.map { it != null && it != -1 }
+            when {
+                parts.size == 5 && parts[0] == "v2" -> {
+                    val qids = parseIds(parts[3]) ?: return null
+                    val score = parts[4].toIntOrNull()?.takeIf { it >= 0 } ?: return null
+                    Payload(parts[1], parts[2], qids, score)
+                }
+                parts.size in 5..6 && parts[0] == "v1" -> {
+                    val qids = parseIds(parts[3]) ?: return null
+                    val chosen = parts[4].split(",").filter { it.isNotEmpty() }
+                        .map { it.toIntOrNull() }
+                    if (qids.size != chosen.size) return null
+                    val correct = if (parts.size == 6) {
+                        parts[5].split(",").filter { it.isNotEmpty() }.map { it == "1" }
+                    } else {
+                        chosen.map { it != null && it != -1 }
+                    }
+                    if (correct.size != qids.size) return null
+                    Payload(
+                        matchId = parts[1],
+                        playerName = parts[2],
+                        questionIds = qids,
+                        ghostScore = correct.count { it } * 10,
+                        legacyCorrect = correct,
+                    )
+                }
+                else -> null
             }
-            if (correct.size != qids.size) return null
-            Payload(parts[1], parts[2], qids, chosen, correct)
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun parseIds(text: String): List<Int>? {
+        val ids = text.split(",").filter { it.isNotEmpty() }.map { it.toIntOrNull() }
+        if (ids.isEmpty() || ids.any { it == null }) return null
+        return ids.filterNotNull()
+    }
+
+    /**
+     * The ghost's cumulative score after question [index] (0-based) of
+     * [totalQuestions]: an even climb that ends exactly at [ghostScore].
+     * Monotonic, and reveals nothing about individual answers.
+     */
+    fun scoreAfterQuestion(ghostScore: Int, index: Int, totalQuestions: Int): Int {
+        if (totalQuestions <= 0 || ghostScore <= 0) return 0
+        val done = (index + 1).coerceIn(0, totalQuestions)
+        return (ghostScore.toLong() * done / totalQuestions).toInt()
+            .coerceIn(0, ghostScore)
     }
 }
 

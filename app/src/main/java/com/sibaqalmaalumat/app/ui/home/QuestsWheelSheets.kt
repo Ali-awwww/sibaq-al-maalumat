@@ -61,7 +61,12 @@ fun QuestsSheetContent(viewModel: QuestsViewModel, onDismiss: () -> Unit) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(row.quest.labelAr, style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "التقدم ${row.progress} من ${row.quest.target} · المكافأة ${row.quest.rewardXp} نقطة خبرة",
+                            "التقدم ${row.progress} من ${row.quest.target}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            "المكافأة ${row.quest.rewardXp} نقطة خبرة",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -72,7 +77,14 @@ fun QuestsSheetContent(viewModel: QuestsViewModel, onDismiss: () -> Unit) {
                         modifier = Modifier.height(48.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
                     ) {
-                        Text(if (row.claimed) "أُخذت ✓" else "خذها", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            when {
+                                row.claimed -> "أُخذت ✓"
+                                row.complete -> "خذها"
+                                else -> "لم تكتمل"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                        )
                     }
                 }
             }
@@ -96,7 +108,16 @@ fun QuestsSheetContent(viewModel: QuestsViewModel, onDismiss: () -> Unit) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("🔥 مكافأة السلسلة", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "$streakDays أيام متتالية · المكافأة $bonus نقطة خبرة",
+                            text = when (streakDays) {
+                                1 -> "سلسلة يوم واحد"
+                                2 -> "سلسلة يومين متتاليين"
+                                else -> "سلسلة $streakDays أيام متتالية"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            "المكافأة $bonus نقطة خبرة",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

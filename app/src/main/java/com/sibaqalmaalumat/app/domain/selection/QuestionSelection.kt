@@ -22,12 +22,18 @@ object QuestionSelection {
         seed: Int,
         category: String? = null,
         kidsMode: Boolean = false,
+        avoidIds: Set<Int> = emptySet(),
     ): List<Question> {
         var pool = bank
         if (category != null) pool = pool.filter { it.category == category }
         if (kidsMode) pool = pool.filter { kidsFilter(it) }
         if (pool.isEmpty()) pool = bank
-        return seededShuffle(pool, Mulberry32(seed)).take(count)
+        // Near-repeat prevention: recently played questions go last, and are
+        // picked only when the fresh pool cannot fill the race.
+        val shuffled = seededShuffle(pool, Mulberry32(seed))
+        val fresh = shuffled.filter { it.id !in avoidIds }
+        val recent = shuffled.filter { it.id in avoidIds }
+        return (fresh + recent).take(count)
     }
 
     /**
@@ -44,8 +50,16 @@ object QuestionSelection {
      * Time-trial / survival stream: the whole bank shuffled with [seed],
      * no repeats, unbounded (SPEC §4.4).
      */
-    fun shuffledStream(bank: List<Question>, seed: Int): List<Question> =
-        seededShuffle(bank, Mulberry32(seed))
+    fun shuffledStream(
+        bank: List<Question>,
+        seed: Int,
+        avoidIds: Set<Int> = emptySet(),
+    ): List<Question> {
+        val shuffled = seededShuffle(bank, Mulberry32(seed))
+        // Recently played questions wait at the end of the stream.
+        return shuffled.filter { it.id !in avoidIds } +
+            shuffled.filter { it.id in avoidIds }
+    }
 
     /**
      * Online race questions (SPEC §4.9 step 5): the same seeded set for

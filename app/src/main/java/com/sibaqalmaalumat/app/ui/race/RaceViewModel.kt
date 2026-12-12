@@ -59,6 +59,12 @@ class RaceViewModel(
     private val dailyRepository: DailyRepository? = null,
     private val questRepository: QuestRepository? = null,
     private val weeklyLeagueRepository: WeeklyLeagueRepository? = null,
+    /** Store a question report locally (no account needed); true = saved. */
+    private val reportQuestion: (suspend (questionId: Int, reason: String) -> Boolean)? = null,
+    /** Recently answered question ids, avoided when picking a new race. */
+    private val loadRecentQuestionIds: (suspend () -> List<Int>)? = null,
+    /** Record answered question ids (seen counter + recent list). */
+    private val recordSeenQuestions: (suspend (List<Int>) -> Unit)? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow<RaceState?>(null)
@@ -77,14 +83,23 @@ class RaceViewModel(
     private val _pickedOrder = MutableStateFlow<List<String>>(emptyList())
     val pickedOrder: StateFlow<List<String>> = _pickedOrder.asStateFlow()
 
+    /** Questions the player reported in this race (button shows «تم الإبلاغ ✓»). */
+    private val _reportedQuestionIds = MutableStateFlow<Set<Int>>(emptySet())
+    val reportedQuestionIds: StateFlow<Set<Int>> = _reportedQuestionIds.asStateFlow()
+
     private var timerJob: Job? = null
     private var botJob: Job? = null
     private var feedbackJob: Job? = null
     private var pollJob: Job? = null
+    private var waitJob: Job? = null
     private var liveLink: LiveRaceLink? = null
     private var liveSession: LiveSession? = null
-    /** Recorded per-question correctness for a ghost race (slice 7). */
+    /** Ghost race: final ghost score (v2 links carry nothing else). */
+    private var ghostScore: Int = 0
+    /** Legacy v1 ghost links only: recorded per-question correctness. */
     private var ghostCorrect: List<Boolean>? = null
+    private var recentQuestionIds: Set<Int> = emptySet()
+    private var waitExpired = false
     private var rng = Mulberry32(1)
     private var answeredCurrent = false
     private var botCorrectCount = 0
@@ -96,9 +111,13 @@ class RaceViewModel(
         botJob?.cancel()
         feedbackJob?.cancel()
         pollJob?.cancel()
+        waitJob?.cancel()
         liveLink = null
         liveSession = null
+        ghostScore = 0
         ghostCorrect = null
+        waitExpired = false
+        _reportedQuestionIds.value = emptySet()
         answeredCurrent = false
         botCorrectCount = 0
         modeClockMs = 0L
@@ -124,15 +143,24 @@ class RaceViewModel(
             rng = Mulberry32(seed)
             val bank = questionsRepo.regularBank()
             val hifzBank = questionsRepo.hifzBank()
+            // Near-repeat prevention: avoid recently answered questions in
+            // free-pick modes. Daily/campaign/hifz are fixed by design and
+            // online sets must stay identical on both devices.
+            recentQuestionIds = runCatching { loadRecentQuestionIds?.invoke() }
+                .getOrNull()?.toSet() ?: emptySet()
             val picked: List<Question> = when (mode) {
-                RaceMode.TRAINING -> QuestionSelection.trainingQuestions(bank, 10, seed, category, kidsMode)
-                RaceMode.SURVIVAL -> QuestionSelection.shuffledStream(bank, seed)
-                RaceMode.TIME_TRIAL_60 -> QuestionSelection.shuffledStream(bank, seed)
-                RaceMode.TIME_TRIAL_120 -> QuestionSelection.shuffledStream(bank, seed)
+                RaceMode.TRAINING -> QuestionSelection.trainingQuestions(
+                    bank, 10, seed, category, kidsMode, avoidIds = recentQuestionIds,
+                )
+                RaceMode.SURVIVAL -> QuestionSelection.shuffledStream(bank, seed, recentQuestionIds)
+                RaceMode.TIME_TRIAL_60 -> QuestionSelection.shuffledStream(bank, seed, recentQuestionIds)
+                RaceMode.TIME_TRIAL_120 -> QuestionSelection.shuffledStream(bank, seed, recentQuestionIds)
                 RaceMode.CAMPAIGN -> campaignQuestions(bank, level)
                 RaceMode.HIFZ -> hifzQuestions(hifzBank, hifzType, seed)
                 RaceMode.DAILY -> dailyQuestions(bank)
-                else -> QuestionSelection.trainingQuestions(bank, 10, seed, category, kidsMode)
+                else -> QuestionSelection.trainingQuestions(
+                    bank, 10, seed, category, kidsMode, avoidIds = recentQuestionIds,
+                )
             }
             modeClockMs = when (mode) {
                 RaceMode.TIME_TRIAL_60 -> 60_000L
@@ -206,6 +234,9 @@ class RaceViewModel(
                     _state.update {
                         it?.copy(opponentScore = score, opponentQuestionIndex = index)
                     }
+                    // Waiting for the opponent's last answer: re-decide now
+                    // that their answer may have arrived.
+                    if (_state.value?.waitingForOpponent == true) finishRace()
                 } catch (_: Exception) {
                     // Polling is best-effort; the next round retries.
                 }
@@ -237,12 +268,19 @@ class RaceViewModel(
 
     /**
      * Start a ghost race (slice 7, SPEC §4.11): the opponent replays a
-     * recorded round — it answers each question correctly exactly when
-     * the original player did, halfway through the question time.
+     * recorded round. A v2 link carries only the final score, which climbs
+     * evenly halfway through each question; a legacy v1 link replays its
+     * recorded per-question correctness exactly.
      */
-    fun startGhost(questions: List<Question>, ghostCorrect: List<Boolean>, ghostName: String) {
+    fun startGhost(
+        questions: List<Question>,
+        ghostScore: Int,
+        ghostName: String,
+        legacyCorrect: List<Boolean>? = null,
+    ) {
         if (_state.value != null) return
-        this.ghostCorrect = ghostCorrect
+        this.ghostScore = ghostScore
+        this.ghostCorrect = legacyCorrect
         val now = nowMs()
         _state.value = RaceState(
             mode = RaceMode.GHOST,
@@ -364,17 +402,27 @@ class RaceViewModel(
             val current = _state.value ?: return@launch
             if (answeredCurrent || current.finished) return@launch
             val q = current.currentQuestion ?: return@launch
-            val botCorrect = if (isGhost) {
-                ghostCorrect?.getOrNull(current.questionIndex) ?: false
+            val legacy = ghostCorrect
+            val botCorrect: Boolean
+            val newOpponentScore: Int
+            if (isGhost && legacy != null) {
+                botCorrect = legacy.getOrNull(current.questionIndex) ?: false
+                newOpponentScore = current.opponentScore + if (botCorrect) 10 else 0
+            } else if (isGhost) {
+                // v2 ghost: even climb to the recorded total, ending exact.
+                newOpponentScore = com.sibaqalmaalumat.app.domain.usecase.GhostLink
+                    .scoreAfterQuestion(ghostScore, current.questionIndex, current.totalQuestions)
+                botCorrect = newOpponentScore > current.opponentScore
             } else {
-                BotEngine.answersCorrectly(q, rng)
+                botCorrect = BotEngine.answersCorrectly(q, rng)
+                newOpponentScore = current.opponentScore + if (botCorrect) 10 else 0
             }
             if (botCorrect) botCorrectCount++
             _state.update {
                 it?.copy(
                     botAnsweredCurrent = true,
                     botCorrectCurrent = botCorrect,
-                    opponentScore = if (botCorrect) it.opponentScore + 10 else it.opponentScore,
+                    opponentScore = newOpponentScore,
                 )
             }
         }
@@ -401,8 +449,23 @@ class RaceViewModel(
         val s = _state.value ?: return
         if (answeredCurrent || s.finished) return
         val q = s.currentQuestion ?: return
-        val correct = _pickedOrder.value == q.correctOrder
+        val correct = q.isCorrectOrder(_pickedOrder.value)
         recordAnswer(chosenIndex = null, chosenOrder = _pickedOrder.value.toList(), correct = correct)
+    }
+
+    /**
+     * Report the current question (خطأ/غموض/تكرار). Stored locally at once,
+     * no account needed; uploaded later when online. The button then shows
+     * «تم الإبلاغ ✓» for this question.
+     */
+    fun reportCurrentQuestion(reason: String) {
+        val q = _state.value?.currentQuestion ?: return
+        if (q.id in _reportedQuestionIds.value) return
+        val reporter = reportQuestion ?: return
+        viewModelScope.launch {
+            val saved = runCatching { reporter(q.id, reason) }.getOrDefault(false)
+            if (saved) _reportedQuestionIds.value = _reportedQuestionIds.value + q.id
+        }
     }
 
     private fun recordAnswer(chosenIndex: Int?, chosenOrder: List<String>?, correct: Boolean) {
@@ -447,9 +510,13 @@ class RaceViewModel(
             val cur = _state.value ?: return@launch
             if (cur.mode == RaceMode.SURVIVAL && !correct) {
                 finishRace()
-            } else if (cur.isLastQuestion && cur.mode != RaceMode.SURVIVAL &&
+            } else if ((cur.isLastQuestion || cur.tiebreakActive) &&
+                cur.mode != RaceMode.SURVIVAL &&
                 cur.mode != RaceMode.TIME_TRIAL_60 && cur.mode != RaceMode.TIME_TRIAL_120
             ) {
+                // Last regular question or a sudden-death round: the fair
+                // live decision (wait / next round / finish) lives in
+                // finishRace, never a blind advance to the next spare.
                 finishRace()
             } else {
                 advance()
@@ -474,7 +541,7 @@ class RaceViewModel(
             finishRace()
             return
         }
-        if (s.isLastQuestion && s.mode != RaceMode.SURVIVAL &&
+        if ((s.isLastQuestion || s.tiebreakActive) && s.mode != RaceMode.SURVIVAL &&
             s.mode != RaceMode.TIME_TRIAL_60 && s.mode != RaceMode.TIME_TRIAL_120
         ) {
             finishRace()
@@ -492,7 +559,11 @@ class RaceViewModel(
                 // Re-shuffle the bank for a fresh stream (no repeats within a stream).
                 viewModelScope.launch {
                     val bank = questionsRepo.regularBank()
-                    val more = QuestionSelection.shuffledStream(bank, (nowMs() % Int.MAX_VALUE).toInt())
+                    val played = s.answers.map { it.question.id }.toSet()
+                    val more = QuestionSelection.shuffledStream(
+                        bank, (nowMs() % Int.MAX_VALUE).toInt(),
+                        avoidIds = recentQuestionIds + played,
+                    )
                     _state.update { it?.copy(questions = it.questions + more, questionIndex = nextIndex) }
                     beginQuestion()
                 }
@@ -517,7 +588,20 @@ class RaceViewModel(
                 _state.update { it?.copy(powersLeft = it.powersLeft - power) }
                 timerJob?.cancel()
                 botJob?.cancel()
-                if (s.isLastQuestion && s.mode != RaceMode.SURVIVAL) finishRace() else advance()
+                // Live race: publish my index even on a skip, or the opponent
+                // would wait for an answer that is never coming.
+                val link = liveLink
+                if (link != null) {
+                    viewModelScope.launch {
+                        try { link.pushScore(s.playerScore, s.questionIndex) }
+                        catch (_: Exception) { /* best effort */ }
+                    }
+                }
+                if ((s.isLastQuestion || s.tiebreakActive) && s.mode != RaceMode.SURVIVAL) {
+                    finishRace()
+                } else {
+                    advance()
+                }
             }
             Power.FREEZE -> {
                 sounds.click()
@@ -539,41 +623,92 @@ class RaceViewModel(
         botJob?.cancel()
         feedbackJob?.cancel()
         pollJob?.cancel()
-        _state.update { it?.copy(finished = true) }
+        waitJob?.cancel()
+        recordSeen(_state.value?.answers?.map { it.question.id } ?: emptyList())
+        _state.update { it?.copy(finished = true, waitingForOpponent = false) }
+    }
+
+    private fun recordSeen(ids: List<Int>) {
+        if (ids.isEmpty()) return
+        val recorder = recordSeenQuestions ?: return
+        viewModelScope.launch { runCatching { recorder(ids) } }
     }
 
     private fun finishRace() {
-        timerJob?.cancel()
-        botJob?.cancel()
-        feedbackJob?.cancel()
-        pollJob?.cancel()
         val s = _state.value ?: return
         if (s.finished) return
         val correct = s.answers.count { it.correct }
         val total = s.answers.size
         val isLive = s.mode == RaceMode.RANDOM_ONLINE || s.mode == RaceMode.FRIEND_ROOM
-        // Sudden-death tiebreak (SPEC §4.1, live races only): tied after the
-        // last regular question → up to 3 spare questions from the room seed.
-        // Both devices draw the same spares, so the round stays in sync.
-        if (isLive && s.playerScore == s.opponentScore &&
-            s.tiebreakRound < com.sibaqalmaalumat.app.domain.usecase.RoomRules.MAX_TIEBREAK_ROUNDS &&
-            !(s.modeEndsAtMs > 0 && nowMs() >= s.modeEndsAtMs)
-        ) {
+        // Fair live decision (v1.0.2): never decide from a stale polled
+        // score. While the opponent still owes an answer to the same last
+        // question, wait (polling continues, banner explains); tied after
+        // both answered -> sudden death, up to 3 rounds, each round also
+        // decided only after both answered it. The wait is bounded: the
+        // opponent may need their remaining question time + feedback +
+        // one poll, then the race finishes with the last known score and
+        // the result says so plainly.
+        if (isLive) {
+            val matchClockEnded = s.modeEndsAtMs > 0 && nowMs() >= s.modeEndsAtMs
             val regularCount = s.totalQuestions
-            val nextIndex = regularCount + s.tiebreakRound
-            if (nextIndex < s.questions.size) {
-                _state.update {
-                    it?.copy(
-                        questionIndex = nextIndex,
-                        tiebreakRound = it.tiebreakRound + 1,
-                        tiebreakActive = true,
-                    )
+            val nextSpare = regularCount + s.tiebreakRound
+            val decision = com.sibaqalmaalumat.app.domain.usecase.LiveResultRules.decide(
+                playerScore = s.playerScore,
+                opponentScore = s.opponentScore,
+                myAnsweredIndex = s.questionIndex,
+                opponentAnsweredIndex = s.opponentQuestionIndex,
+                tiebreakRound = s.tiebreakRound,
+                spareAvailable = nextSpare < s.questions.size && !matchClockEnded,
+                waitExpired = waitExpired || matchClockEnded,
+            )
+            when (decision) {
+                com.sibaqalmaalumat.app.domain.usecase.LiveResultRules.Decision.WAIT_FOR_OPPONENT -> {
+                    if (!s.waitingForOpponent) {
+                        _state.update { it?.copy(waitingForOpponent = true) }
+                        startOpponentPoll()
+                        waitJob?.cancel()
+                        waitJob = viewModelScope.launch {
+                            delay((s.questionSeconds + 15) * 1000L)
+                            waitExpired = true
+                            finishRace()
+                        }
+                    }
+                    return
                 }
-                beginQuestion()
-                startOpponentPoll()
-                return
+                com.sibaqalmaalumat.app.domain.usecase.LiveResultRules.Decision.NEXT_TIEBREAK -> {
+                    waitJob?.cancel()
+                    waitExpired = false
+                    _state.update {
+                        it?.copy(
+                            questionIndex = nextSpare,
+                            tiebreakRound = it.tiebreakRound + 1,
+                            tiebreakActive = true,
+                            waitingForOpponent = false,
+                        )
+                    }
+                    beginQuestion()
+                    startOpponentPoll()
+                    return
+                }
+                com.sibaqalmaalumat.app.domain.usecase.LiveResultRules.Decision.FINISH -> Unit
             }
         }
+        timerJob?.cancel()
+        botJob?.cancel()
+        feedbackJob?.cancel()
+        pollJob?.cancel()
+        waitJob?.cancel()
+        val opponentBehind = isLive && s.opponentQuestionIndex < s.questionIndex
+        val resultNote = when {
+            opponentBehind ->
+                "انتهت مهلة انتظار الخصم — حُسم السباق بالنتيجة المعروفة وقتها."
+            isLive && s.tiebreakActive && s.playerScore == s.opponentScore ->
+                "تعادل بعد الأسئلة الفاصلة — لا فائز في هذا السباق."
+            isLive && s.tiebreakActive ->
+                "حُسم السباق في السؤال الفاصل."
+            else -> null
+        }
+        recordSeen(s.answers.map { it.question.id })
         val won = when (s.mode) {
             RaceMode.CAMPAIGN -> CampaignRules.passed(correct, s.campaignLevel)
             RaceMode.HIFZ -> com.sibaqalmaalumat.app.domain.scoring.Scoring.hifzPassed(correct, total)
@@ -585,7 +720,7 @@ class RaceViewModel(
         val xp = Scoring.xpForRace(s.mode, s.playerScore, won, stars, passed)
         // Team battle: +3 ally points per correct answer (SPEC §4.12).
         val allyPoints = if (s.mode == RaceMode.TEAM_BATTLE) correct * 3 else 0
-        val finalState = s.copy(finished = true)
+        val finalState = s.copy(finished = true, waitingForOpponent = false)
         _state.value = finalState
         _result.value = RaceResult(
             mode = s.mode,
@@ -600,6 +735,7 @@ class RaceViewModel(
             stars = stars,
             campaignLevel = s.campaignLevel,
             allyPoints = allyPoints,
+            note = resultNote,
         )
         viewModelScope.launch {
             try {
@@ -696,6 +832,7 @@ class RaceViewModel(
         botJob?.cancel()
         feedbackJob?.cancel()
         pollJob?.cancel()
+        waitJob?.cancel()
         super.onCleared()
     }
 }

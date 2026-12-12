@@ -65,9 +65,11 @@ class MainActivity : ComponentActivity() {
         // friend room; sibaqalmaalumat://auth-callback finishes Google sign-in.
         val deepLinkUri = intent?.data
         var initialJoinCode: String? = null
+        var initialGhostData: String? = null
         if (deepLinkUri != null) {
             when (deepLinkUri.host) {
                 "room" -> initialJoinCode = deepLinkUri.getQueryParameter("code")
+                "ghost" -> initialGhostData = deepLinkUri.getQueryParameter("d")
                 "auth-callback" -> container.scope.launch {
                     container.auth.handleAuthCallback(deepLinkUri.toString())
                 }
@@ -86,6 +88,7 @@ class MainActivity : ComponentActivity() {
                 SibaqNavGraph(
                     container = container,
                     initialJoinCode = initialJoinCode,
+                    initialGhostData = initialGhostData,
                     onRequestNotificationPermission = {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)

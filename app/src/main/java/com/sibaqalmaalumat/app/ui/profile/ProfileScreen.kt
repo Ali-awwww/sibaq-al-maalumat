@@ -124,6 +124,7 @@ fun ProfileScreen(
                     .background(SibaqColors.Emerald),
             )
         }
+        Spacer(modifier = Modifier.height(4.dp))
         Text("$inLevel من 250 نقطة خبرة", style = MaterialTheme.typography.labelMedium)
 
         Spacer(modifier = Modifier.height(14.dp))

@@ -99,6 +99,26 @@ class BankValidationTest {
     }
 
     @Test
+    fun `order questions resolve an english correct order from english options`() {
+        // v1.0.2: ORDER in English showed Arabic options. Every ORDER
+        // question in the bank has parallel English options, so each must
+        // resolve an English correct-order sequence made of those options.
+        val all = BankLoader.parseAsset(context.assets.open("questions.json").bufferedReader().readText()) +
+            BankLoader.parseAsset(context.assets.open("hifz_questions.json").bufferedReader().readText())
+        val orders = all.filter { it.type == "ORDER" }.map { BankLoader.toDomain(it) }
+        assertTrue("expected order questions in the bank", orders.isNotEmpty())
+        val bad = orders.filter { q ->
+            q.enOptions == null || q.enCorrectOrder == null ||
+                q.enCorrectOrder.size != q.enOptions.size ||
+                q.enCorrectOrder.any { it !in q.enOptions }
+        }
+        assertTrue(
+            "order questions without an English correct order: ${bad.map { it.id }}",
+            bad.isEmpty(),
+        )
+    }
+
+    @Test
     fun `hifz bank covers all four types with five each`() {
         val hifz = BankLoader.parseAsset(context.assets.open("hifz_questions.json").bufferedReader().readText())
         val counts = hifz.groupingBy { it.hifzType }.eachCount()

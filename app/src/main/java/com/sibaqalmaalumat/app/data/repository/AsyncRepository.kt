@@ -218,9 +218,12 @@ class AsyncRepository(
         return "دورك في سباق المعلومات! الغرفة $roomCode بانتظارك يا $opponentName — العب جولتك قبل انتهاء الـ 48 ساعة."
     }
 
-    /** Ghost link for a finished round (SPEC §4.11). */
-    fun ghostLink(matchId: String, playerName: String, questionIds: List<Int>, chosen: List<Int?>): String =
-        GhostLink.encode(GhostLink.Payload(matchId, playerName, questionIds, chosen))
+    /**
+     * Ghost link for a finished round (SPEC §4.11). Carries only the total
+     * score (v2) — no chosen options, no per-question correctness.
+     */
+    fun ghostLink(matchId: String, playerName: String, questionIds: List<Int>, ghostScore: Int): String =
+        GhostLink.encode(GhostLink.Payload(matchId, playerName, questionIds, ghostScore))
 
     private suspend fun cacheRoom(room: Room, matchId: String?, myScore: Int, mySubmitted: Boolean) {
         runCatching {

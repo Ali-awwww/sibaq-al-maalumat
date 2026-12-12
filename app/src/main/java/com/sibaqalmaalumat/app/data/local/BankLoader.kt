@@ -61,6 +61,13 @@ object BankLoader {
         // ever renders a bare number in place of an answer.
         val correctOrder = e.correctOrderJson?.let { resolveOrder(it, options) }
         val enOptions = e.enOptionsJson?.let { jsonStrings(it) }
+        // English ORDER: the same correctOrder indices point into the
+        // parallel English options, so the English sequence is exact.
+        val enCorrectOrder = if (enOptions != null && e.correctOrderJson != null) {
+            resolveOrder(e.correctOrderJson, enOptions, options)
+        } else {
+            null
+        }
         return Question(
             id = e.id,
             category = e.category,
@@ -77,6 +84,7 @@ object BankLoader {
             enExplanation = e.enExplanation,
             hifzType = HifzType.fromId(e.hifzType),
             isRamadan = e.isRamadan,
+            enCorrectOrder = enCorrectOrder,
         )
     }
 
@@ -85,14 +93,23 @@ object BankLoader {
      * [options], string entries are already option texts (kept as-is).
      * Out-of-range indices are dropped rather than rendered as numbers.
      */
-    private fun resolveOrder(json: String, options: List<String>): List<String> {
+    private fun resolveOrder(
+        json: String,
+        options: List<String>,
+        sourceOptions: List<String> = options,
+    ): List<String> {
         val array = JSONArray(json)
         val out = ArrayList<String>(array.length())
         for (i in 0 until array.length()) {
             val raw = array.get(i)
             when (raw) {
                 is Number -> options.getOrNull(raw.toInt())?.let { out.add(it) }
-                is String -> out.add(raw)
+                // String entries are option texts in [sourceOptions]; map
+                // them to the parallel text in [options] (same index).
+                is String -> {
+                    val index = sourceOptions.indexOf(raw)
+                    if (index >= 0) options.getOrNull(index)?.let { out.add(it) } else out.add(raw)
+                }
                 else -> { /* ignore */ }
             }
         }

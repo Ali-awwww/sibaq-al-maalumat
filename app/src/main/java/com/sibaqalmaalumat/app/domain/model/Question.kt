@@ -66,6 +66,8 @@ data class Question(
     val enExplanation: String?,
     val hifzType: HifzType?,
     val isRamadan: Boolean = false,
+    /** The correct order in English (parallel to [enOptions]); null when untranslated. */
+    val enCorrectOrder: List<String>? = null,
 ) {
     /** True when this question has an English translation. */
     val hasEnglish: Boolean get() = enQuestion != null
@@ -77,6 +79,14 @@ data class Question(
     /** The display options in the requested language. */
     fun displayOptions(english: Boolean): List<String> =
         if (english && enOptions != null) enOptions else options
+
+    /** The correct ORDER sequence in the requested language (Arabic fallback). */
+    fun displayCorrectOrder(english: Boolean): List<String> =
+        if (english && enCorrectOrder != null) enCorrectOrder else correctOrder ?: emptyList()
+
+    /** True when [picked] is the correct ORDER sequence in either language. */
+    fun isCorrectOrder(picked: List<String>): Boolean =
+        picked.isNotEmpty() && (picked == correctOrder || picked == enCorrectOrder)
 
     /** The display explanation in the requested language. */
     fun displayExplanation(english: Boolean): String =

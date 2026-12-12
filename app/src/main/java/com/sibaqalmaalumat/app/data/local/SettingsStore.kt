@@ -56,6 +56,8 @@ class SettingsStore(private val context: Context) {
         val STREAK_DAYS = intPreferencesKey("streak_days")
         val LAST_GIFT_DATE = stringPreferencesKey("last_gift_date")
         val BANK_SEEDED = booleanPreferencesKey("bank_seeded")
+        const val SEEN_QUESTION_IDS = "seen_question_ids"
+        const val RECENT_QUESTION_IDS = "recent_question_ids"
     }
 
     val language: Flow<String> = context.dataStore.data.map { it[LANGUAGE] ?: "ar" }
@@ -156,4 +158,22 @@ class SettingsStore(private val context: Context) {
     suspend fun getRoomLastCreatedAt(): Long? = context.dataStore.data.first()[ROOM_LAST_CREATED_AT]
     suspend fun isBankSeeded(): Boolean = context.dataStore.data.first()[BANK_SEEDED] ?: false
     suspend fun getUnlockedLevel(): Int = context.dataStore.data.first()[UNLOCKED_LEVEL] ?: 1
+
+    // ---- Seen questions (v1.0.2): near-repeat prevention + new counter ----
+
+    suspend fun getSeenQuestionIds(): List<Int> =
+        com.sibaqalmaalumat.app.domain.usecase.SeenQuestionsRules.decode(getString(SEEN_QUESTION_IDS))
+
+    suspend fun getRecentQuestionIds(): List<Int> =
+        com.sibaqalmaalumat.app.domain.usecase.SeenQuestionsRules.decode(getString(RECENT_QUESTION_IDS))
+
+    suspend fun recordSeenQuestions(answeredIds: List<Int>) {
+        if (answeredIds.isEmpty()) return
+        val rules = com.sibaqalmaalumat.app.domain.usecase.SeenQuestionsRules
+        setString(SEEN_QUESTION_IDS, rules.encode(rules.mergeSeen(getSeenQuestionIds(), answeredIds)))
+        setString(
+            RECENT_QUESTION_IDS,
+            rules.encode(rules.mergeRecent(getRecentQuestionIds(), answeredIds)),
+        )
+    }
 }

@@ -125,7 +125,7 @@ class ScreenshotTest {
         applyFontScale(1.3f)
         val (db, profiles, _) = seededContainer()
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val vm = HomeViewModel(profiles, SettingsStore(context))
+        val vm = HomeViewModel(profiles, SettingsStore(context), db = db)
         composeRule.setContent {
             ScreenTheme(theme = "dark") {
                 HomeScreen(
@@ -140,6 +140,8 @@ class ScreenshotTest {
                 )
             }
         }
+        composeRule.waitForIdle()
+        pumpUntil { vm.ui.value.newQuestionsCount != null }
         composeRule.waitForIdle()
         auditAccessibility()
         capture("home_dark")
@@ -428,6 +430,7 @@ class ScreenshotTest {
         mode: RaceMode,
         theme: String,
         kidsMode: Boolean = false,
+        english: Boolean = false,
     ) {
         composeRule.setContent {
             ScreenTheme(theme = theme) {
@@ -438,7 +441,7 @@ class ScreenshotTest {
                     hifzType = null,
                     category = "",
                     kidsMode = kidsMode,
-                    english = false,
+                    english = english,
                     companionName = "سراج",
                     onFinish = {},
                     onQuit = {},
@@ -487,6 +490,75 @@ class ScreenshotTest {
         raceScreenContent(vm, RaceMode.ASYNC, "dark")
         auditAccessibility()
         capture("race_order_dark")
+    }
+
+    @Test fun shootRaceOrderEnglishDark() {
+        assumeScreenshotsEnabled()
+        applyFontScale(1.3f)
+        val (_, profiles, questions) = seededContainer()
+        val bank = runBlocking { questions.regularBank() }
+        val orderQuestions = bank.filter {
+            it.type == com.sibaqalmaalumat.app.domain.model.QuestionType.ORDER
+        }.take(10)
+        Assume.assumeTrue("bank has ORDER questions", orderQuestions.isNotEmpty())
+        val vm = RaceViewModel(questions, profiles, sounds(), haptics(), timersEnabled = false)
+        vm.startAsync(orderQuestions, 15)
+        pumpUntil { vm.state.value != null }
+        raceScreenContent(vm, RaceMode.ASYNC, "dark", english = true)
+        auditAccessibility()
+        capture("race_order_english_dark")
+    }
+
+    @Test fun shootLeagueDark() {
+        assumeScreenshotsEnabled()
+        applyFontScale(1.3f)
+        composeRule.setContent {
+            ScreenTheme(theme = "dark") {
+                com.sibaqalmaalumat.app.ui.league.WeeklyLeagueScreen(
+                    weeklyPoints = 180,
+                    tier = com.sibaqalmaalumat.app.domain.usecase.WeeklyLeague.Tier.BRONZE,
+                    recentOpponents = listOf("سارة" to 80, "يوسف" to 65),
+                    onBack = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        auditAccessibility()
+        capture("league_dark")
+    }
+
+    @Test fun shootRaceWaitingOpponentDark() {
+        assumeScreenshotsEnabled()
+        applyFontScale(1.3f)
+        val (_, profiles, questions) = seededContainer()
+        val bank = runBlocking { questions.regularBank().take(5) }
+        val vm = RaceViewModel(questions, profiles, sounds(), haptics(), timersEnabled = false)
+        val session = com.sibaqalmaalumat.app.domain.model.LiveSession(
+            matchId = "m1", roomId = "r1", roomCode = "ABC123",
+            mode = RaceMode.FRIEND_ROOM, isPlayer1 = true,
+            myUserId = "me", opponentUserId = "opp", opponentName = "سارة",
+            questionIds = bank.map { it.id }, questionCount = 2,
+            questionSeconds = 15, matchSeconds = null,
+        )
+        val link = object : com.sibaqalmaalumat.app.domain.model.LiveRaceLink {
+            override suspend fun pushScore(score: Int, questionIndex: Int) {}
+            override suspend fun pollOpponent(): Pair<Int, Int>? = 0 to 0
+            override suspend fun finish(
+                data: com.sibaqalmaalumat.app.domain.model.LiveFinishData,
+            ) {}
+        }
+        vm.startOnline(session, bank, link)
+        pumpUntil { vm.state.value != null }
+        // Answer both regular questions; the opponent has answered none, so
+        // the race must wait with a clear banner instead of declaring a win.
+        repeat(2) {
+            val q = vm.state.value!!.currentQuestion!!
+            vm.answer(q.correctIndex ?: 0)
+            vm.nextEarly()
+        }
+        pumpUntil { vm.state.value?.waitingForOpponent == true }
+        raceScreenContent(vm, RaceMode.FRIEND_ROOM, "dark")
+        capture("race_waiting_opponent_dark")
     }
 
     @Test fun shootResultWinLight() {

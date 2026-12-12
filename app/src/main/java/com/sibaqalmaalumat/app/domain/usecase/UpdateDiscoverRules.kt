@@ -8,7 +8,7 @@ package com.sibaqalmaalumat.app.domain.usecase
 object UpdateCheck {
 
     /** Current Android version (matches versionName in build.gradle.kts). */
-    const val CURRENT_VERSION = "1.0.1"
+    const val CURRENT_VERSION = "1.0.2"
 
     /** The showcase repo id for this app (repo-web/update-check.js). */
     const val REPO = "sibaq-al-maalumat"

@@ -89,6 +89,7 @@ fun SibaqNavGraph(
     onRequestNotificationPermission: () -> Unit = {},
     notificationPermissionGranted: Boolean = false,
     initialJoinCode: String? = null,
+    initialGhostData: String? = null,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -109,6 +110,20 @@ fun SibaqNavGraph(
             dailyRepository = container.daily,
             questRepository = container.quests,
             weeklyLeagueRepository = container.weeklyLeague,
+            // Question reports save locally at once (no account needed) and
+            // upload on a later launch when online (flushPendingReports).
+            reportQuestion = { questionId, reason ->
+                container.db.pendingReportDao().insert(
+                    com.sibaqalmaalumat.app.data.local.PendingReportEntity(
+                        questionId = questionId,
+                        reason = reason,
+                        createdAt = System.currentTimeMillis(),
+                    ),
+                )
+                true
+            },
+            loadRecentQuestionIds = { container.settings.getRecentQuestionIds() },
+            recordSeenQuestions = { ids -> container.settings.recordSeenQuestions(ids) },
         )
     }
     val tournamentVm = remember { TournamentViewModel() }
@@ -142,6 +157,16 @@ fun SibaqNavGraph(
     var pendingJoinCode by remember { mutableStateOf(initialJoinCode) }
     LaunchedEffect(pendingJoinCode) {
         if (pendingJoinCode != null) onlineSheet = "friend"
+    }
+    // Deep link sibaqalmaalumat://ghost?d=...: start a ghost race against
+    // the recorded score (v2 links carry no answers; v1 links still work).
+    LaunchedEffect(initialGhostData) {
+        val payload = com.sibaqalmaalumat.app.domain.usecase.GhostLink.decode(initialGhostData)
+        if (payload != null) {
+            asyncVm.playGhost(payload) {
+                navController.navigate(Route.Race.build(RaceMode.GHOST.id))
+            }
+        }
     }
 
     Scaffold(
@@ -230,14 +255,18 @@ fun SibaqNavGraph(
                     val category = entry.arguments?.getString("category") ?: ""
                     val opponentId = entry.arguments?.getString("opponent") ?: ""
                     val opponent = Bot.entries.firstOrNull { it.name.lowercase() == opponentId } ?: Bot.SIRAJ
+                    // Language + kids mode come from Settings (they were
+                    // hardcoded off, so English questions never showed).
+                    val language by container.settings.language.collectAsState(initial = "ar")
+                    val kidsMode by container.settings.kidsMode.collectAsState(initial = false)
                     RaceScreen(
                         viewModel = raceVm,
                         mode = mode,
                         level = level,
                         hifzType = hifzType,
                         category = category,
-                        kidsMode = false,
-                        english = false,
+                        kidsMode = kidsMode,
+                        english = language == "en",
                         companionName = "سراج",
                         onFinish = { navController.navigate(Route.Result.path) },
                         onQuit = { navController.popBackStack() },
@@ -292,9 +321,12 @@ fun SibaqNavGraph(
                             }
                         }
                         val isTournament = result.mode == RaceMode.TOURNAMENT
+                        val resultLanguage by container.settings.language
+                            .collectAsState(initial = "ar")
                         ResultScreen(
                             result = result,
                             companionName = "سراج",
+                            english = resultLanguage == "en",
                             onRematch = {
                                 val raceRoute = when (result.mode) {
                                     RaceMode.CAMPAIGN -> Route.Race.build(
@@ -348,6 +380,34 @@ fun SibaqNavGraph(
                                     else -> null
                                 }
                             } else null,
+                            onShareGhost = if (result.mode == RaceMode.ASYNC) {
+                                {
+                                    scope.launch {
+                                        val profile = container.profiles.get()
+                                        val link = asyncVm.ghostLink(result, profile.name)
+                                        val send = android.content.Intent(
+                                            android.content.Intent.ACTION_SEND,
+                                        ).apply {
+                                            type = "text/plain"
+                                            putExtra(
+                                                android.content.Intent.EXTRA_TEXT,
+                                                "تحدَّ نتيجتي في سباق المعلومات: $link",
+                                            )
+                                        }
+                                        runCatching {
+                                            navContext.startActivity(
+                                                android.content.Intent.createChooser(
+                                                    send, "شارك رابط الشبح",
+                                                ),
+                                            )
+                                        }.onFailure {
+                                            showMessage("تعذرت المشاركة — حاول مجدداً")
+                                        }
+                                    }
+                                }
+                            } else {
+                                null
+                            },
                             onShare = {
                                 // Share result as PNG (slice 9, SPEC §4.15):
                                 // render the card off-screen, then ACTION_SEND.

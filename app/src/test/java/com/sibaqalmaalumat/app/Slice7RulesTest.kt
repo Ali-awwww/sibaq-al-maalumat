@@ -77,8 +77,7 @@ class Slice7RulesTest {
             matchId = "m1",
             playerName = "أحمد",
             questionIds = listOf(11, 22, 33),
-            chosen = listOf(0, -1, 2),
-            correct = listOf(true, false, true),
+            ghostScore = 20,
         )
         val link = GhostLink.encode(payload)
         assertTrue(link.startsWith("sibaqalmaalumat://ghost?d="))

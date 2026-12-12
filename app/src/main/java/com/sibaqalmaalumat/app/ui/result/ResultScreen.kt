@@ -46,10 +46,14 @@ fun ResultScreen(
     onNextLevel: (() -> Unit)? = null,
     onCampaignMap: (() -> Unit)? = null,
     onShare: () -> Unit = {},
+    /** Async result: share a ghost-challenge link (score only, no answers). */
+    onShareGhost: (() -> Unit)? = null,
     /** Tournament: next round button (SPEC §4.7). */
     onNextRound: (() -> Unit)? = null,
     /** Tournament end note, e.g. champion title line. */
     endNote: String? = null,
+    /** Review answers in the player's language. */
+    english: Boolean = false,
 ) {
     var showReview by remember { mutableStateOf(false) }
     Column(
@@ -89,6 +93,15 @@ fun ResultScreen(
             style = MaterialTheme.typography.bodyMedium,
             color = SibaqColors.Gold,
         )
+        if (result.note != null) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                result.note,
+                style = MaterialTheme.typography.bodyMedium,
+                color = SibaqColors.Gold,
+                textAlign = TextAlign.Center,
+            )
+        }
         if (endNote != null) {
             Spacer(modifier = Modifier.height(8.dp))
             Text(
@@ -131,6 +144,13 @@ fun ResultScreen(
                         style = MaterialTheme.typography.headlineMedium,
                     )
                 }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "نقاطك: إجابة صحيحة قبل الخصم 10 نقاط، وبعده 5، وقدرة المضاعفة تجعلها الضعف.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -167,6 +187,15 @@ fun ResultScreen(
             modifier = Modifier.fillMaxWidth().height(52.dp),
         ) {
             Text("شارك النتيجة", style = MaterialTheme.typography.labelLarge)
+        }
+        if (onShareGhost != null) {
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onShareGhost,
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+            ) {
+                Text("👻 تحدَّ صديقاً برابط الشبح", style = MaterialTheme.typography.labelLarge)
+            }
         }
         if (onNextRound != null) {
             Spacer(modifier = Modifier.height(10.dp))
@@ -216,12 +245,13 @@ fun ResultScreen(
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         Text(
-                            text = "${index + 1}. ${record.question.questionText}",
+                            text = "${index + 1}. ${record.question.displayQuestion(english)}",
                             style = MaterialTheme.typography.titleMedium,
                         )
                         val chosen = when {
                             record.chosenIndex != null && record.chosenIndex >= 0 ->
-                                record.question.options.getOrNull(record.chosenIndex) ?: "—"
+                                record.question.displayOptions(english)
+                                    .getOrNull(record.chosenIndex) ?: "—"
                             record.chosenOrder != null -> record.chosenOrder.joinToString(" ← ")
                             else -> "انتهى الوقت"
                         }
@@ -232,12 +262,16 @@ fun ResultScreen(
                         if (!record.correct) {
                             val correctText = when (record.question.type) {
                                 com.sibaqalmaalumat.app.domain.model.QuestionType.ORDER ->
-                                    (record.question.correctOrder ?: emptyList()).joinToString(" ← ")
-                                else -> record.question.options.getOrNull(record.question.correctIndex ?: -1) ?: ""
+                                    record.question.displayCorrectOrder(english).joinToString(" ← ")
+                                else -> record.question.displayOptions(english)
+                                    .getOrNull(record.question.correctIndex ?: -1) ?: ""
                             }
                             Text("الصحيحة: $correctText", style = MaterialTheme.typography.bodyMedium)
                         }
-                        Text(record.question.explanation, style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            record.question.displayExplanation(english),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
                         Text(
                             "المصدر: ${record.question.source}",
                             style = MaterialTheme.typography.labelSmall,

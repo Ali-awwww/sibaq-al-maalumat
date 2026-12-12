@@ -65,6 +65,8 @@ data class RaceResult(
     val campaignLevel: Int = 0,
     /** Team-battle ally points: +3 per correct answer (SPEC §4.12). */
     val allyPoints: Int = 0,
+    /** Plain-language note when the result needs one (e.g. opponent wait expired). */
+    val note: String? = null,
 ) {
     val accuracy: Double get() = if (total == 0) 0.0 else correct.toDouble() / total
     /** A draw in a live race (equal scores after tiebreaks, SPEC §4.1). */
@@ -117,6 +119,8 @@ data class RaceState(
     val tiebreakActive: Boolean = false,
     /** Regular question count (online races append 3 spare tiebreak questions). */
     val regularQuestionCount: Int = 0,
+    /** Live race: I finished, waiting for the opponent's last answer. */
+    val waitingForOpponent: Boolean = false,
 ) {
     val currentQuestion: Question? get() = questions.getOrNull(questionIndex)
     /** Regular questions (excluding spare tiebreak questions). */

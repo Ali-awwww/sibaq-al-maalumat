@@ -226,10 +226,18 @@ fun HomeScreen(
                 Column {
                     Text("🔥 سلسلة الأيام: ${ui.streakDays}", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        text = "● ".repeat(7).trim(),
+                        text = "●".repeat(ui.streakDays.coerceIn(0, 7)) +
+                            "○".repeat(7 - ui.streakDays.coerceIn(0, 7)),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = SibaqColors.Gold,
                     )
+                    if (ui.newQuestionsCount != null) {
+                        Text(
+                            text = "أسئلة جديدة لك: ${ui.newQuestionsCount}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 if (ui.giftAvailable && !giftClaimed) {
                     Text(
@@ -493,6 +501,7 @@ private fun ProfileMiniCard(profile: Profile, onClick: () -> Unit) {
                             .background(SibaqColors.Emerald),
                     )
                 }
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     "$inLevel من 250 نقطة خبرة",
                     style = MaterialTheme.typography.labelSmall,
