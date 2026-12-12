@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.sibaqalmaalumat.app.domain.model.Question
 import com.sibaqalmaalumat.app.ui.theme.SibaqColors
+import kotlinx.coroutines.launch
 
 /**
  * Teacher mode (SPEC §3.6): two role tabs — «لوحة المعلم» / «انضمام طالب».
@@ -54,6 +55,10 @@ fun TeacherScreen(
     val currentQuestion by viewModel.currentQuestion.collectAsState()
     val answers by viewModel.answers.collectAsState()
     val mySessions by viewModel.mySessions.collectAsState()
+    val finished by viewModel.finished.collectAsState()
+    val report by viewModel.report.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     var tab by remember { mutableStateOf(0) } // 0 = host, 1 = student
     var search by remember { mutableStateOf("") }
     var category by remember { mutableStateOf<String?>(null) }
@@ -123,7 +128,44 @@ fun TeacherScreen(
             Text("رمز الجلسة: $code", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black))
             Text(status, style = MaterialTheme.typography.bodyMedium, color = SibaqColors.Gold)
             Spacer(modifier = Modifier.height(12.dp))
-            if (isHost) {
+            if (isHost && finished) {
+                // Session report (v1.0.3): per-student scores + per-question
+                // correct rates, shareable as text or image.
+                com.sibaqalmaalumat.app.ui.share.TeacherReportCard(
+                    report = report,
+                    questionText = { qid -> bank.firstOrNull { it.id == qid }?.questionText },
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Button(
+                    onClick = {
+                        com.sibaqalmaalumat.app.ui.share.shareText(
+                            context,
+                            com.sibaqalmaalumat.app.domain.usecase.TeacherReportRules.toText(report) { qid ->
+                                bank.firstOrNull { it.id == qid }?.questionText
+                            },
+                            "شارك تقرير الجلسة",
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+                ) {
+                    Text("شارك التقرير كنص", style = MaterialTheme.typography.labelLarge)
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            val bmp = com.sibaqalmaalumat.app.ui.share.renderTeacherReportImage(
+                                context, report,
+                            ) { qid -> bank.firstOrNull { it.id == qid }?.questionText }
+                            com.sibaqalmaalumat.app.ui.share.shareBitmap(context, bmp)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                ) {
+                    Text("شارك التقرير كصورة", style = MaterialTheme.typography.labelLarge)
+                }
+            } else if (isHost) {
                 // Question picker: search + category filter.
                 OutlinedTextField(
                     value = search,

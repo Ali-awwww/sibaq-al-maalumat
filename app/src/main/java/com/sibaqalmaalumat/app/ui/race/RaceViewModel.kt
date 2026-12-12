@@ -476,9 +476,13 @@ class RaceViewModel(
         botJob?.cancel()
         val beforeBot = !s.botAnsweredCurrent
         val doubled = s.doubledNext
-        val points = Scoring.pointsForAnswer(correct, beforeBot, doubled)
         val answerTime = nowMs() - s.questionStartedAtMs
-        val record = AnswerRecord(q, chosenIndex, chosenOrder, correct, points, answerTime, beforeBot)
+        // Anti-cheat (v1.0.3): online correct answers faster than readable
+        // lose only the speed bonus; offline is never flagged.
+        val tooFast = com.sibaqalmaalumat.app.domain.usecase.AntiCheatRules
+            .isTooFast(s.mode, correct, answerTime)
+        val points = Scoring.pointsForAnswer(correct, beforeBot && !tooFast, doubled)
+        val record = AnswerRecord(q, chosenIndex, chosenOrder, correct, points, answerTime, beforeBot, tooFast)
         val newStreak = if (correct) s.streak + 1 else 0
         if (correct) sounds.correct() else sounds.wrong()
         if (correct) haptics.correct() else haptics.wrong()

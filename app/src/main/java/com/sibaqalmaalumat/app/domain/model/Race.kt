@@ -45,6 +45,8 @@ data class AnswerRecord(
     val answerTimeMs: Long,
     /** True when the player answered before the bot. */
     val beforeBot: Boolean,
+    /** Online anti-cheat: correct but faster than readable (v1.0.3). */
+    val tooFast: Boolean = false,
 )
 
 /** Final result of a finished race (SPEC §3.3). */

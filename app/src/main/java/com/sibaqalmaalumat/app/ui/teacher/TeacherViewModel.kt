@@ -54,6 +54,27 @@ class TeacherViewModel(
     private val _mySessions = MutableStateFlow<List<TeacherSessionEntity>>(emptyList())
     val mySessions: StateFlow<List<TeacherSessionEntity>> = _mySessions.asStateFlow()
 
+    private val _finished = MutableStateFlow(false)
+    val finished: StateFlow<Boolean> = _finished.asStateFlow()
+
+    /** Session report (v1.0.3), rebuilt whenever answers change. */
+    val report: StateFlow<com.sibaqalmaalumat.app.domain.usecase.TeacherReportRules.Report> =
+        kotlinx.coroutines.flow.MutableStateFlow(
+            com.sibaqalmaalumat.app.domain.usecase.TeacherReportRules.Report(emptyList(), emptyList())
+        ).also { flow ->
+            viewModelScope.launch {
+                _answers.collect { list ->
+                    flow.value = com.sibaqalmaalumat.app.domain.usecase.TeacherReportRules.build(
+                        list.map {
+                            com.sibaqalmaalumat.app.domain.usecase.TeacherReportRules.Answer(
+                                it.name, it.questionId, it.correct,
+                            )
+                        }
+                    )
+                }
+            }
+        }
+
     private var pollJob: Job? = null
     private var studentName: String = ""
 
@@ -121,7 +142,8 @@ class TeacherViewModel(
         viewModelScope.launch {
             teacher.finishSession(code)
             pollJob?.cancel()
-            _status.value = "انتهت الجلسة"
+            _finished.value = true
+            _status.value = "انتهت الجلسة — هذا تقريرها"
             loadMySessions()
         }
     }
@@ -137,7 +159,9 @@ class TeacherViewModel(
                 }
                 _session.value = s
                 if (s.status != "active") {
-                    _status.value = "انتهت الجلسة"
+                    _answers.value = parseAnswers(s.answersJson)
+                    _finished.value = true
+                    _status.value = "انتهت الجلسة — هذا تقريرها"
                     break
                 }
                 _answers.value = parseAnswers(s.answersJson)

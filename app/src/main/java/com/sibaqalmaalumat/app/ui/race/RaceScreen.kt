@@ -251,6 +251,14 @@ fun RaceScreen(
                         text = if (lastAnswer.correct) "✓ إجابة صحيحة! كسبت ${lastAnswer.points} نقاط" else "✗ الإجابة الصحيحة: ${correctAnswerText(question, english)}",
                         style = MaterialTheme.typography.titleMedium,
                     )
+                    if (lastAnswer.tooFast) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = com.sibaqalmaalumat.app.domain.usecase.AntiCheatRules.FLAGGED_LABEL_AR,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SibaqColors.Gold,
+                        )
+                    }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = question.displayExplanation(english),

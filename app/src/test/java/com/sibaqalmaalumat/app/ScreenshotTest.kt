@@ -774,6 +774,32 @@ class ScreenshotTest {
         capture("teacher_student_dark")
     }
 
+
+    @Test fun shootTeacherReportDark() {
+        assumeScreenshotsEnabled()
+        applyFontScale(1.3f)
+        val report = com.sibaqalmaalumat.app.domain.usecase.TeacherReportRules.build(
+            listOf(
+                com.sibaqalmaalumat.app.domain.usecase.TeacherReportRules.Answer("سارة", 1, true),
+                com.sibaqalmaalumat.app.domain.usecase.TeacherReportRules.Answer("سارة", 2, false),
+                com.sibaqalmaalumat.app.domain.usecase.TeacherReportRules.Answer("عمر", 1, true),
+                com.sibaqalmaalumat.app.domain.usecase.TeacherReportRules.Answer("عمر", 2, true),
+                com.sibaqalmaalumat.app.domain.usecase.TeacherReportRules.Answer("ليان", 1, false),
+            )
+        )
+        composeRule.setContent {
+            ScreenTheme(theme = "dark") {
+                com.sibaqalmaalumat.app.ui.share.TeacherReportCard(
+                    report = report,
+                    questionText = { qid -> if (qid == 1) "ما أول سورة نزلت؟" else "كم عدد أجزاء القرآن؟" },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        auditAccessibility()
+        capture("teacher_report_dark")
+    }
+
     @Test fun shootFriendSheetDark() {
         assumeScreenshotsEnabled()
         applyFontScale(1.3f)

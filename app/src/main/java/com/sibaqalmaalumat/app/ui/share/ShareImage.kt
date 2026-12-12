@@ -192,3 +192,91 @@ fun saveBitmapToGallery(context: Context, bitmap: Bitmap): Boolean {
         false
     }
 }
+
+/** Teacher session report card (v1.0.3), same emerald/white share style. */
+@Composable
+fun TeacherReportCard(
+    report: com.sibaqalmaalumat.app.domain.usecase.TeacherReportRules.Report,
+    questionText: (Int) -> String?,
+) {
+    Box(
+        modifier = Modifier.fillMaxWidth().background(SibaqColors.Emerald).padding(28.dp),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+                .background(Color.White).padding(24.dp),
+        ) {
+            Text(
+                "📋 تقرير جلسة المعلم",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
+                color = SibaqColors.Emerald,
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Text("نتائج الطلاب", style = MaterialTheme.typography.titleMedium, color = Color(0xFF1A1A1A))
+            if (report.students.isEmpty()) {
+                Text("لا إجابات في هذه الجلسة.", style = MaterialTheme.typography.bodyLarge, color = Color(0xFF1A1A1A))
+            } else {
+                report.students.forEachIndexed { i, s ->
+                    Text(
+                        "${i + 1}. ${s.name}: ${s.correct} من ${s.answered} (${s.percent}%)",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = Color(0xFF1A1A1A),
+                    )
+                }
+            }
+            if (report.questions.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Text("نسبة الإجابة الصحيحة لكل سؤال", style = MaterialTheme.typography.titleMedium, color = Color(0xFF1A1A1A))
+                report.questions.forEach { q ->
+                    val label = questionText(q.questionId)?.take(60) ?: "سؤال ${q.questionId}"
+                    Text(
+                        "• $label — ${q.correct} من ${q.answered} (${q.percent}%)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFF1A1A1A),
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                "🕌 سباق المعلومات",
+                style = MaterialTheme.typography.titleMedium,
+                color = SibaqColors.Emerald,
+            )
+        }
+    }
+}
+
+/** Render the teacher report card off-screen (same path as result image). */
+suspend fun renderTeacherReportImage(
+    context: Context,
+    report: com.sibaqalmaalumat.app.domain.usecase.TeacherReportRules.Report,
+    questionText: (Int) -> String?,
+): Bitmap = withContext(Dispatchers.Main) {
+    val widthPx = 822
+    val composeView = ComposeView(context)
+    composeView.setContent {
+        SibaqTheme(theme = "light") { TeacherReportCard(report, questionText) }
+    }
+    val widthSpec = View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY)
+    val heightSpec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+    composeView.measure(widthSpec, heightSpec)
+    val heightPx = composeView.measuredHeight.coerceAtLeast(1)
+    composeView.layout(0, 0, widthPx, heightPx)
+    val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+    composeView.draw(Canvas(bitmap))
+    bitmap
+}
+
+/** Share plain text via ACTION_SEND (teacher report text export). */
+fun shareText(context: Context, text: String, chooserTitle: String): Boolean {
+    return try {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        context.startActivity(Intent.createChooser(intent, chooserTitle))
+        true
+    } catch (_: Exception) {
+        false
+    }
+}
