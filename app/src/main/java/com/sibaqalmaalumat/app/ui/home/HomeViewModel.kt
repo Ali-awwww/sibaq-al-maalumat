@@ -153,6 +153,8 @@ class HomeViewModel(
         val today = LocalDate.now().toString()
         val version = settings.getUpdateLatestVersion() ?: return
         val url = settings.getUpdateLatestUrl() ?: return
+        // A URL stored before v1.0.5 was never validated — never show it.
+        if (!UpdateCheck.isTrustedApkUrl(url)) return
         if (!UpdateCheck.isUpdateAvailable(version, UpdateCheck.CURRENT_VERSION)) return
         if (settings.getUpdateDismissedDate() == "$today|$version") return
         _ui.value = _ui.value.copy(

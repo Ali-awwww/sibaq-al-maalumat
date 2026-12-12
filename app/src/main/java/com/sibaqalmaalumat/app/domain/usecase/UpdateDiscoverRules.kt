@@ -8,12 +8,43 @@ package com.sibaqalmaalumat.app.domain.usecase
 object UpdateCheck {
 
     /** Current Android version (matches versionName in build.gradle.kts). */
-    const val CURRENT_VERSION = "1.0.4"
+    const val CURRENT_VERSION = "1.0.5"
 
     /** The showcase repo id for this app (repo-web/update-check.js). */
     const val REPO = "sibaq-al-maalumat"
 
     const val API_URL = "https://apps-showcase.pages.dev/api/latest"
+
+    /**
+     * The ONLY place an update APK may come from (v1.0.5, Konan review):
+     * this repo's own GitHub release downloads over https. The apkUrl in
+     * the /api/latest response is untrusted input — a compromised or
+     * forged response must never point the user at a stranger's APK
+     * dressed as an update. Exact-prefix match, so look-alike hosts
+     * (github.com.evil.com), userinfo tricks (github.com@evil.com),
+     * plain http, and other repos all fail.
+     */
+    const val TRUSTED_APK_PREFIX =
+        "https://github.com/Ali-awwww/sibaq-al-maalumat/releases/download/"
+
+    /** True only for an .apk under [TRUSTED_APK_PREFIX] with a clean path. */
+    fun isTrustedApkUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val u = url.trim()
+        if (!u.startsWith(TRUSTED_APK_PREFIX)) return false
+        val rest = u.removePrefix(TRUSTED_APK_PREFIX)
+        // <tag>/<file>.apk — no query, fragment, backslash, whitespace,
+        // control chars, or dot segments that could wander out of the
+        // release-download path.
+        if (rest.isEmpty() || !rest.endsWith(".apk", ignoreCase = true)) return false
+        if (rest.any { it.isWhitespace() || it.isISOControl() || it == '\\' || it == '?' || it == '#' }) {
+            return false
+        }
+        val segments = rest.split('/')
+        if (segments.size < 2) return false
+        if (segments.any { it.isEmpty() || it == "." || it == ".." }) return false
+        return true
+    }
 
     /** Numeric comparison, part by part: 1.5.10 > 1.5.9 (never lexicographic). */
     fun compareVersions(a: String, b: String): Int {

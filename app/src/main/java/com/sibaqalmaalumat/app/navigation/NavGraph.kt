@@ -229,8 +229,14 @@ fun SibaqNavGraph(
                         onOpenTeacher = { navController.navigate(Route.Teacher.path) },
                         onOpenLeague = { navController.navigate(Route.League.path) },
                         onOpenUpdate = { url ->
-                            val customTabs = androidx.browser.customtabs.CustomTabsIntent.Builder().build()
-                            customTabs.launchUrl(navContext, android.net.Uri.parse(url))
+                            // Last gate before opening (v1.0.5): only this
+                            // repo's own GitHub release APKs may open.
+                            if (com.sibaqalmaalumat.app.domain.usecase.UpdateCheck
+                                    .isTrustedApkUrl(url)
+                            ) {
+                                val customTabs = androidx.browser.customtabs.CustomTabsIntent.Builder().build()
+                                customTabs.launchUrl(navContext, android.net.Uri.parse(url))
+                            }
                         },
                         onDismissUpdate = { vm.dismissUpdateToday() },
                         rejoinable = rejoinable,

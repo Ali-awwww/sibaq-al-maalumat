@@ -38,7 +38,9 @@ class UpdateChecker(private val transport: HttpTransport) {
             val item = items.firstOrNull { it.optString("repo") == UpdateCheck.REPO } ?: return null
             val tag = item.optString("tag", "").trim()
             val apkUrl = item.optString("apkUrl", "").trim()
-            if (tag.isEmpty() || apkUrl.isEmpty()) return null
+            // Untrusted input: only this repo's own GitHub release APKs
+            // may ever be offered as an update (v1.0.5, Konan review).
+            if (tag.isEmpty() || !UpdateCheck.isTrustedApkUrl(apkUrl)) return null
             LatestInfo(
                 version = tag.removePrefix("v").removePrefix("V"),
                 apkUrl = apkUrl,
