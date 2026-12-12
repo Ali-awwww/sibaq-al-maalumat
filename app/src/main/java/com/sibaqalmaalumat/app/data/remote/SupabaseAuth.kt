@@ -2,6 +2,9 @@ package com.sibaqalmaalumat.app.data.remote
 
 import com.sibaqalmaalumat.app.data.local.SettingsStore
 import org.json.JSONObject
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.security.SecureRandom
 
 /** A Supabase Auth session (GoTrue). */
 data class AuthSession(
@@ -22,8 +25,8 @@ data class AuthSession(
  * - refresh: `POST /auth/v1/token?grant_type=refresh_token`.
  * - Google OAuth: authorize URL + callback parsing (hidden behind
  *   [SupabaseConfig.GOOGLE_SIGN_IN_ENABLED] until Ali decides).
- * The session is persisted in DataStore (same tier as the web app's
- * localStorage); no password or service key is ever stored.
+ * The session is persisted encrypted (Keystore AES-GCM, separate
+ * backup-excluded store since v1.0.4); no password or service key stored.
  */
 class SupabaseAuth(
     private val transport: HttpTransport,
@@ -117,15 +120,76 @@ class SupabaseAuth(
         return true
     }
 
-    /** Handle an OAuth redirect (sibaqalmaalumat://auth-callback#access_token=…). */
+        /**
+     * Begin an app-initiated OAuth flow (v1.0.4): generate a one-time
+     * nonce, store only its SHA-256 with the start time, and return the
+     * authorize URL carrying the nonce as `state` in the callback. A
+     * callback that does not answer a pending, fresh flow is rejected,
+     * so a forged sibaqalmaalumat://auth-callback link cannot inject a
+     * session.
+     */
+    suspend fun beginOAuthFlow(provider: String = "google"): String {
+        val nonceBytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val nonce = nonceBytes.joinToString("") { "%02x".format(it) }
+        settings.setPendingOAuth(sha256Hex(nonce), nowMs())
+        return authorizeUrl(provider, nonce)
+    }
+
+    /**
+     * Handle an OAuth redirect. Accepted ONLY when all hold:
+     * 1. a pending flow started by [beginOAuthFlow] exists and is fresh
+     *    (<= [PENDING_OAUTH_TTL_MS]); it is consumed either way;
+     * 2. the callback `state` matches the stored nonce hash;
+     * 3. `GET /auth/v1/user` with the access token succeeds and returns
+     *    the user the session belongs to (id stored from the server,
+     *    never trusted from the link; JWT `sub` must match when present).
+     */
     suspend fun handleAuthCallback(uri: String): Boolean {
-        val session = parseAuthCallback(uri) ?: return false
-        saveSession(session)
+        val pending = settings.getPendingOAuth()
+        settings.clearPendingOAuth() // one-time: consumed on any callback
+        if (pending == null) return false
+        val (nonceHash, startedAt) = pending
+        if (nowMs() - startedAt !in 0..PENDING_OAUTH_TTL_MS) return false
+        val state = callbackState(uri) ?: return false
+        if (!MessageDigest.isEqual(
+                sha256Hex(state).toByteArray(Charsets.UTF_8),
+                nonceHash.toByteArray(Charsets.UTF_8),
+            )
+        ) return false
+        val parsed = parseAuthCallback(uri) ?: return false
+        if (parsed.accessToken.isBlank() || parsed.refreshToken.isBlank()) return false
+        val user = fetchUser(parsed.accessToken) ?: return false
+        val (userId, isAnonymous) = user
+        val subject = jwtSubject(parsed.accessToken)
+        if (subject != null && subject != userId) return false
+        saveSession(parsed.copy(userId = userId, isAnonymous = isAnonymous))
         return true
+    }
+
+    /** Validate an access token against GoTrue; returns (id, isAnonymous). */
+    private fun fetchUser(accessToken: String): Pair<String, Boolean>? {
+        val response = transport.request(
+            method = "GET",
+            url = "${SupabaseConfig.URL}/auth/v1/user",
+            headers = mapOf(
+                "apikey" to SupabaseConfig.ANON_KEY,
+                "Authorization" to "Bearer $accessToken",
+            ),
+            body = null,
+        )
+        if (response.status !in 200..299) return null
+        return try {
+            val json = JSONObject(response.body)
+            val id = json.getString("id")
+            if (id.isBlank()) null else id to json.optBoolean("is_anonymous", false)
+        } catch (_: Exception) {
+            null
+        }
     }
 
     suspend fun signOut() {
         cached = null
+        settings.clearPendingOAuth()
         settings.clearSupabaseSession()
     }
 
@@ -167,12 +231,52 @@ class SupabaseAuth(
     }
 
     companion object {
-        /** Google OAuth authorize URL (SPEC §5.3). */
-        fun authorizeUrl(provider: String = "google"): String =
-            "${SupabaseConfig.URL}/auth/v1/authorize?provider=$provider" +
-                "&redirect_to=${SupabaseConfig.AUTH_CALLBACK}"
+        /** Pending OAuth flow lifetime: 10 minutes. */
+        const val PENDING_OAUTH_TTL_MS = 10 * 60 * 1000L
 
-        /**
+        /** Google OAuth authorize URL (SPEC 5.3), bound to [state]. */
+        fun authorizeUrl(provider: String = "google", state: String? = null): String {
+            val callback = if (state.isNullOrBlank()) {
+                SupabaseConfig.AUTH_CALLBACK
+            } else {
+                "${SupabaseConfig.AUTH_CALLBACK}?state=$state"
+            }
+            return "${SupabaseConfig.URL}/auth/v1/authorize?provider=$provider" +
+                "&redirect_to=${URLEncoder.encode(callback, "UTF-8")}"
+        }
+
+        /** The `state` carried by a callback (query or fragment), if any. */
+        fun callbackState(uri: String): String? {
+            val query = uri.substringAfter("?", "").substringBefore("#")
+            val fragment = uri.substringAfter("#", "")
+            for (part in listOf(query, fragment)) {
+                for (pair in part.split("&")) {
+                    val kv = pair.split("=", limit = 2)
+                    if (kv.size == 2 && kv[0] == "state" && kv[1].isNotBlank()) return kv[1]
+                }
+            }
+            return null
+        }
+
+        fun sha256Hex(value: String): String =
+            MessageDigest.getInstance("SHA-256")
+                .digest(value.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+
+        /** JWT `sub` claim without trusting it (cross-check only). */
+        fun jwtSubject(accessToken: String): String? = try {
+            val payload = accessToken.split(".").getOrNull(1) ?: return null
+            val padded = payload + "=".repeat((4 - payload.length % 4) % 4)
+            val json = String(
+                android.util.Base64.decode(padded, android.util.Base64.URL_SAFE),
+                Charsets.UTF_8,
+            )
+            JSONObject(json).optString("sub").ifBlank { null }
+        } catch (_: Exception) {
+            null
+        }
+
+/**
          * Parse the OAuth callback (`sibaqalmaalumat://auth-callback#access_token=…`).
          * Tokens arrive in the URL fragment (implicit flow). Returns null
          * when no access token is present.

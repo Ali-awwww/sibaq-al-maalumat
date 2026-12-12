@@ -2,6 +2,8 @@ package com.sibaqalmaalumat.app
 
 import androidx.test.core.app.ApplicationProvider
 import com.sibaqalmaalumat.app.data.local.SettingsStore
+import com.sibaqalmaalumat.app.data.local.TokenCipher
+import android.util.Base64
 import com.sibaqalmaalumat.app.data.remote.HttpResponse
 import com.sibaqalmaalumat.app.data.remote.HttpTransport
 import com.sibaqalmaalumat.app.data.remote.SupabaseAuth
@@ -85,8 +87,24 @@ class Slice6ClientTest {
         }
     }
 
+    /** Robolectric has no AndroidKeyStore; same prefix contract as prod. */
+    private class FakeCipher : TokenCipher {
+        override fun encrypt(plaintext: String): String =
+            TokenCipher.PREFIX + Base64.encodeToString(
+                plaintext.reversed().toByteArray(Charsets.UTF_8), Base64.NO_WRAP,
+            )
+        override fun decrypt(stored: String): String? =
+            if (!isEncrypted(stored)) null else String(
+                Base64.decode(stored.removePrefix(TokenCipher.PREFIX), Base64.NO_WRAP),
+                Charsets.UTF_8,
+            ).reversed()
+    }
+
+    private fun settings() =
+        SettingsStore(ApplicationProvider.getApplicationContext(), FakeCipher())
+
     private fun client(transport: FakeTransport): SupabaseClient {
-        val settings = SettingsStore(ApplicationProvider.getApplicationContext())
+        val settings = settings()
         val auth = SupabaseAuth(transport, settings)
         return SupabaseClient(transport, auth)
     }
@@ -162,7 +180,7 @@ class Slice6ClientTest {
 
     @Test fun `anonymous sign-in returns a user id when enabled`() = runBlocking {
         val transport = FakeTransport(anonymousEnabled = true)
-        val settings = SettingsStore(ApplicationProvider.getApplicationContext())
+        val settings = settings()
         val auth = SupabaseAuth(transport, settings)
         assertEquals("user-1", auth.ensureAnonymous())
         assertTrue(transport.requests.any { it.second.contains("/auth/v1/signup") })
@@ -170,7 +188,7 @@ class Slice6ClientTest {
 
     @Test fun `anonymous sign-in returns null when the provider is disabled`() = runBlocking {
         val transport = FakeTransport(anonymousEnabled = false)
-        val settings = SettingsStore(ApplicationProvider.getApplicationContext())
+        val settings = settings()
         val auth = SupabaseAuth(transport, settings)
         assertNull(auth.ensureAnonymous())
     }

@@ -16,11 +16,21 @@ import kotlinx.coroutines.flow.map
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "sibaq_prefs")
 
 /**
+ * Session tokens live in their OWN store (v1.0.4): encrypted with a
+ * Keystore key and excluded from backup/device-transfer rules, while
+ * ordinary settings in sibaq_prefs may still back up.
+ */
+private val Context.tokenStore: DataStore<Preferences> by preferencesDataStore(name = "sibaq_tokens")
+
+/**
  * App settings in DataStore Preferences (SPEC §5.1 keys).
  * The profile row in Room stays the source of truth for game progress;
  * DataStore holds fast-access settings + cross-cutting keys.
  */
-class SettingsStore(private val context: Context) {
+class SettingsStore(
+    private val context: Context,
+    private val tokenCipher: TokenCipher = KeystoreTokenCipher(),
+) {
 
     companion object {
         val LANGUAGE = stringPreferencesKey("language")
@@ -48,6 +58,8 @@ class SettingsStore(private val context: Context) {
         val SUPABASE_USER_ID = stringPreferencesKey("supabase_user_id")
         val SUPABASE_TOKEN_EXPIRES_AT = longPreferencesKey("supabase_token_expires_at")
         val SUPABASE_IS_ANONYMOUS = booleanPreferencesKey("supabase_is_anonymous")
+        val PENDING_OAUTH_NONCE_HASH = stringPreferencesKey("pending_oauth_nonce_hash")
+        val PENDING_OAUTH_STARTED_AT = longPreferencesKey("pending_oauth_started_at")
         val ELO_RETRY_QUEUE_DATA = stringPreferencesKey("elo_retry_queue_data")
         val ASYNC_REMIND_PREFIX = "async_remind_"
         val GUEST_LINK_SNAPSHOT = stringPreferencesKey("guest_link_snapshot")
@@ -92,7 +104,7 @@ class SettingsStore(private val context: Context) {
     }
     suspend fun setCategoryPlayCounts(value: String) { context.dataStore.edit { it[CATEGORY_PLAY_COUNTS] = value } }
 
-    // ---- Supabase session (SPEC §5.3) ----
+    // ---- Supabase session (SPEC §5.3; encrypted since v1.0.4) ----
     suspend fun setSupabaseSession(
         accessToken: String,
         refreshToken: String,
@@ -100,22 +112,107 @@ class SettingsStore(private val context: Context) {
         expiresAtMs: Long,
         isAnonymous: Boolean,
     ) {
-        context.dataStore.edit {
-            it[SUPABASE_ACCESS_TOKEN] = accessToken
-            it[SUPABASE_REFRESH_TOKEN] = refreshToken
+        context.tokenStore.edit {
+            it[SUPABASE_ACCESS_TOKEN] = tokenCipher.encrypt(accessToken)
+            it[SUPABASE_REFRESH_TOKEN] = tokenCipher.encrypt(refreshToken)
             it[SUPABASE_USER_ID] = userId
             it[SUPABASE_TOKEN_EXPIRES_AT] = expiresAtMs
             it[SUPABASE_IS_ANONYMOUS] = isAnonymous
         }
+        clearLegacyPlaintextSession()
     }
 
     suspend fun clearSupabaseSession() {
+        context.tokenStore.edit {
+            it.remove(SUPABASE_ACCESS_TOKEN)
+            it.remove(SUPABASE_REFRESH_TOKEN)
+            it.remove(SUPABASE_USER_ID)
+            it.remove(SUPABASE_TOKEN_EXPIRES_AT)
+            it.remove(SUPABASE_IS_ANONYMOUS)
+        }
+        clearLegacyPlaintextSession()
+    }
+
+    /** Remove pre-v1.0.4 plaintext session keys from the settings store. */
+    private suspend fun clearLegacyPlaintextSession() {
         context.dataStore.edit {
             it.remove(SUPABASE_ACCESS_TOKEN)
             it.remove(SUPABASE_REFRESH_TOKEN)
             it.remove(SUPABASE_USER_ID)
             it.remove(SUPABASE_TOKEN_EXPIRES_AT)
             it.remove(SUPABASE_IS_ANONYMOUS)
+        }
+    }
+
+    /**
+     * One-time migration: a plaintext session left in sibaq_prefs by an
+     * older version is re-stored encrypted in the token store, then the
+     * plaintext keys are deleted. Runs before every session read.
+     */
+    private suspend fun migrateLegacySessionIfNeeded() {
+        if (context.tokenStore.data.first()[SUPABASE_ACCESS_TOKEN] != null) return
+        val legacy = context.dataStore.data.first()
+        val access = legacy[SUPABASE_ACCESS_TOKEN] ?: return
+        val refresh = legacy[SUPABASE_REFRESH_TOKEN] ?: return
+        val userId = legacy[SUPABASE_USER_ID] ?: return
+        context.tokenStore.edit {
+            it[SUPABASE_ACCESS_TOKEN] =
+                if (tokenCipher.isEncrypted(access)) access else tokenCipher.encrypt(access)
+            it[SUPABASE_REFRESH_TOKEN] =
+                if (tokenCipher.isEncrypted(refresh)) refresh else tokenCipher.encrypt(refresh)
+            it[SUPABASE_USER_ID] = userId
+            it[SUPABASE_TOKEN_EXPIRES_AT] = legacy[SUPABASE_TOKEN_EXPIRES_AT] ?: 0L
+            it[SUPABASE_IS_ANONYMOUS] = legacy[SUPABASE_IS_ANONYMOUS] ?: false
+        }
+        clearLegacyPlaintextSession()
+    }
+
+    suspend fun getSupabaseAccessToken(): String? {
+        migrateLegacySessionIfNeeded()
+        val stored = context.tokenStore.data.first()[SUPABASE_ACCESS_TOKEN] ?: return null
+        return tokenCipher.decrypt(stored)
+    }
+
+    suspend fun getSupabaseRefreshToken(): String? {
+        migrateLegacySessionIfNeeded()
+        val stored = context.tokenStore.data.first()[SUPABASE_REFRESH_TOKEN] ?: return null
+        return tokenCipher.decrypt(stored)
+    }
+
+    suspend fun getSupabaseUserId(): String? {
+        migrateLegacySessionIfNeeded()
+        return context.tokenStore.data.first()[SUPABASE_USER_ID]
+    }
+
+    suspend fun getSupabaseTokenExpiresAt(): Long {
+        migrateLegacySessionIfNeeded()
+        return context.tokenStore.data.first()[SUPABASE_TOKEN_EXPIRES_AT] ?: 0L
+    }
+
+    suspend fun getSupabaseIsAnonymous(): Boolean {
+        migrateLegacySessionIfNeeded()
+        return context.tokenStore.data.first()[SUPABASE_IS_ANONYMOUS] ?: false
+    }
+
+    // ---- Pending OAuth flow binding (v1.0.4) ----
+    /** Store only the SHA-256 of the flow nonce, with its start time. */
+    suspend fun setPendingOAuth(nonceHash: String, startedAtMs: Long) {
+        context.tokenStore.edit {
+            it[PENDING_OAUTH_NONCE_HASH] = nonceHash
+            it[PENDING_OAUTH_STARTED_AT] = startedAtMs
+        }
+    }
+
+    suspend fun getPendingOAuth(): Pair<String, Long>? {
+        val prefs = context.tokenStore.data.first()
+        val hash = prefs[PENDING_OAUTH_NONCE_HASH] ?: return null
+        return hash to (prefs[PENDING_OAUTH_STARTED_AT] ?: 0L)
+    }
+
+    suspend fun clearPendingOAuth() {
+        context.tokenStore.edit {
+            it.remove(PENDING_OAUTH_NONCE_HASH)
+            it.remove(PENDING_OAUTH_STARTED_AT)
         }
     }
 
@@ -149,11 +246,6 @@ class SettingsStore(private val context: Context) {
     suspend fun getUpdateLatestUrl(): String? = context.dataStore.data.first()[UPDATE_LATEST_URL]
     suspend fun getUpdateLatestNotes(): String? = context.dataStore.data.first()[UPDATE_LATEST_NOTES]
     suspend fun getCategoryPlayCounts(): String? = context.dataStore.data.first()[CATEGORY_PLAY_COUNTS]
-    suspend fun getSupabaseAccessToken(): String? = context.dataStore.data.first()[SUPABASE_ACCESS_TOKEN]
-    suspend fun getSupabaseRefreshToken(): String? = context.dataStore.data.first()[SUPABASE_REFRESH_TOKEN]
-    suspend fun getSupabaseUserId(): String? = context.dataStore.data.first()[SUPABASE_USER_ID]
-    suspend fun getSupabaseTokenExpiresAt(): Long = context.dataStore.data.first()[SUPABASE_TOKEN_EXPIRES_AT] ?: 0L
-    suspend fun getSupabaseIsAnonymous(): Boolean = context.dataStore.data.first()[SUPABASE_IS_ANONYMOUS] ?: false
     suspend fun getEloRetryQueueJson(): String = context.dataStore.data.first()[ELO_RETRY_QUEUE_DATA] ?: ""
     suspend fun getRoomLastCreatedAt(): Long? = context.dataStore.data.first()[ROOM_LAST_CREATED_AT]
     suspend fun isBankSeeded(): Boolean = context.dataStore.data.first()[BANK_SEEDED] ?: false

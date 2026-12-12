@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pre-Android-12 backup rules (v1.0.4): the encrypted session-token
+     store never leaves the device. Ordinary settings may back up. -->
+<full-backup-content>
+    <exclude domain="file" path="datastore/sibaq_tokens.preferences_pb" />
+</full-backup-content>
