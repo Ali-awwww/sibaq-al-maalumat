@@ -1,0 +1,52 @@
+package com.sibaqalmaalumat.app.ui.hifz
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.sibaqalmaalumat.app.data.local.HifzProgressEntity
+import com.sibaqalmaalumat.app.data.local.SibaqDatabase
+import com.sibaqalmaalumat.app.domain.model.HifzType
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+/** The 12 tracked surahs/parts (SPEC §4.6). */
+val HIFZ_TRACKER_SURAH_NAMES = listOf(
+    "الفاتحة", "الإخلاص", "الفلق", "الناس", "العصر", "الكوثر",
+    "الكافرون", "النصر", "المسد", "قريش", "الماعون", "الزلزلة",
+)
+
+data class HifzUiState(
+    val memorized: Set<Int> = emptySet(),
+    val loading: Boolean = true,
+)
+
+/** Hifz screen state (slice 4): 4 training types + 12-surah tracker. */
+class HifzViewModel(private val db: SibaqDatabase) : ViewModel() {
+
+    private val _ui = MutableStateFlow(HifzUiState())
+    val ui: StateFlow<HifzUiState> = _ui.asStateFlow()
+
+    init {
+        refresh()
+    }
+
+    fun refresh() {
+        viewModelScope.launch {
+            val rows = db.hifzDao().all()
+            _ui.value = HifzUiState(
+                memorized = rows.filter { it.memorized }.map { it.surahId }.toSet(),
+                loading = false,
+            )
+        }
+    }
+
+    /** Toggle a surah's memorized mark (tapping again removes it). */
+    fun toggleSurah(surahId: Int) {
+        viewModelScope.launch {
+            val current = _ui.value.memorized.contains(surahId)
+            db.hifzDao().upsert(HifzProgressEntity(surahId = surahId, memorized = !current))
+            refresh()
+        }
+    }
+}

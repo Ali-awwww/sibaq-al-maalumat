@@ -1,0 +1,127 @@
+package com.sibaqalmaalumat.app.ui.hifz
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.sibaqalmaalumat.app.domain.model.HifzType
+import com.sibaqalmaalumat.app.ui.theme.SibaqColors
+
+/**
+ * Hifz screen (SPEC §3.5): 4 training types + the 12-surah tracker.
+ * Training opens the race screen in hifz mode (§4.6).
+ */
+@Composable
+fun HifzScreen(
+    viewModel: HifzViewModel,
+    onTrain: (HifzType?) -> Unit,
+    onBack: () -> Unit,
+) {
+    val ui by viewModel.ui.collectAsState()
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack, modifier = Modifier.height(48.dp)) {
+                Text("← رجوع", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(modifier = Modifier.weight(1f))
+            Text("اختبر حفظك — 4 أنواع تدريب", style = MaterialTheme.typography.titleLarge)
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+        Button(
+            onClick = { onTrain(null) },
+            modifier = Modifier.fillMaxWidth().height(56.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+            shape = RoundedCornerShape(14.dp),
+        ) {
+            Text("تدريب شامل ←", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black))
+        }
+        Spacer(modifier = Modifier.height(14.dp))
+        HifzType.entries.forEach { type ->
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
+                    .clickable { onTrain(type) },
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(type.labelAr, style = MaterialTheme.typography.titleMedium)
+                    Text("10 أسئلة", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+        Text("تتبع الحفظ", style = MaterialTheme.typography.titleLarge)
+        Text(
+            "حفظت ${ui.memorized.size} من 12",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            HIFZ_TRACKER_SURAH_NAMES.chunked(2).forEachIndexed { rowIndex, row ->
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEachIndexed { colIndex, name ->
+                        val surahId = rowIndex * 2 + colIndex + 1
+                        val done = surahId in ui.memorized
+                        Card(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { viewModel.toggleSurah(surahId) }
+                                .semantics { contentDescription = "سورة $name ${if (done) "محفوظ" else "غير محفوظ"}" },
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (done) SibaqColors.Emerald.copy(alpha = 0.18f)
+                                else MaterialTheme.colorScheme.surface,
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(name, style = MaterialTheme.typography.titleMedium)
+                                Text(if (done) "✓ محفوظ" else "○", style = MaterialTheme.typography.titleMedium, color = SibaqColors.Emerald)
+                            }
+                        }
+                    }
+                    if (row.size == 1) Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+    }
+}

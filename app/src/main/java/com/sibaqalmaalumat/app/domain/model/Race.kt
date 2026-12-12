@@ -1,0 +1,129 @@
+package com.sibaqalmaalumat.app.domain.model
+
+/** Race modes (SPEC §4). Online modes exist in the model but are gated offline in BUILD-1. */
+enum class RaceMode(val id: String, val labelAr: String, val needsInternet: Boolean = false) {
+    TRAINING("training", "تدريب"),
+    SURVIVAL("survival", "البقاء"),
+    TIME_TRIAL_60("time-trial-60", "سباق الزمن 60"),
+    TIME_TRIAL_120("time-trial-120", "سباق الزمن 120"),
+    CAMPAIGN("campaign", "الحملة"),
+    HIFZ("hifz", "الحفظ"),
+    TOURNAMENT("tournament", "البطولة"),
+    DAILY("daily", "التحدي اليومي"),
+    RANDOM_ONLINE("random-online", "سباق سريع أونلاين", needsInternet = true),
+    FRIEND_ROOM("friend-room", "غرفة أصدقاء", needsInternet = true),
+    ASYNC("async", "غير متزامن", needsInternet = true),
+    TEAM_BATTLE("team-battle", "معركة فريق", needsInternet = true),
+    TEACHER("teacher", "المعلم", needsInternet = true),
+    GHOST("ghost", "سباق شبح", needsInternet = true),
+}
+
+/** One-time powers (SPEC §4.1) — once per race. */
+enum class Power(val id: String, val labelAr: String, val emoji: String) {
+    SKIP("skip", "تخطّ", "⏭️"),
+    FREEZE("freeze", "جمّد الخصم", "🧊"),
+    DOUBLE("double", "ضاعف التالية", "✖️");
+}
+
+/** The bot opponents (SPEC §4.1). */
+enum class Bot(val nameAr: String) {
+    SIRAJ("سراج"),
+    HAFIZ("حافظ"),
+    QARI("قارئ");
+}
+
+/** One answered question, kept for the result screen + answer review. */
+data class AnswerRecord(
+    val question: Question,
+    /** Index chosen by the player into display options (or -1 for timeout), null for ORDER until confirmed. */
+    val chosenIndex: Int?,
+    /** The player's submitted order for ORDER questions. */
+    val chosenOrder: List<String>?,
+    val correct: Boolean,
+    val points: Int,
+    /** Milliseconds the player took on this question. */
+    val answerTimeMs: Long,
+    /** True when the player answered before the bot. */
+    val beforeBot: Boolean,
+)
+
+/** Final result of a finished race (SPEC §3.3). */
+data class RaceResult(
+    val mode: RaceMode,
+    val playerScore: Int,
+    val opponentScore: Int,
+    val opponentName: String,
+    val correct: Int,
+    val total: Int,
+    val won: Boolean,
+    val xpEarned: Int,
+    val answers: List<AnswerRecord>,
+    val stars: Int = 0,
+    val level: Int = 0,
+    val newAchievements: List<Achievement> = emptyList(),
+    /** Campaign level played (mode == CAMPAIGN). */
+    val campaignLevel: Int = 0,
+    /** Team-battle ally points: +3 per correct answer (SPEC §4.12). */
+    val allyPoints: Int = 0,
+) {
+    val accuracy: Double get() = if (total == 0) 0.0 else correct.toDouble() / total
+    /** A draw in a live race (equal scores after tiebreaks, SPEC §4.1). */
+    val draw: Boolean get() =
+        (mode == RaceMode.RANDOM_ONLINE || mode == RaceMode.FRIEND_ROOM) && playerScore == opponentScore
+    val averageAnswerTimeMs: Long get() =
+        if (answers.isEmpty()) 0 else answers.sumOf { it.answerTimeMs } / answers.size
+}
+
+/**
+ * Mutable state of a live race, held by the RaceViewModel (SPEC §6.2).
+ * The timer is measured from a start timestamp, never from tick counts (§4.1).
+ */
+data class RaceState(
+    val mode: RaceMode,
+    val questions: List<Question>,
+    val questionIndex: Int = 0,
+    val playerScore: Int = 0,
+    val opponentScore: Int = 0,
+    val opponentName: String = Bot.SIRAJ.nameAr,
+    val streak: Int = 0,
+    val bestStreakInRace: Int = 0,
+    /** Points the bot has "banked" so far (drives the opponent runner). */
+    val botAnsweredCurrent: Boolean = false,
+    val botCorrectCurrent: Boolean = false,
+    /** Powers still unused in this race. */
+    val powersLeft: Set<Power> = setOf(Power.SKIP, Power.FREEZE, Power.DOUBLE),
+    val doubledNext: Boolean = false,
+    val frozenUntilMs: Long = 0L,
+    val answers: List<AnswerRecord> = emptyList(),
+    val feedbackUntilMs: Long = 0L,
+    val finished: Boolean = false,
+    /** Epoch ms when the current question started (timer anchor). */
+    val questionStartedAtMs: Long = 0L,
+    /** Epoch ms when the whole race started (async tiebreak / mode clock). */
+    val raceStartedAtMs: Long = 0L,
+    /** Epoch ms when the mode clock ends (time trial / timed rooms), 0 = none. */
+    val modeEndsAtMs: Long = 0L,
+    /** Campaign level being played (mode == CAMPAIGN). */
+    val campaignLevel: Int = 0,
+    /** Hifz type being trained (mode == HIFZ), null = mixed. */
+    val hifzType: HifzType? = null,
+    /** Seconds per question for this race (room setting; default 15). */
+    val questionSeconds: Int = 15,
+    /** Opponent's last polled question index (live races). */
+    val opponentQuestionIndex: Int = 0,
+    /** Sudden-death tiebreak rounds used so far (live races, max 3). */
+    val tiebreakRound: Int = 0,
+    /** True while a tiebreak question is showing. */
+    val tiebreakActive: Boolean = false,
+    /** Regular question count (online races append 3 spare tiebreak questions). */
+    val regularQuestionCount: Int = 0,
+) {
+    val currentQuestion: Question? get() = questions.getOrNull(questionIndex)
+    /** Regular questions (excluding spare tiebreak questions). */
+    val totalQuestions: Int get() = if (regularQuestionCount > 0) regularQuestionCount else questions.size
+    val isLastQuestion: Boolean get() =
+        if (tiebreakActive) questionIndex >= questions.size - 1
+        else questionIndex >= totalQuestions - 1
+    /** Runner progress 0..10 steps (SPEC §4.1: correct/total x 10). */
+    val playerSteps: Int get() = if (totalQuestions == 0) 0 else (answers.count { it.correct } * 10 / totalQuestions)
+}

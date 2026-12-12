@@ -1,0 +1,169 @@
+package com.sibaqalmaalumat.app.data.repository
+
+import com.sibaqalmaalumat.app.data.local.DailyStateEntity
+import com.sibaqalmaalumat.app.data.local.PowerInventoryEntity
+import com.sibaqalmaalumat.app.data.local.QuestStateEntity
+import com.sibaqalmaalumat.app.data.local.SibaqDatabase
+import com.sibaqalmaalumat.app.domain.model.Power
+import com.sibaqalmaalumat.app.domain.scoring.Scoring
+import com.sibaqalmaalumat.app.domain.usecase.PowerInventory
+import com.sibaqalmaalumat.app.domain.usecase.QuestRules
+
+/**
+ * Remote side of the daily-challenge dual enforcement (SPEC §4.8): the
+ * server record (`matches` row of type `daily` for today) is the second
+ * proof alongside the local key. Slice 6 provides the Supabase
+ * implementation; until then the offline implementation reports "unknown"
+ * and the local key alone decides.
+ */
+interface RemoteDailyStore {
+    /** True = completed on the server, false = not completed, null = unknown/offline. */
+    suspend fun hasCompletedToday(date: String): Boolean?
+
+    /** Record completion on the server; false = failed (kept local-only). */
+    suspend fun recordCompletion(date: String, score: Int = 0, correct: Int = 0, durationSeconds: Long = 0): Boolean
+}
+
+object NoRemoteDailyStore : RemoteDailyStore {
+    override suspend fun hasCompletedToday(date: String): Boolean? = null
+    override suspend fun recordCompletion(date: String, score: Int, correct: Int, durationSeconds: Long): Boolean = false
+}
+
+/**
+ * Daily challenge completion (SPEC §4.8): enforced locally AND on the
+ * server together. A local key alone is never proof when the server can
+ * be reached.
+ */
+class DailyRepository(
+    private val db: SibaqDatabase,
+    private val remote: RemoteDailyStore = NoRemoteDailyStore,
+) {
+
+    /** Can the player still play the daily challenge today? */
+    suspend fun canPlayToday(date: String): Boolean {
+        val local = db.dailyDao().byDate(date)
+        if (local?.completed == true) return false
+        return when (remote.hasCompletedToday(date)) {
+            true -> {
+                markLocalCompleted(date)
+                false
+            }
+            else -> true // false = not done; null = offline/unknown -> local decides
+        }
+    }
+
+    /**
+     * Mark today completed (first call only). Returns true when this call
+     * is the first completion today — the caller grants +50 XP then.
+     */
+    suspend fun completeIfFirst(date: String, score: Int = 0, correct: Int = 0, durationSeconds: Long = 0): Boolean {
+        if (!canPlayToday(date)) return false
+        markLocalCompleted(date)
+        remote.recordCompletion(date, score, correct, durationSeconds) // best effort; local key is the fallback
+        return true
+    }
+
+    private suspend fun markLocalCompleted(date: String) {
+        val current = db.dailyDao().byDate(date)
+        db.dailyDao().upsert(
+            (current ?: DailyStateEntity(date = date)).copy(completed = true),
+        )
+    }
+}
+
+/** Power inventory (SPEC §2.8): powers earned by daily play, capped at 5 each. */
+class PowerRepository(private val db: SibaqDatabase) {
+
+    suspend fun inventory(): Map<Power, Int> {
+        val rows = db.powerDao().all()
+        return Power.entries.associateWith { p -> rows.firstOrNull { it.kind == p.id }?.count ?: 0 }
+    }
+
+    suspend fun add(power: Power, amount: Int = 1): Map<Power, Int> {
+        val next = PowerInventory.add(inventory(), power, amount)
+        db.powerDao().upsert(PowerInventoryEntity(kind = power.id, count = next[power] ?: 0))
+        return next
+    }
+
+    /** Consume one power; false when none is held. */
+    suspend fun use(power: Power): Boolean {
+        val next = PowerInventory.use(inventory(), power) ?: return false
+        db.powerDao().upsert(PowerInventoryEntity(kind = power.id, count = next[power] ?: 0))
+        return true
+    }
+}
+
+/** Daily quests + streak bonus (SPEC §3.14, §4.14). */
+class QuestRepository(private val db: SibaqDatabase) {
+
+    suspend fun today(date: String): Map<String, QuestStateEntity> =
+        db.questDao().byDate(date).associateBy { it.questId }
+
+    /** Advance today's counters after a race finishes. */
+    suspend fun recordRace(date: String, correct: Int) {
+        val rows = today(date)
+        val play = rows["play-race"] ?: QuestStateEntity(date, "play-race")
+        db.questDao().upsert(play.copy(progress = minOf(1, play.progress + 1)))
+        val answers = rows["correct-10"] ?: QuestStateEntity(date, "correct-10")
+        db.questDao().upsert(answers.copy(progress = minOf(10, answers.progress + correct)))
+    }
+
+    /** Mark the daily quest complete after a daily challenge finishes. */
+    suspend fun recordDailyDone(date: String) {
+        val rows = today(date)
+        val daily = rows["daily"] ?: QuestStateEntity(date, "daily")
+        db.questDao().upsert(daily.copy(progress = 1))
+    }
+
+    /**
+     * Claim a completed quest. Returns the XP granted, or null when the
+     * quest is not complete yet or was already claimed.
+     */
+    suspend fun claim(date: String, questId: String): Int? {
+        val quest = QuestRules.quests().firstOrNull { it.id == questId } ?: return null
+        val row = today(date)[questId] ?: return null
+        if (row.progress < quest.target || row.claimed) return null
+        db.questDao().upsert(row.copy(claimed = true))
+        return quest.rewardXp
+    }
+
+    /**
+     * Claim the streak bonus (15 x min(7, streakDays) XP), once per day.
+     * Returns the XP granted, or null when already claimed or streak is 0.
+     */
+    suspend fun claimStreakBonus(date: String, streakDays: Int): Int? {
+        val bonus = QuestRules.streakBonusXp(streakDays)
+        if (bonus <= 0) return null
+        val row = today(date)["streak-bonus"]
+        if (row?.claimed == true) return null
+        db.questDao().upsert(
+            (row ?: QuestStateEntity(date, "streak-bonus")).copy(progress = 1, claimed = true),
+        )
+        return bonus
+    }
+
+    /** Today's quest progress as (quest, progress, claimed) triples. */
+    suspend fun progressToday(date: String): List<Triple<QuestRules.Quest, Int, Boolean>> {
+        val rows = today(date)
+        return QuestRules.quests().map { quest ->
+            val row = rows[quest.id]
+            Triple(quest, row?.progress ?: 0, row?.claimed ?: false)
+        }
+    }
+}
+
+/** Weekly league points (SPEC §2.8): XP earned in the current Mon-Sun week. */
+class WeeklyLeagueRepository(private val db: SibaqDatabase) {
+
+    suspend fun addPoints(weekId: String, xp: Int) {
+        val current = db.weeklyLeagueDao().byWeek(weekId)
+        val points = (current?.points ?: 0) + xp
+        db.weeklyLeagueDao().upsert(
+            (current ?: com.sibaqalmaalumat.app.data.local.WeeklyLeagueEntity(weekId = weekId))
+                .copy(points = points),
+        )
+    }
+
+    suspend fun pointsForWeek(weekId: String): Int =
+        db.weeklyLeagueDao().byWeek(weekId)?.points ?: 0
+}

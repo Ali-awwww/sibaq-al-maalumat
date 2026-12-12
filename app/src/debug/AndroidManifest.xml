@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Debug-only host activity for screenshot tests. Robolectric resolves the
+  launched activity from the debug manifest; the test manifest alone is
+  not picked up. Never shipped in release.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name="com.sibaqalmaalumat.app.ScreenshotHostActivity"
+            android:exported="false" />
+    </application>
+</manifest>

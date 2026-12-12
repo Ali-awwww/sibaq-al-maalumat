@@ -1,0 +1,260 @@
+package com.sibaqalmaalumat.app.ui.result
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.sibaqalmaalumat.app.domain.model.RaceMode
+import com.sibaqalmaalumat.app.domain.model.RaceResult
+import com.sibaqalmaalumat.app.ui.theme.SibaqColors
+
+/**
+ * Result screen (SPEC §3.3): trophy + title, count-up score, stats, and the
+ * REMATCH button as the biggest button on the screen (§2.7-ج), then answer
+ * review, share, and mode buttons.
+ */
+@Composable
+fun ResultScreen(
+    result: RaceResult,
+    companionName: String,
+    onRematch: () -> Unit,
+    onHome: () -> Unit,
+    onNextLevel: (() -> Unit)? = null,
+    onCampaignMap: (() -> Unit)? = null,
+    onShare: () -> Unit = {},
+    /** Tournament: next round button (SPEC §4.7). */
+    onNextRound: (() -> Unit)? = null,
+    /** Tournament end note, e.g. champion title line. */
+    endNote: String? = null,
+) {
+    var showReview by remember { mutableStateOf(false) }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("🏆", style = MaterialTheme.typography.displayLarge)
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = when {
+                result.draw -> "تعادل!"
+                result.mode == RaceMode.CAMPAIGN && result.won -> "مستوى مكتمل!"
+                result.won -> "انتصار ذهبي"
+                result.mode == RaceMode.SURVIVAL -> "انتهى البقاء"
+                result.mode == RaceMode.TIME_TRIAL_60 || result.mode == RaceMode.TIME_TRIAL_120 -> "انتهى الوقت"
+                else -> "محاولة طيبة"
+            },
+            style = MaterialTheme.typography.displaySmall,
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            text = when {
+                result.mode == RaceMode.CAMPAIGN -> if (result.won) "أحسنت! فتحت المستوى التالي" else "حاول مجدداً — النجاح قريب"
+                result.won -> "تفوقت على ${result.opponentName} — واصل التقدم"
+                else -> "لا بأس — كل سباق يعلمك شيئاً جديداً"
+            },
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "$companionName: ${if (result.won) "فوز مستحق!" else "المحاولة القادمة أفضل"}",
+            style = MaterialTheme.typography.bodyMedium,
+            color = SibaqColors.Gold,
+        )
+        if (endNote != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                endNote,
+                style = MaterialTheme.typography.titleMedium,
+                color = SibaqColors.Gold,
+                textAlign = TextAlign.Center,
+            )
+        }
+        if (result.newAchievements.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "إنجاز جديد: " + result.newAchievements.joinToString("، ") { "${it.emoji} ${it.labelAr}" },
+                style = MaterialTheme.typography.titleMedium,
+                color = SibaqColors.Gold,
+                textAlign = TextAlign.Center,
+            )
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            shape = RoundedCornerShape(20.dp),
+        ) {
+            Column(modifier = Modifier.padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("النقاط", style = MaterialTheme.typography.labelLarge)
+                Text(
+                    text = "أنت ${result.playerScore} · ${result.opponentName} ${result.opponentScore}",
+                    style = MaterialTheme.typography.displayMedium,
+                )
+                Text(
+                    text = "كسبت ${result.xpEarned} نقطة خبرة",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = SibaqColors.Emerald,
+                )
+                if (result.stars > 0) {
+                    Text(
+                        text = "⭐".repeat(result.stars),
+                        style = MaterialTheme.typography.headlineMedium,
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                    StatCell(label = "صحيح", value = "${result.correct} من ${result.total}")
+                    StatCell(label = "الدقة", value = "${(result.accuracy * 100).toInt()}%")
+                    StatCell(label = "متوسط الوقت", value = "${result.averageAnswerTimeMs / 1000} ث")
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        // Rematch: the biggest button on the screen (SPEC §2.7-ج).
+        Button(
+            onClick = onRematch,
+            modifier = Modifier.fillMaxWidth().height(64.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+            shape = RoundedCornerShape(16.dp),
+        ) {
+            Text("↻ إعادة المباراة", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black))
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        OutlinedButton(
+            onClick = { showReview = !showReview },
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+        ) {
+            Text(if (showReview) "إخفاء المراجعة" else "مراجعة الإجابات", style = MaterialTheme.typography.labelLarge)
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        OutlinedButton(
+            onClick = onShare,
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+        ) {
+            Text("شارك النتيجة", style = MaterialTheme.typography.labelLarge)
+        }
+        if (onNextRound != null) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Button(
+                onClick = onNextRound,
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold),
+            ) {
+                Text("الجولة التالية ←", style = MaterialTheme.typography.labelLarge, color = androidx.compose.ui.graphics.Color.Black)
+            }
+        }
+        if (onNextLevel != null) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Button(
+                onClick = onNextLevel,
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold),
+            ) {
+                Text("المستوى التالي ←", style = MaterialTheme.typography.labelLarge, color = androidx.compose.ui.graphics.Color.Black)
+            }
+        }
+        if (onCampaignMap != null) {
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(onClick = onCampaignMap, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                Text("خريطة الحملة", style = MaterialTheme.typography.labelLarge)
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        OutlinedButton(onClick = onHome, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+            Text("العودة للرئيسية", style = MaterialTheme.typography.labelLarge)
+        }
+
+        if (showReview) {
+            Spacer(modifier = Modifier.height(16.dp))
+            Text("مراجعة الإجابات", style = MaterialTheme.typography.titleLarge)
+            Spacer(modifier = Modifier.height(8.dp))
+            result.answers.forEachIndexed { index, record ->
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (record.correct) SibaqColors.Emerald.copy(alpha = 0.10f)
+                        else SibaqColors.Red.copy(alpha = 0.08f),
+                        // Same translucent-tint trap as the race explanation card:
+                        // force the surface text color, never the computed black.
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            text = "${index + 1}. ${record.question.questionText}",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        val chosen = when {
+                            record.chosenIndex != null && record.chosenIndex >= 0 ->
+                                record.question.options.getOrNull(record.chosenIndex) ?: "—"
+                            record.chosenOrder != null -> record.chosenOrder.joinToString(" ← ")
+                            else -> "انتهى الوقت"
+                        }
+                        Text(
+                            text = "إجابتك: $chosen ${if (record.correct) "✓" else "✗"}",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        if (!record.correct) {
+                            val correctText = when (record.question.type) {
+                                com.sibaqalmaalumat.app.domain.model.QuestionType.ORDER ->
+                                    (record.question.correctOrder ?: emptyList()).joinToString(" ← ")
+                                else -> record.question.options.getOrNull(record.question.correctIndex ?: -1) ?: ""
+                            }
+                            Text("الصحيحة: $correctText", style = MaterialTheme.typography.bodyMedium)
+                        }
+                        Text(record.question.explanation, style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "المصدر: ${record.question.source}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun StatCell(label: String, value: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black))
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}

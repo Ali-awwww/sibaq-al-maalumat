@@ -1,0 +1,257 @@
+package com.sibaqalmaalumat.app.ui.teacher
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.sibaqalmaalumat.app.domain.model.Question
+import com.sibaqalmaalumat.app.ui.theme.SibaqColors
+
+/**
+ * Teacher mode (SPEC §3.6): two role tabs — «لوحة المعلم» / «انضمام طالب».
+ * Host: create session (5-digit code + copy), pick a question from the
+ * bank (search + category filter), send it, live answers panel, end.
+ * Student: join by code + name, answer card (same 2×2 grid), one status
+ * line. Offline: the session runs on this device only, and the UI says so.
+ */
+@Composable
+fun TeacherScreen(
+    viewModel: TeacherViewModel,
+    bank: List<Question>,
+    onBack: () -> Unit,
+) {
+    val code by viewModel.code.collectAsState()
+    val isHost by viewModel.isHost.collectAsState()
+    val status by viewModel.status.collectAsState()
+    val error by viewModel.error.collectAsState()
+    val localOnly by viewModel.localOnly.collectAsState()
+    val currentQuestion by viewModel.currentQuestion.collectAsState()
+    val answers by viewModel.answers.collectAsState()
+    val mySessions by viewModel.mySessions.collectAsState()
+    var tab by remember { mutableStateOf(0) } // 0 = host, 1 = student
+    var search by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) { viewModel.loadMySessions() }
+
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+    ) {
+        Text("← رجوع", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 12.dp))
+        Text("👨‍🏫 وضع المعلم", style = MaterialTheme.typography.displaySmall)
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            "معلم يرسل الأسئلة وطلاب يجيبون حياً في جلسة واحدة.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (localOnly) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                "دون إنترنت: الجلسة تعمل على هذا الجهاز فقط.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = SibaqColors.Gold,
+            )
+        }
+        if (error != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(error!!, style = MaterialTheme.typography.bodyMedium, color = SibaqColors.Red)
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+
+        if (code == null) {
+            // Role tabs.
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = { tab = 0 },
+                    modifier = Modifier.weight(1f).height(48.dp),
+                    colors = if (tab == 0) ButtonDefaults.outlinedButtonColors(containerColor = SibaqColors.Emerald.copy(alpha = 0.2f)) else ButtonDefaults.outlinedButtonColors(),
+                ) { Text("لوحة المعلم", style = MaterialTheme.typography.labelLarge) }
+                OutlinedButton(
+                    onClick = { tab = 1 },
+                    modifier = Modifier.weight(1f).height(48.dp),
+                    colors = if (tab == 1) ButtonDefaults.outlinedButtonColors(containerColor = SibaqColors.Emerald.copy(alpha = 0.2f)) else ButtonDefaults.outlinedButtonColors(),
+                ) { Text("انضمام طالب", style = MaterialTheme.typography.labelLarge) }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            if (tab == 0) {
+                Button(
+                    onClick = { viewModel.createSession() },
+                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+                ) {
+                    Text("أنشئ جلسة", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Black))
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                if (mySessions.isNotEmpty()) {
+                    Text("جلساتي السابقة:", style = MaterialTheme.typography.titleMedium)
+                    mySessions.take(5).forEach { s ->
+                        Text("الرمز ${s.code} · ${s.role} · ${s.status}", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            } else {
+                StudentJoinCard(onJoin = { c, name -> viewModel.joinSession(c, name) })
+            }
+        } else {
+            // Active session.
+            Text("رمز الجلسة: $code", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black))
+            Text(status, style = MaterialTheme.typography.bodyMedium, color = SibaqColors.Gold)
+            Spacer(modifier = Modifier.height(12.dp))
+            if (isHost) {
+                // Question picker: search + category filter.
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    label = { Text("ابحث في الأسئلة…") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                val categories = bank.map { it.category }.distinct().take(8)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    OutlinedButton(onClick = { category = null }, modifier = Modifier.height(48.dp)) { Text("الكل") }
+                    categories.take(3).forEach { c ->
+                        OutlinedButton(onClick = { category = c }, modifier = Modifier.height(48.dp)) { Text(c) }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                val filtered = bank.filter { q ->
+                    (category == null || q.category == category) &&
+                        (search.isBlank() || q.questionText.contains(search))
+                }.take(10)
+                filtered.forEach { q ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(q.questionText, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            Button(
+                                onClick = { viewModel.sendQuestion(q) },
+                                modifier = Modifier.height(48.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+                            ) {
+                                Text("أرسل", style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Text("إجابات الطلاب الحية:", style = MaterialTheme.typography.titleMedium)
+                if (answers.isEmpty()) {
+                    Text("لم يجب أحد بعد.", style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    answers.forEach { a ->
+                        Text(
+                            "${a.name}: ${if (a.correct) "✓ صحيح" else "✗ خطأ"}",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = { viewModel.finishSession() },
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) {
+                    Text("إنهاء الجلسة", style = MaterialTheme.typography.labelLarge)
+                }
+            } else {
+                // Student: answer card for the current question.
+                val q = currentQuestion
+                if (q == null) {
+                    Text("بانتظار سؤال المعلم…", style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    Text(q.questionText, style = MaterialTheme.typography.titleLarge)
+                    Spacer(modifier = Modifier.height(12.dp))
+                    q.options.chunked(2).forEach { rowOptions ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            rowOptions.forEach { option ->
+                                val index = q.options.indexOf(option)
+                                OutlinedButton(
+                                    onClick = { viewModel.submitAnswer(index) },
+                                    modifier = Modifier.weight(1f).height(56.dp),
+                                ) {
+                                    Text(option, style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                            if (rowOptions.size == 1) Spacer(modifier = Modifier.weight(1f))
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+        OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+            Text("رجوع", style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+@Composable
+private fun StudentJoinCard(onJoin: (String, String) -> Unit) {
+    var code by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("") }
+    Column {
+        OutlinedTextField(
+            value = code,
+            onValueChange = { code = it.filter { c -> c.isDigit() }.take(5) },
+            label = { Text("رمز الجلسة (5 أرقام)") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it.take(20) },
+            label = { Text("اسمك") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Button(
+            onClick = { onJoin(code, name) },
+            enabled = code.length == 5 && name.isNotBlank(),
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+        ) {
+            Text("انضم", style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}

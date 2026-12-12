@@ -1,0 +1,111 @@
+package com.sibaqalmaalumat.app.data.local
+
+import android.content.Context
+import androidx.room.Database
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+
+/**
+ * Migration 1 -> 2 (BUILD-2): Elo rating on the profile row + the new
+ * slice 5-8 tables (quests, weekly league, pending reports, match cache,
+ * team, teacher sessions, async match cache). The app has not shipped yet
+ * (v1.0.0 unreleased), but a real migration keeps existing test installs
+ * intact instead of wiping them.
+ */
+val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE profile ADD COLUMN rating INTEGER NOT NULL DEFAULT 1200")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `quest_state` (`date` TEXT NOT NULL, `questId` TEXT NOT NULL, " +
+                "`progress` INTEGER NOT NULL, `claimed` INTEGER NOT NULL, PRIMARY KEY(`date`, `questId`))",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `weekly_league` (`weekId` TEXT NOT NULL, `points` INTEGER NOT NULL, " +
+                "`tier` TEXT NOT NULL, PRIMARY KEY(`weekId`))",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `pending_reports` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`questionId` INTEGER NOT NULL, `reason` TEXT NOT NULL, `note` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `match_cache` (`matchId` TEXT NOT NULL, `mode` TEXT NOT NULL, " +
+                "`currentQuestionIndex` INTEGER NOT NULL, `playerScore` INTEGER NOT NULL, " +
+                "`questionIdsJson` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`matchId`))",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `team` (`id` INTEGER NOT NULL, `name` TEXT NOT NULL, " +
+                "`avatarId` TEXT NOT NULL, `code` TEXT NOT NULL, `membersJson` TEXT NOT NULL, PRIMARY KEY(`id`))",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `teacher_sessions_local` (`code` TEXT NOT NULL, `role` TEXT NOT NULL, " +
+                "`status` TEXT NOT NULL, `currentQuestionId` INTEGER, `answersJson` TEXT NOT NULL, " +
+                "`createdAt` INTEGER NOT NULL, `expiresAt` INTEGER NOT NULL, PRIMARY KEY(`code`))",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `async_match_cache` (`matchId` TEXT NOT NULL, `code` TEXT NOT NULL, " +
+                "`mode` TEXT NOT NULL, `status` TEXT NOT NULL, `myScore` INTEGER NOT NULL, " +
+                "`opponentScoresJson` TEXT NOT NULL, `mySubmitted` INTEGER NOT NULL, " +
+                "`updatedAt` INTEGER NOT NULL, `expiresAt` INTEGER NOT NULL, PRIMARY KEY(`matchId`))",
+        )
+    }
+}
+
+/** Single local Room database `sibaq.db`, version 2 (SPEC §5.1). */
+@Database(
+    entities = [
+        QuestionEntity::class,
+        ProfileEntity::class,
+        RaceHistoryEntity::class,
+        CampaignProgressEntity::class,
+        HifzProgressEntity::class,
+        DailyStateEntity::class,
+        PowerInventoryEntity::class,
+        QuestStateEntity::class,
+        WeeklyLeagueEntity::class,
+        PendingReportEntity::class,
+        MatchCacheEntity::class,
+        TeamEntity::class,
+        TeacherSessionEntity::class,
+        AsyncMatchCacheEntity::class,
+    ],
+    version = 2,
+    exportSchema = false,
+)
+abstract class SibaqDatabase : RoomDatabase() {
+    abstract fun questionDao(): QuestionDao
+    abstract fun profileDao(): ProfileDao
+    abstract fun raceHistoryDao(): RaceHistoryDao
+    abstract fun campaignDao(): CampaignDao
+    abstract fun hifzDao(): HifzDao
+    abstract fun dailyDao(): DailyDao
+    abstract fun powerDao(): PowerDao
+    abstract fun questDao(): QuestDao
+    abstract fun weeklyLeagueDao(): WeeklyLeagueDao
+    abstract fun pendingReportDao(): PendingReportDao
+    abstract fun matchCacheDao(): MatchCacheDao
+    abstract fun teamDao(): TeamDao
+    abstract fun teacherSessionDao(): TeacherSessionDao
+    abstract fun asyncMatchCacheDao(): AsyncMatchCacheDao
+
+    companion object {
+        @Volatile
+        private var instance: SibaqDatabase? = null
+
+        fun get(context: Context): SibaqDatabase =
+            instance ?: synchronized(this) {
+                instance ?: Room.databaseBuilder(
+                    context.applicationContext,
+                    SibaqDatabase::class.java,
+                    "sibaq.db",
+                ).addMigrations(MIGRATION_1_2).build().also { instance = it }
+            }
+
+        /** Test helper: in-memory database. */
+        fun inMemory(context: Context): SibaqDatabase =
+            Room.inMemoryDatabaseBuilder(context, SibaqDatabase::class.java)
+                .allowMainThreadQueries()
+                .build()
+    }
+}

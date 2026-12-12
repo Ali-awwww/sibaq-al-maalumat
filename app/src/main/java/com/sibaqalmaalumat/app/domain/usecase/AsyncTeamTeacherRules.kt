@@ -1,0 +1,142 @@
+package com.sibaqalmaalumat.app.domain.usecase
+
+import java.util.Base64
+import kotlin.random.Random
+
+/**
+ * Async match rules (SPEC §4.11): 2/4/6/8 players, 48-hour window, winner
+ * by score then lowest total duration, creator-only cancel before anyone
+ * joins, wrong-question rematch, "دورك" turn detection.
+ */
+object AsyncRules {
+
+    val VALID_PLAYER_COUNTS = setOf(2, 4, 6, 8)
+
+    /** 48 hours in milliseconds. */
+    const val WINDOW_MS = 48L * 60 * 60 * 1000
+
+    fun isValidPlayerCount(n: Int): Boolean = n in VALID_PLAYER_COUNTS
+
+    fun isExpired(createdAtMs: Long, nowMs: Long): Boolean = nowMs - createdAtMs > WINDOW_MS
+
+    data class PlayerScore(val playerId: String, val score: Int, val totalDurationMs: Long)
+
+    /** Highest score wins; a tie goes to the lowest total duration. */
+    fun winner(scores: List<PlayerScore>): PlayerScore? =
+        scores.sortedWith(compareByDescending<PlayerScore> { it.score }.thenBy { it.totalDurationMs })
+            .firstOrNull()
+
+    /** My turn: I have not submitted, the match is still open, not expired. */
+    fun isMyTurn(mySubmitted: Boolean, status: String, expired: Boolean): Boolean =
+        !mySubmitted && status != "finished" && status != "expired" && !expired
+
+    /** Cancel: the creator only, and only before any opponent joined. */
+    fun canCancel(isCreator: Boolean, joinedCount: Int): Boolean = isCreator && joinedCount <= 1
+
+    data class Answer(val questionId: Int, val correct: Boolean)
+
+    /** Wrong-question rematch keeps only the questions I got wrong (or timed out on). */
+    fun wrongQuestionIds(answers: List<Answer>): List<Int> =
+        answers.filter { !it.correct }.map { it.questionId }
+}
+
+/**
+ * Ghost link (SPEC §4.11): a base64 payload for a finished round — opening
+ * it starts a ghost race against the recorded answers. Format (v1):
+ * `v1|matchId|playerName|qid,qid|chosen,chosen|correct,correct` where
+ * chosen is the option index or -1 for a timeout, and correct is 1/0 per
+ * question (ORDER questions have no option index, so correctness rides
+ * along explicitly). Base64 URL-safe, no padding.
+ */
+object GhostLink {
+
+    data class Payload(
+        val matchId: String,
+        val playerName: String,
+        val questionIds: List<Int>,
+        val chosen: List<Int?>,
+        val correct: List<Boolean> = emptyList(),
+    )
+
+    fun encode(payload: Payload): String {
+        val correct = if (payload.correct.size == payload.questionIds.size) payload.correct
+            else payload.chosen.map { it != null && it != -1 }
+        val raw = buildString {
+            append("v1|")
+            append(payload.matchId.replace("|", ""))
+            append("|")
+            append(payload.playerName.replace("|", ""))
+            append("|")
+            append(payload.questionIds.joinToString(","))
+            append("|")
+            append(payload.chosen.joinToString(",") { (it ?: -1).toString() })
+            append("|")
+            append(correct.joinToString(",") { if (it) "1" else "0" })
+        }
+        val encoded = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(raw.toByteArray(Charsets.UTF_8))
+        return "sibaqalmaalumat://ghost?d=$encoded"
+    }
+
+    fun decode(encoded: String?): Payload? {
+        if (encoded.isNullOrBlank()) return null
+        return try {
+            val raw = String(Base64.getUrlDecoder().decode(encoded), Charsets.UTF_8)
+            val parts = raw.split("|")
+            if (parts.size !in 5..6 || parts[0] != "v1") return null
+            val qids = parts[3].split(",").filter { it.isNotEmpty() }.map { it.toInt() }
+            val chosen = parts[4].split(",").filter { it.isNotEmpty() }.map { it.toIntOrNull() }
+            if (qids.size != chosen.size) return null
+            val correct = if (parts.size == 6) {
+                parts[5].split(",").filter { it.isNotEmpty() }.map { it == "1" }
+            } else {
+                chosen.map { it != null && it != -1 }
+            }
+            if (correct.size != qids.size) return null
+            Payload(parts[1], parts[2], qids, chosen, correct)
+        } catch (_: Exception) {
+            null
+        }
+    }
+}
+
+/**
+ * Teams (SPEC §2.2-ج, §4.12): real teams + chat are LATER; v1 battles the
+ * three FIXED rival teams as a simulation, and the UI must say so.
+ * A correct answer adds +3 ally points to the team total.
+ */
+object TeamRules {
+
+    data class RivalTeam(val name: String, val emoji: String)
+
+    val RIVAL_TEAMS = listOf(
+        RivalTeam("فرسان الفجر", "⚔️"),
+        RivalTeam("نخبة السيرة", "📜"),
+        RivalTeam("حماة المعرفة", "🛡️"),
+    )
+
+    fun teamTotal(memberScores: List<Int>): Int = memberScores.sum()
+
+    fun allyPointsForAnswer(correct: Boolean): Int = if (correct) 3 else 0
+
+    fun allyPointsForCorrectCount(correctCount: Int): Int = correctCount * 3
+}
+
+/**
+ * Teacher sessions (SPEC §4.13, §3.6): a 5-digit code, 24-hour lifetime,
+ * no auth required. Sessions are recorded locally and in Supabase
+ * (`teacher_sessions`) so they survive the app closing.
+ */
+object TeacherRules {
+
+    /** 24 hours in milliseconds. */
+    const val WINDOW_MS = 24L * 60 * 60 * 1000
+
+    fun isValidCode(code: String): Boolean =
+        code.length == 5 && code.all { it.isDigit() }
+
+    fun genCode(random: Random = Random.Default): String =
+        (10000 + random.nextInt(90000)).toString()
+
+    fun isExpired(createdAtMs: Long, nowMs: Long): Boolean = nowMs - createdAtMs > WINDOW_MS
+}

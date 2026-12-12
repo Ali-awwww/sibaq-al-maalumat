@@ -1,0 +1,701 @@
+package com.sibaqalmaalumat.app.ui.race
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.sibaqalmaalumat.app.data.repository.DailyRepository
+import com.sibaqalmaalumat.app.data.repository.OnlineRepository
+import com.sibaqalmaalumat.app.data.repository.ProfileRepository
+import com.sibaqalmaalumat.app.data.repository.QuestRepository
+import com.sibaqalmaalumat.app.data.repository.QuestionRepository
+import com.sibaqalmaalumat.app.data.repository.WeeklyLeagueRepository
+import com.sibaqalmaalumat.app.domain.model.Achievement
+import com.sibaqalmaalumat.app.domain.model.LiveFinishData
+import com.sibaqalmaalumat.app.domain.model.LiveRaceLink
+import com.sibaqalmaalumat.app.domain.model.LiveSession
+import com.sibaqalmaalumat.app.domain.model.AnswerRecord
+import com.sibaqalmaalumat.app.domain.model.Bot
+import com.sibaqalmaalumat.app.domain.model.HifzType
+import com.sibaqalmaalumat.app.domain.model.Power
+import com.sibaqalmaalumat.app.domain.model.Question
+import com.sibaqalmaalumat.app.domain.model.RaceMode
+import com.sibaqalmaalumat.app.domain.model.RaceResult
+import com.sibaqalmaalumat.app.domain.model.RaceState
+import com.sibaqalmaalumat.app.domain.scoring.Scoring
+import com.sibaqalmaalumat.app.domain.selection.Mulberry32
+import com.sibaqalmaalumat.app.domain.selection.QuestionSelection
+import com.sibaqalmaalumat.app.domain.selection.seededShuffle
+import com.sibaqalmaalumat.app.domain.usecase.BotEngine
+import com.sibaqalmaalumat.app.domain.usecase.CampaignRules
+import com.sibaqalmaalumat.app.util.Haptics
+import com.sibaqalmaalumat.app.util.Sounds
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** Per-question timer: 15 s by default (SPEC §4.1). */
+const val QUESTION_SECONDS = 15
+
+/** Feedback pause after answering: exactly 3 s (SPEC §4.1). */
+const val FEEDBACK_MS = 3000L
+
+/**
+ * The race engine (slices 1, 2, 4): one ViewModel drives every race mode.
+ * Timers are measured from start timestamps, never from tick counts (§4.1),
+ * so pause/resume cannot grant extra time.
+ */
+class RaceViewModel(
+    private val questionsRepo: QuestionRepository,
+    private val profilesRepo: ProfileRepository,
+    private val sounds: Sounds,
+    private val haptics: Haptics,
+    private val nowMs: () -> Long = { System.currentTimeMillis() },
+    /** Test/screenshot seam: when false, no timer or bot jobs run. */
+    private val timersEnabled: Boolean = true,
+    /** Slice 5-8 progress repositories (null in unit tests that do not need them). */
+    private val dailyRepository: DailyRepository? = null,
+    private val questRepository: QuestRepository? = null,
+    private val weeklyLeagueRepository: WeeklyLeagueRepository? = null,
+) : ViewModel() {
+
+    private val _state = MutableStateFlow<RaceState?>(null)
+    val state: StateFlow<RaceState?> = _state.asStateFlow()
+
+    private val _result = MutableStateFlow<RaceResult?>(null)
+    val result: StateFlow<RaceResult?> = _result.asStateFlow()
+
+    private val _secondsLeft = MutableStateFlow(QUESTION_SECONDS)
+    val secondsLeft: StateFlow<Int> = _secondsLeft.asStateFlow()
+
+    private val _modeSecondsLeft = MutableStateFlow<Int?>(null)
+    val modeSecondsLeft: StateFlow<Int?> = _modeSecondsLeft.asStateFlow()
+
+    /** The player's current picked order for ORDER questions. */
+    private val _pickedOrder = MutableStateFlow<List<String>>(emptyList())
+    val pickedOrder: StateFlow<List<String>> = _pickedOrder.asStateFlow()
+
+    private var timerJob: Job? = null
+    private var botJob: Job? = null
+    private var feedbackJob: Job? = null
+    private var pollJob: Job? = null
+    private var liveLink: LiveRaceLink? = null
+    private var liveSession: LiveSession? = null
+    /** Recorded per-question correctness for a ghost race (slice 7). */
+    private var ghostCorrect: List<Boolean>? = null
+    private var rng = Mulberry32(1)
+    private var answeredCurrent = false
+    private var botCorrectCount = 0
+    private var modeClockMs: Long = 0L
+
+    /** Clear the current race (rematch / leaving the screen). */
+    fun reset() {
+        timerJob?.cancel()
+        botJob?.cancel()
+        feedbackJob?.cancel()
+        pollJob?.cancel()
+        liveLink = null
+        liveSession = null
+        ghostCorrect = null
+        answeredCurrent = false
+        botCorrectCount = 0
+        modeClockMs = 0L
+        _state.value = null
+        _result.value = null
+        _secondsLeft.value = QUESTION_SECONDS
+        _modeSecondsLeft.value = null
+        _pickedOrder.value = emptyList()
+    }
+
+    /** Start a race. Call once per race screen. */
+    fun start(
+        mode: RaceMode,
+        level: Int = 0,
+        hifzType: HifzType? = null,
+        category: String? = null,
+        kidsMode: Boolean = false,
+        opponent: Bot = Bot.SIRAJ,
+    ) {
+        if (_state.value != null) return
+        viewModelScope.launch {
+            val seed = (nowMs() % Int.MAX_VALUE).toInt()
+            rng = Mulberry32(seed)
+            val bank = questionsRepo.regularBank()
+            val hifzBank = questionsRepo.hifzBank()
+            val picked: List<Question> = when (mode) {
+                RaceMode.TRAINING -> QuestionSelection.trainingQuestions(bank, 10, seed, category, kidsMode)
+                RaceMode.SURVIVAL -> QuestionSelection.shuffledStream(bank, seed)
+                RaceMode.TIME_TRIAL_60 -> QuestionSelection.shuffledStream(bank, seed)
+                RaceMode.TIME_TRIAL_120 -> QuestionSelection.shuffledStream(bank, seed)
+                RaceMode.CAMPAIGN -> campaignQuestions(bank, level)
+                RaceMode.HIFZ -> hifzQuestions(hifzBank, hifzType, seed)
+                RaceMode.DAILY -> dailyQuestions(bank)
+                else -> QuestionSelection.trainingQuestions(bank, 10, seed, category, kidsMode)
+            }
+            modeClockMs = when (mode) {
+                RaceMode.TIME_TRIAL_60 -> 60_000L
+                RaceMode.TIME_TRIAL_120 -> 120_000L
+                else -> 0L
+            }
+            val now = nowMs()
+            _state.value = RaceState(
+                mode = mode,
+                questions = picked,
+                opponentName = if (mode == RaceMode.CAMPAIGN) "🎯" else opponent.nameAr,
+                questionStartedAtMs = now,
+                raceStartedAtMs = now,
+                modeEndsAtMs = if (modeClockMs > 0) now + modeClockMs else 0L,
+                campaignLevel = level,
+                hifzType = hifzType,
+                questionSeconds = QUESTION_SECONDS,
+            )
+            _modeSecondsLeft.value = if (modeClockMs > 0) (modeClockMs / 1000).toInt() else null
+            beginQuestion()
+        }
+    }
+
+    /**
+     * Start a live online race (slice 6): the questions are the room-seeded
+     * set (regular count + 3 spare tiebreak questions), the timer comes
+     * from the room settings, and the opponent feed is the live link.
+     * [startIndex]/[startingScore] resume a cached race (SPEC §2.2-أ).
+     */
+    fun startOnline(
+        session: LiveSession,
+        questions: List<Question>,
+        link: LiveRaceLink,
+        startIndex: Int = 0,
+        startingScore: Int = 0,
+    ) {
+        if (_state.value != null) return
+        liveLink = link
+        liveSession = session
+        val now = nowMs()
+        _state.value = RaceState(
+            mode = session.mode,
+            questions = questions,
+            questionIndex = startIndex.coerceIn(0, questions.size - 1),
+            playerScore = startingScore,
+            opponentName = session.opponentName,
+            questionStartedAtMs = now,
+            raceStartedAtMs = now,
+            modeEndsAtMs = if ((session.matchSeconds ?: 0) > 0) now + (session.matchSeconds!! * 1000L) else 0L,
+            questionSeconds = session.questionSeconds,
+            regularQuestionCount = session.questionCount,
+        )
+        _secondsLeft.value = session.questionSeconds
+        _modeSecondsLeft.value = session.matchSeconds
+        beginQuestion()
+        startOpponentPoll()
+    }
+
+    /** Poll the opponent's score every 2 s (SPEC §5.2 polling fallback). */
+    private fun startOpponentPoll() {
+        if (!timersEnabled) return
+        pollJob?.cancel()
+        pollJob = viewModelScope.launch {
+            while (true) {
+                delay(2000)
+                val s = _state.value ?: return@launch
+                if (s.finished) return@launch
+                val link = liveLink ?: return@launch
+                try {
+                    val (score, index) = link.pollOpponent() ?: continue
+                    _state.update {
+                        it?.copy(opponentScore = score, opponentQuestionIndex = index)
+                    }
+                } catch (_: Exception) {
+                    // Polling is best-effort; the next round retries.
+                }
+            }
+        }
+    }
+
+    /**
+     * Start an async turn (slice 7, SPEC §4.11): I play the room-seeded
+     * set alone, in my own time; scores are compared after I submit.
+     * No bot, no live link — the opponent lane stays empty until the
+     * compare screen.
+     */
+    fun startAsync(questions: List<Question>, questionSeconds: Int = 15) {
+        if (_state.value != null) return
+        val now = nowMs()
+        _state.value = RaceState(
+            mode = RaceMode.ASYNC,
+            questions = questions,
+            opponentName = "—",
+            questionStartedAtMs = now,
+            raceStartedAtMs = now,
+            questionSeconds = questionSeconds,
+            regularQuestionCount = questions.size,
+        )
+        _secondsLeft.value = questionSeconds
+        beginQuestion()
+    }
+
+    /**
+     * Start a ghost race (slice 7, SPEC §4.11): the opponent replays a
+     * recorded round — it answers each question correctly exactly when
+     * the original player did, halfway through the question time.
+     */
+    fun startGhost(questions: List<Question>, ghostCorrect: List<Boolean>, ghostName: String) {
+        if (_state.value != null) return
+        this.ghostCorrect = ghostCorrect
+        val now = nowMs()
+        _state.value = RaceState(
+            mode = RaceMode.GHOST,
+            questions = questions,
+            opponentName = ghostName,
+            questionStartedAtMs = now,
+            raceStartedAtMs = now,
+            questionSeconds = QUESTION_SECONDS,
+            regularQuestionCount = questions.size,
+        )
+        _secondsLeft.value = QUESTION_SECONDS
+        beginQuestion()
+    }
+
+    /**
+     * Start a team battle (slice 7, SPEC §4.12): my team vs one of the
+     * three fixed rival teams — a simulation, labelled so in the UI.
+     * The bot plays the rival; a correct answer adds +3 ally points.
+     */
+    fun startTeamBattle(rivalName: String, questions: List<Question>) {
+        if (_state.value != null) return
+        val now = nowMs()
+        _state.value = RaceState(
+            mode = RaceMode.TEAM_BATTLE,
+            questions = questions,
+            opponentName = rivalName,
+            questionStartedAtMs = now,
+            raceStartedAtMs = now,
+            questionSeconds = QUESTION_SECONDS,
+            regularQuestionCount = questions.size,
+        )
+        _secondsLeft.value = QUESTION_SECONDS
+        beginQuestion()
+    }
+
+    private fun campaignQuestions(bank: List<Question>, level: Int): List<Question> {
+        val chapter = CampaignRules.chapterForLevel(level)
+        val (easy, medium, hard) = chapter.mix(level)
+        val seedRng = Mulberry32(CampaignRules.levelSeed(level))
+        fun pick(difficulty: com.sibaqalmaalumat.app.domain.model.Difficulty, n: Int): List<Question> {
+            val pool = bank.filter { it.difficulty == difficulty }
+            return seededShuffle(pool, seedRng).take(n)
+        }
+        return seededShuffle(
+            pick(com.sibaqalmaalumat.app.domain.model.Difficulty.EASY, easy) +
+                pick(com.sibaqalmaalumat.app.domain.model.Difficulty.MEDIUM, medium) +
+                pick(com.sibaqalmaalumat.app.domain.model.Difficulty.HARD, hard),
+            seedRng,
+        )
+    }
+
+    private fun hifzQuestions(bank: List<Question>, type: HifzType?, seed: Int): List<Question> {
+        val pool = if (type == null) bank else bank.filter { it.hifzType == type }
+        return seededShuffle(pool, Mulberry32(seed)).take(10)
+    }
+
+    private fun dailyQuestions(bank: List<Question>): List<Question> {
+        val today = java.time.LocalDate.now()
+        val dateSeed = today.year * 10000 + today.monthValue * 100 + today.dayOfMonth
+        return QuestionSelection.dailyQuestions(bank, dateSeed)
+    }
+
+    private fun beginQuestion() {
+        val s = _state.value ?: return
+        answeredCurrent = false
+        _pickedOrder.value = emptyList()
+        _state.update { it?.copy(questionStartedAtMs = nowMs(), botAnsweredCurrent = false, botCorrectCurrent = false) }
+        _secondsLeft.value = QUESTION_SECONDS
+        startTimer()
+        scheduleBot()
+    }
+
+    private fun startTimer() {
+        if (!timersEnabled) return
+        timerJob?.cancel()
+        timerJob = viewModelScope.launch {
+            while (true) {
+                val s = _state.value ?: return@launch
+                if (s.finished) return@launch
+                val now = nowMs()
+                val elapsed = now - s.questionStartedAtMs
+                val left = s.questionSeconds - (elapsed / 1000).toInt()
+                _secondsLeft.value = left.coerceAtLeast(0)
+                if (s.modeEndsAtMs > 0) {
+                    val modeLeft = ((s.modeEndsAtMs - now) / 1000).toInt()
+                    _modeSecondsLeft.value = modeLeft.coerceAtLeast(0)
+                    if (modeLeft <= 0) {
+                        finishRace()
+                        return@launch
+                    }
+                }
+                if (left <= 0 && !answeredCurrent) {
+                    onTimeout()
+                    return@launch
+                }
+                delay(100)
+            }
+        }
+    }
+
+    /** The bot answers after a random 2.2-6.1 s (SPEC §4.1). Frozen = waits 5 s. */
+    private fun scheduleBot() {
+        if (!timersEnabled) return
+        botJob?.cancel()
+        val s = _state.value ?: return
+        if (s.mode == RaceMode.TIME_TRIAL_60 || s.mode == RaceMode.TIME_TRIAL_120 ||
+            s.mode == RaceMode.HIFZ || s.mode == RaceMode.CAMPAIGN || s.mode == RaceMode.DAILY ||
+            s.mode == RaceMode.RANDOM_ONLINE || s.mode == RaceMode.FRIEND_ROOM ||
+            s.mode == RaceMode.ASYNC
+        ) return // No bot in these modes (SPEC §4.1); live races use the link.
+        botJob = viewModelScope.launch {
+            val frozen = s.frozenUntilMs > nowMs()
+            // A ghost replays the recorded round: it answers halfway
+            // through the question, correctly exactly when the original
+            // player did (slice 7, SPEC §4.11).
+            val isGhost = s.mode == RaceMode.GHOST
+            val delayMs = if (isGhost) (s.questionSeconds * 500L) else BotEngine.answerDelayMs(rng) + if (frozen) 5000L else 0L
+            delay(delayMs)
+            val current = _state.value ?: return@launch
+            if (answeredCurrent || current.finished) return@launch
+            val q = current.currentQuestion ?: return@launch
+            val botCorrect = if (isGhost) {
+                ghostCorrect?.getOrNull(current.questionIndex) ?: false
+            } else {
+                BotEngine.answersCorrectly(q, rng)
+            }
+            if (botCorrect) botCorrectCount++
+            _state.update {
+                it?.copy(
+                    botAnsweredCurrent = true,
+                    botCorrectCurrent = botCorrect,
+                    opponentScore = if (botCorrect) it.opponentScore + 10 else it.opponentScore,
+                )
+            }
+        }
+    }
+
+    /** Player taps an answer option (MCQ / BOOLEAN / COMPLETE). */
+    fun answer(optionIndex: Int) {
+        val s = _state.value ?: return
+        if (answeredCurrent || s.finished) return
+        val q = s.currentQuestion ?: return
+        val correct = optionIndex == q.correctIndex
+        recordAnswer(chosenIndex = optionIndex, chosenOrder = null, correct = correct)
+    }
+
+    /** Player taps an option while building an ORDER answer. */
+    fun toggleOrderOption(option: String) {
+        val picked = _pickedOrder.value.toMutableList()
+        if (picked.contains(option)) picked.remove(option) else picked.add(option)
+        _pickedOrder.value = picked
+    }
+
+    /** Player confirms an ORDER answer. */
+    fun confirmOrder() {
+        val s = _state.value ?: return
+        if (answeredCurrent || s.finished) return
+        val q = s.currentQuestion ?: return
+        val correct = _pickedOrder.value == q.correctOrder
+        recordAnswer(chosenIndex = null, chosenOrder = _pickedOrder.value.toList(), correct = correct)
+    }
+
+    private fun recordAnswer(chosenIndex: Int?, chosenOrder: List<String>?, correct: Boolean) {
+        val s = _state.value ?: return
+        val q = s.currentQuestion ?: return
+        answeredCurrent = true
+        timerJob?.cancel()
+        botJob?.cancel()
+        val beforeBot = !s.botAnsweredCurrent
+        val doubled = s.doubledNext
+        val points = Scoring.pointsForAnswer(correct, beforeBot, doubled)
+        val answerTime = nowMs() - s.questionStartedAtMs
+        val record = AnswerRecord(q, chosenIndex, chosenOrder, correct, points, answerTime, beforeBot)
+        val newStreak = if (correct) s.streak + 1 else 0
+        if (correct) sounds.correct() else sounds.wrong()
+        if (correct) haptics.correct() else haptics.wrong()
+        _state.update {
+            it?.copy(
+                playerScore = it.playerScore + points,
+                streak = newStreak,
+                bestStreakInRace = maxOf(it.bestStreakInRace, newStreak),
+                doubledNext = false,
+                answers = it.answers + record,
+                feedbackUntilMs = nowMs() + FEEDBACK_MS,
+            )
+        }
+        // Live race: push my score + index to the server after each answer.
+        val link = liveLink
+        if (link != null) {
+            val score = s.playerScore + points
+            val index = s.questionIndex
+            viewModelScope.launch {
+                try { link.pushScore(score, index) } catch (_: Exception) { /* best effort */ }
+            }
+        }
+        // Survival ends on the first wrong answer (after feedback, SPEC §4.3).
+        // With timers off (screenshots/tests) the feedback card stays until "next".
+        if (!timersEnabled) return
+        feedbackJob?.cancel()
+        feedbackJob = viewModelScope.launch {
+            delay(FEEDBACK_MS)
+            val cur = _state.value ?: return@launch
+            if (cur.mode == RaceMode.SURVIVAL && !correct) {
+                finishRace()
+            } else if (cur.isLastQuestion && cur.mode != RaceMode.SURVIVAL &&
+                cur.mode != RaceMode.TIME_TRIAL_60 && cur.mode != RaceMode.TIME_TRIAL_120
+            ) {
+                finishRace()
+            } else {
+                advance()
+            }
+        }
+    }
+
+    /** Timeout counts as a wrong answer (SPEC §4.1). */
+    private fun onTimeout() {
+        val s = _state.value ?: return
+        if (answeredCurrent || s.finished) return
+        recordAnswer(chosenIndex = -1, chosenOrder = null, correct = false)
+    }
+
+    /** "Next question" button: advance early from feedback (SPEC §4.1). */
+    fun nextEarly() {
+        val s = _state.value ?: return
+        if (!answeredCurrent || s.finished) return
+        feedbackJob?.cancel()
+        val lastAnswerCorrect = s.answers.lastOrNull()?.correct ?: false
+        if (s.mode == RaceMode.SURVIVAL && !lastAnswerCorrect) {
+            finishRace()
+            return
+        }
+        if (s.isLastQuestion && s.mode != RaceMode.SURVIVAL &&
+            s.mode != RaceMode.TIME_TRIAL_60 && s.mode != RaceMode.TIME_TRIAL_120
+        ) {
+            finishRace()
+            return
+        }
+        advance()
+    }
+
+    private fun advance() {
+        val s = _state.value ?: return
+        if (s.mode == RaceMode.SURVIVAL || s.mode == RaceMode.TIME_TRIAL_60 || s.mode == RaceMode.TIME_TRIAL_120) {
+            // Endless stream: move to the next question in the shuffled list.
+            val nextIndex = s.questionIndex + 1
+            if (nextIndex >= s.questions.size) {
+                // Re-shuffle the bank for a fresh stream (no repeats within a stream).
+                viewModelScope.launch {
+                    val bank = questionsRepo.regularBank()
+                    val more = QuestionSelection.shuffledStream(bank, (nowMs() % Int.MAX_VALUE).toInt())
+                    _state.update { it?.copy(questions = it.questions + more, questionIndex = nextIndex) }
+                    beginQuestion()
+                }
+                return
+            }
+            _state.update { it?.copy(questionIndex = nextIndex) }
+            beginQuestion()
+            return
+        }
+        _state.update { it?.copy(questionIndex = it.questionIndex + 1) }
+        beginQuestion()
+    }
+
+    /** Use a power (once per race, SPEC §4.1). */
+    fun usePower(power: Power) {
+        val s = _state.value ?: return
+        if (s.finished || answeredCurrent) return
+        if (power !in s.powersLeft) return
+        when (power) {
+            Power.SKIP -> {
+                sounds.click()
+                _state.update { it?.copy(powersLeft = it.powersLeft - power) }
+                timerJob?.cancel()
+                botJob?.cancel()
+                if (s.isLastQuestion && s.mode != RaceMode.SURVIVAL) finishRace() else advance()
+            }
+            Power.FREEZE -> {
+                sounds.click()
+                _state.update {
+                    it?.copy(powersLeft = it.powersLeft - power, frozenUntilMs = nowMs() + 5000L)
+                }
+                scheduleBot() // re-schedule with the freeze delay
+            }
+            Power.DOUBLE -> {
+                sounds.click()
+                _state.update { it?.copy(powersLeft = it.powersLeft - power, doubledNext = true) }
+            }
+        }
+    }
+
+    /** Quit the race early (from the top bar). */
+    fun quit() {
+        timerJob?.cancel()
+        botJob?.cancel()
+        feedbackJob?.cancel()
+        pollJob?.cancel()
+        _state.update { it?.copy(finished = true) }
+    }
+
+    private fun finishRace() {
+        timerJob?.cancel()
+        botJob?.cancel()
+        feedbackJob?.cancel()
+        pollJob?.cancel()
+        val s = _state.value ?: return
+        if (s.finished) return
+        val correct = s.answers.count { it.correct }
+        val total = s.answers.size
+        val isLive = s.mode == RaceMode.RANDOM_ONLINE || s.mode == RaceMode.FRIEND_ROOM
+        // Sudden-death tiebreak (SPEC §4.1, live races only): tied after the
+        // last regular question → up to 3 spare questions from the room seed.
+        // Both devices draw the same spares, so the round stays in sync.
+        if (isLive && s.playerScore == s.opponentScore &&
+            s.tiebreakRound < com.sibaqalmaalumat.app.domain.usecase.RoomRules.MAX_TIEBREAK_ROUNDS &&
+            !(s.modeEndsAtMs > 0 && nowMs() >= s.modeEndsAtMs)
+        ) {
+            val regularCount = s.totalQuestions
+            val nextIndex = regularCount + s.tiebreakRound
+            if (nextIndex < s.questions.size) {
+                _state.update {
+                    it?.copy(
+                        questionIndex = nextIndex,
+                        tiebreakRound = it.tiebreakRound + 1,
+                        tiebreakActive = true,
+                    )
+                }
+                beginQuestion()
+                startOpponentPoll()
+                return
+            }
+        }
+        val won = when (s.mode) {
+            RaceMode.CAMPAIGN -> CampaignRules.passed(correct, s.campaignLevel)
+            RaceMode.HIFZ -> com.sibaqalmaalumat.app.domain.scoring.Scoring.hifzPassed(correct, total)
+            RaceMode.SURVIVAL, RaceMode.TIME_TRIAL_60, RaceMode.TIME_TRIAL_120 -> correct > 0
+            else -> s.playerScore > s.opponentScore
+        }
+        val stars = if (s.mode == RaceMode.CAMPAIGN) CampaignRules.stars(correct, s.campaignLevel) else 0
+        val passed = won
+        val xp = Scoring.xpForRace(s.mode, s.playerScore, won, stars, passed)
+        // Team battle: +3 ally points per correct answer (SPEC §4.12).
+        val allyPoints = if (s.mode == RaceMode.TEAM_BATTLE) correct * 3 else 0
+        val finalState = s.copy(finished = true)
+        _state.value = finalState
+        _result.value = RaceResult(
+            mode = s.mode,
+            playerScore = s.playerScore,
+            opponentScore = s.opponentScore,
+            opponentName = s.opponentName,
+            correct = correct,
+            total = total,
+            won = won,
+            xpEarned = xp,
+            answers = s.answers,
+            stars = stars,
+            campaignLevel = s.campaignLevel,
+            allyPoints = allyPoints,
+        )
+        viewModelScope.launch {
+            try {
+                val today = java.time.LocalDate.now().toString()
+                // Daily challenge: first completion today adds +50 XP and the
+                // daily achievement (dual enforcement, SPEC §4.8).
+                var finalXp = xp
+                val extraAchievements = mutableListOf<Achievement>()
+                if (s.mode == RaceMode.DAILY) {
+                    val first = dailyRepository?.completeIfFirst(
+                        today,
+                        score = s.playerScore,
+                        correct = correct,
+                        durationSeconds = (nowMs() - s.raceStartedAtMs) / 1000,
+                    ) ?: false
+                    if (first) {
+                        finalXp += Scoring.DAILY_BONUS_XP
+                        extraAchievements += Achievement.DAILY
+                        questRepository?.recordDailyDone(today)
+                    }
+                }
+                questRepository?.recordRace(today, correct)
+                weeklyLeagueRepository?.addPoints(
+                    com.sibaqalmaalumat.app.domain.usecase.WeeklyLeague.weekIdFor(java.time.LocalDate.now()),
+                    finalXp,
+                )
+                val profile = profilesRepo.get()
+                val updated = profilesRepo.recordRace(
+                    profile = profile,
+                    won = won,
+                    correct = correct,
+                    answered = total,
+                    xpEarned = finalXp,
+                    bestStreakInRace = s.bestStreakInRace,
+                    survivalBest = if (s.mode == RaceMode.SURVIVAL) correct else null,
+                    timeTrialBest = when (s.mode) {
+                        RaceMode.TIME_TRIAL_60 -> "60" to correct
+                        RaceMode.TIME_TRIAL_120 -> "120" to correct
+                        else -> null
+                    },
+                    entry = com.sibaqalmaalumat.app.domain.model.RaceHistoryEntry(
+                        date = nowMs(),
+                        mode = s.mode.id,
+                        score = s.playerScore,
+                        correct = correct,
+                        total = total,
+                        won = won,
+                        opponentName = s.opponentName,
+                    ),
+                )
+                val unlocked = profilesRepo.newlyUnlocked(updated, correct, total, won) + extraAchievements
+                if (unlocked.isNotEmpty()) {
+                    profilesRepo.grantAchievements(updated, unlocked)
+                    _result.update {
+                        it?.copy(
+                            xpEarned = finalXp,
+                            newAchievements = unlocked,
+                        )
+                    }
+                } else if (finalXp != xp) {
+                    _result.update { it?.copy(xpEarned = finalXp) }
+                }
+                if (won) {
+                    sounds.win()
+                    haptics.win()
+                }
+                // Live race: finish on the server (result row, Elo, room close).
+                val link = liveLink
+                if (link != null && isLive) {
+                    try {
+                        link.finish(
+                            LiveFinishData(
+                                playerScore = s.playerScore,
+                                opponentScore = s.opponentScore,
+                                correct = correct,
+                                total = total,
+                                bestStreak = s.bestStreakInRace,
+                                durationSeconds = (nowMs() - s.raceStartedAtMs) / 1000,
+                                answersJson = OnlineRepository.answersToJson(s.answers),
+                            ),
+                        )
+                    } catch (_: Exception) {
+                        // Server finish is best-effort; the local result stands.
+                    }
+                }
+            } catch (_: Exception) {
+                // Progress saving is best-effort; the result screen still shows.
+            }
+        }
+    }
+
+    override fun onCleared() {
+        timerJob?.cancel()
+        botJob?.cancel()
+        feedbackJob?.cancel()
+        pollJob?.cancel()
+        super.onCleared()
+    }
+}

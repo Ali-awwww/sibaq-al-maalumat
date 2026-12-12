@@ -1,0 +1,144 @@
+package com.sibaqalmaalumat.app
+
+import android.app.Application
+import android.content.Context
+import com.sibaqalmaalumat.app.data.local.BankLoader
+import com.sibaqalmaalumat.app.data.local.LegacyMigration
+import com.sibaqalmaalumat.app.data.local.SettingsStore
+import com.sibaqalmaalumat.app.data.local.SibaqDatabase
+import com.sibaqalmaalumat.app.data.remote.SupabaseAuth
+import com.sibaqalmaalumat.app.data.remote.SupabaseClient
+import com.sibaqalmaalumat.app.data.remote.SupabaseDailyStore
+import com.sibaqalmaalumat.app.data.remote.UrlConnectionTransport
+import com.sibaqalmaalumat.app.data.repository.AsyncRepository
+import com.sibaqalmaalumat.app.data.repository.DailyRepository
+import com.sibaqalmaalumat.app.data.repository.OnlineRepository
+import com.sibaqalmaalumat.app.data.repository.PowerRepository
+import com.sibaqalmaalumat.app.data.repository.ProfileRepository
+import com.sibaqalmaalumat.app.data.repository.QuestRepository
+import com.sibaqalmaalumat.app.data.repository.QuestionRepository
+import com.sibaqalmaalumat.app.data.repository.TeamRepository
+import com.sibaqalmaalumat.app.data.repository.TeacherRepository
+import com.sibaqalmaalumat.app.data.repository.WeeklyLeagueRepository
+import com.sibaqalmaalumat.app.domain.model.Profile
+import com.sibaqalmaalumat.app.util.Haptics
+import com.sibaqalmaalumat.app.util.Sounds
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+
+/**
+ * Single centralized container (SPEC §6.1 builder's decision: no Hilt/Koin).
+ * Owns the database, repositories, settings and sound/haptic helpers.
+ */
+class AppContainer(private val context: Context) {
+
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    val db: SibaqDatabase by lazy { SibaqDatabase.get(context) }
+    val settings = SettingsStore(context)
+    val questions = QuestionRepository(db)
+    val profiles = ProfileRepository(db)
+    val powers = PowerRepository(db)
+    val quests = QuestRepository(db)
+    val weeklyLeague = WeeklyLeagueRepository(db)
+
+    // Online stack (slice 6): plain-HTTPS Supabase client, no new SDK.
+    val httpTransport = UrlConnectionTransport()
+    val auth = SupabaseAuth(httpTransport, settings)
+    val supabase = SupabaseClient(httpTransport, auth)
+    val daily = DailyRepository(db, SupabaseDailyStore(supabase, auth))
+    val online = OnlineRepository(auth, supabase, db, settings, profiles)
+    val async = AsyncRepository(supabase, auth, settings, db)
+    val teams = TeamRepository(settings, db)
+    val teacher = TeacherRepository(supabase, auth, db)
+    val sounds = Sounds(context)
+    val haptics = Haptics(context)
+
+    /**
+     * First-launch setup: seed the Room bank from assets, run the legacy
+     * `ilmrace-*` migration when reachable, and record the daily streak.
+     * Never blocks the UI: the home screen shows at once, play works as
+     * soon as the bank is seeded (a 588 KB asset parse, well under 2 s).
+     */
+    fun initialize(onReady: () -> Unit = {}) {
+        scope.launch {
+            try {
+                if (!settings.isBankSeeded()) {
+                    BankLoader.seedIfEmpty(context, db)
+                    settings.setBankSeeded(true)
+                }
+                // Legacy migration (SPEC §5.1): only when a profile is still fresh.
+                val current = profiles.get()
+                if (current.games == 0 && current.xp == 0) {
+                    val legacy = LegacyMigration.readLegacy(context)
+                    if (legacy.migrated) {
+                        profiles.save(
+                            current.copy(
+                                xp = legacy.xp,
+                                games = legacy.games,
+                                wins = legacy.wins,
+                                bestStreak = legacy.bestStreak,
+                                name = legacy.name ?: current.name,
+                            ),
+                        )
+                        settings.setUnlockedLevel(legacy.unlockedLevel)
+                        LegacyMigration.clearLegacy(context)
+                    }
+                }
+                // Daily streak bookkeeping (SPEC §2.7-هـ).
+                val today = LocalDate.now().toString()
+                val lastOpened = settings.getLastOpenedDate()
+                if (lastOpened != today) {
+                    val previous = settings.streakDays.first()
+                    val newStreak = when {
+                        lastOpened == null -> 1
+                        lastOpened == LocalDate.now().minusDays(1).toString() -> previous + 1
+                        else -> 1
+                    }
+                    settings.setStreakDays(newStreak)
+                    settings.setLastOpenedDate(today)
+                }
+                // Best-effort online queues (slice 6): Elo retries + pending
+                // question reports. Never blocks startup; fails silently.
+                try {
+                    online.drainEloQueue()
+                    online.flushPendingReports()
+                } catch (_: Exception) {
+                    // Offline: the queues wait for the next launch.
+                }
+            } catch (_: Exception) {
+                // Initialization is best-effort; the app still opens.
+            }
+            onReady()
+        }
+    }
+}
+
+class SibaqApp : Application(), androidx.work.Configuration.Provider {
+    lateinit var container: AppContainer
+        private set
+
+    /** WorkManager manual init (SPEC §4.14): on-demand config so the
+     *  reminders work even where androidx.startup has not run yet
+     *  (e.g. Robolectric tests). */
+    override val workManagerConfiguration: androidx.work.Configuration
+        get() = androidx.work.Configuration.Builder().build()
+
+    override fun onCreate() {
+        super.onCreate()
+        container = AppContainer(this)
+        // Local reminders (slice 8, SPEC §4.14): channel + 6-hourly worker.
+        // Best-effort: a scheduling failure never blocks startup.
+        try {
+            com.sibaqalmaalumat.app.work.ReminderWorker.createChannel(this)
+            com.sibaqalmaalumat.app.work.ReminderWorker.schedule(this)
+        } catch (_: Exception) {
+            // Reminders will be scheduled on the next launch.
+        }
+        container.initialize()
+    }
+}

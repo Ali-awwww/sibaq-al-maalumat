@@ -1,0 +1,86 @@
+package com.sibaqalmaalumat.app.domain.usecase
+
+import com.sibaqalmaalumat.app.domain.model.Bot
+import com.sibaqalmaalumat.app.domain.model.Power
+import com.sibaqalmaalumat.app.domain.selection.Mulberry32
+
+/**
+ * Tournament rules (SPEC §4.7): 3 knockout rounds vs سراج ← حافظ ← قارئ.
+ * Losing a round ends the tournament; winning all 3 = champion + 100 XP.
+ */
+object TournamentRules {
+
+    const val ROUND_COUNT = 3
+    const val championBonusXp = 100
+
+    fun roundOpponents(): List<Bot> = listOf(Bot.SIRAJ, Bot.HAFIZ, Bot.QARI)
+
+    fun start(): TournamentState = TournamentState(round = 1, opponent = Bot.SIRAJ)
+
+    /** State after a round: advance, or end (champion only after round 3). */
+    fun afterRound(state: TournamentState, won: Boolean): TournamentState {
+        if (!won) return state.copy(over = true, champion = false)
+        if (state.round >= ROUND_COUNT) return state.copy(over = true, champion = true)
+        val nextRound = state.round + 1
+        return state.copy(round = nextRound, opponent = roundOpponents()[nextRound - 1])
+    }
+
+    data class TournamentState(
+        val round: Int,
+        val opponent: Bot,
+        val over: Boolean = false,
+        val champion: Boolean = false,
+    )
+}
+
+/**
+ * Daily quests (SPEC §3.14 / MAP §3.14): 3 fixed quests.
+ * play-race: play 1 race (+30 XP); correct-10: 10 correct answers (+50 XP);
+ * daily: complete the daily challenge (+60 XP).
+ * Streak bonus: 15 x min(7, streakDays) XP, claimable once a day.
+ */
+object QuestRules {
+
+    data class Quest(val id: String, val labelAr: String, val target: Int, val rewardXp: Int)
+
+    fun quests(): List<Quest> = listOf(
+        Quest("play-race", "العب سباقاً واحداً", 1, 30),
+        Quest("correct-10", "أجب عن 10 إجابات صحيحة", 10, 50),
+        Quest("daily", "أكمل التحدي اليومي", 1, 60),
+    )
+
+    /** Which quests are complete today, from today's counters. */
+    fun progressForDay(racesPlayed: Int, correctAnswers: Int, dailyDone: Boolean): Map<String, Boolean> =
+        mapOf(
+            "play-race" to (racesPlayed >= 1),
+            "correct-10" to (correctAnswers >= 10),
+            "daily" to dailyDone,
+        )
+
+    /** Streak bonus XP: 15 x min(7, streakDays). */
+    fun streakBonusXp(streakDays: Int): Int = 15 * minOf(7, streakDays.coerceAtLeast(0))
+}
+
+/**
+ * Wheel of fortune (SPEC §3.14 / MAP §3.14): once a day, 6 segments —
+ * +25/+50/+100 XP, +1 skip, +1 freeze, +1 double.
+ */
+object WheelRules {
+
+    data class Segment(val labelAr: String, val xp: Int = 0, val power: Power? = null)
+
+    fun segments(): List<Segment> = listOf(
+        Segment("25 نقطة خبرة", xp = 25),
+        Segment("50 نقطة خبرة", xp = 50),
+        Segment("100 نقطة خبرة", xp = 100),
+        Segment("قدرة تخطٍّ", power = Power.SKIP),
+        Segment("قدرة تجميد", power = Power.FREEZE),
+        Segment("قدرة مضاعفة", power = Power.DOUBLE),
+    )
+
+    /** Deterministic spin from a seed (date-seeded in the UI). */
+    fun spin(seed: Int): Segment {
+        val rng = Mulberry32(seed)
+        return segments()[rng.nextInt(segments().size)]
+    }
+}

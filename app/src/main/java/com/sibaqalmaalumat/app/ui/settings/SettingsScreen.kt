@@ -1,0 +1,315 @@
+package com.sibaqalmaalumat.app.ui.settings
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.sibaqalmaalumat.app.data.local.SettingsStore
+import com.sibaqalmaalumat.app.data.repository.ProfileRepository
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+data class SettingsUiState(
+    val language: String = "ar",
+    val theme: String = "dark",
+    val soundFx: Boolean = true,
+    val music: Boolean = false,
+    val haptics: Boolean = true,
+    val kidsMode: Boolean = false,
+    val notifications: Boolean = false,
+)
+
+/** Standalone settings (slice 3, SPEC §3.8). */
+class SettingsViewModel(
+    private val settings: SettingsStore,
+    private val profiles: ProfileRepository,
+) : ViewModel() {
+
+    private val _ui = MutableStateFlow(SettingsUiState())
+    val ui: StateFlow<SettingsUiState> = _ui.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            refreshFromProfile()
+        }
+    }
+
+    private suspend fun refreshFromProfile() {
+        val p = profiles.get()
+        _ui.value = _ui.value.copy(
+            language = p.language,
+            theme = p.theme,
+            soundFx = p.soundFx,
+            music = p.music,
+            haptics = p.haptics,
+            kidsMode = p.kidsMode,
+        )
+    }
+
+    fun setLanguage(value: String) = update { it.copy(language = value) }
+    fun setTheme(value: String) = update { it.copy(theme = value) }
+    fun setSoundFx(value: Boolean) = update { it.copy(soundFx = value) }
+    fun setMusic(value: Boolean) = update { it.copy(music = value) }
+    fun setHaptics(value: Boolean) = update { it.copy(haptics = value) }
+    fun setKidsMode(value: Boolean) = update { it.copy(kidsMode = value) }
+    fun setNotifications(value: Boolean) = update { it.copy(notifications = value) }
+
+    private fun update(transform: (SettingsUiState) -> SettingsUiState) {
+        viewModelScope.launch {
+            val next = transform(_ui.value)
+            _ui.value = next
+            val p = profiles.get()
+            profiles.save(
+                p.copy(
+                    language = next.language,
+                    theme = next.theme,
+                    soundFx = next.soundFx,
+                    music = next.music,
+                    haptics = next.haptics,
+                    kidsMode = next.kidsMode,
+                ),
+            )
+            settings.setLanguage(next.language)
+            settings.setTheme(next.theme)
+            settings.setSoundFx(next.soundFx)
+            settings.setMusic(next.music)
+            settings.setHaptics(next.haptics)
+            settings.setKidsMode(next.kidsMode)
+        }
+    }
+
+    /** Clear local play data (with confirmation in the UI). */
+    fun clearLocalData(onDone: () -> Unit) {
+        viewModelScope.launch {
+            profiles.save(
+                com.sibaqalmaalumat.app.domain.model.Profile(),
+            )
+            onDone()
+        }
+    }
+}
+
+/**
+ * Settings screen (SPEC §3.8): language (AR/EN switches direction at once),
+ * theme, sound FX, music (off by default), haptics, notifications, kids
+ * mode, clear local data, about.
+ */
+@Composable
+fun SettingsScreen(
+    viewModel: SettingsViewModel,
+    onBack: () -> Unit,
+    onRequestNotificationPermission: () -> Unit,
+    notificationPermissionGranted: Boolean,
+) {
+    val ui by viewModel.ui.collectAsState()
+    var showClearConfirm by remember { mutableStateOf(false) }
+    var cleared by remember { mutableStateOf(false) }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            title = { Text("مسح بيانات اللعب المحلية؟") },
+            text = { Text("سيُحذف تقدمك المحلي (النقاط، المستويات، السجل). لا يمكن التراجع.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearConfirm = false
+                        viewModel.clearLocalData { cleared = true }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) { Text("مسح") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) { Text("إلغاء") }
+            },
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack, modifier = Modifier.height(48.dp)) {
+                Text("← رجوع", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(modifier = Modifier.weight(1f))
+            Text("الإعدادات", style = MaterialTheme.typography.titleLarge)
+        }
+        Spacer(modifier = Modifier.height(14.dp))
+
+        SectionCard("اللغة") {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
+            Row(modifier = Modifier.fillMaxWidth()) {
+                OptionChip("العربية", selected = ui.language == "ar", modifier = Modifier.weight(1f)) {
+                    viewModel.setLanguage("ar")
+                    scope.launch {
+                        kotlinx.coroutines.delay(300)
+                        (context as? android.app.Activity)?.recreate()
+                    }
+                }
+                OptionChip("English", selected = ui.language == "en", modifier = Modifier.weight(1f)) {
+                    viewModel.setLanguage("en")
+                    scope.launch {
+                        kotlinx.coroutines.delay(300)
+                        (context as? android.app.Activity)?.recreate()
+                    }
+                }
+            }
+            Text(
+                "تبديل اللغة يعكس اتجاه الواجهة فوراً (RTL/LTR)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+
+        SectionCard("السمة") {
+            Row(modifier = Modifier.fillMaxWidth()) {
+                OptionChip("داكن", selected = ui.theme == "dark", modifier = Modifier.weight(1f)) { viewModel.setTheme("dark") }
+                OptionChip("فاتح", selected = ui.theme == "light", modifier = Modifier.weight(1f)) { viewModel.setTheme("light") }
+                OptionChip("النظام", selected = ui.theme == "system", modifier = Modifier.weight(1f)) { viewModel.setTheme("system") }
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+
+        SectionCard("الصوت والاهتزاز") {
+            ToggleRow("المؤثرات الصوتية", ui.soundFx) { viewModel.setSoundFx(it) }
+            ToggleRow("الموسيقى (مغلقة افتراضياً)", ui.music) { viewModel.setMusic(it) }
+            ToggleRow("الاهتزاز", ui.haptics) { viewModel.setHaptics(it) }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+
+        SectionCard("الإشعارات") {
+            ToggleRow("تذكيرات محلية", ui.notifications) {
+                if (it && !notificationPermissionGranted) onRequestNotificationPermission()
+                else viewModel.setNotifications(it)
+            }
+            if (!notificationPermissionGranted) {
+                Text(
+                    "فعّلها من إعدادات النظام",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+
+        SectionCard("اللعب") {
+            ToggleRow("وضع الأطفال 🧸", ui.kidsMode) { viewModel.setKidsMode(it) }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+
+        SectionCard("البيانات") {
+            OutlinedButton(
+                onClick = { showClearConfirm = true },
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) {
+                Text("مسح بيانات اللعب المحلية")
+            }
+            if (cleared) {
+                Text("تم المسح", style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+
+        SectionCard("عن التطبيق") {
+            Text("سباق المعلومات — v1.0.0 (33)", style = MaterialTheme.typography.bodyMedium)
+            Text("سياسة الخصوصية: لا حساب، لا بيانات تُرسل دون إذنك.", style = MaterialTheme.typography.bodySmall)
+            Text(
+                "المصادر: القرآن الكريم، صحيح البخاري ومسلم، كتب السيرة والتاريخ المعتمدة.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun SectionCard(title: String, content: @Composable () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(14.dp),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Spacer(modifier = Modifier.height(8.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .clickable { onChange(!checked) }
+            .semantics { contentDescription = label },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        // The row is the clickable target (>=48dp); the Switch itself is display-only.
+        Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
+@Composable
+private fun OptionChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Card(
+        modifier = modifier
+            .padding(2.dp)
+            .height(48.dp)
+            .clickable(onClick = onClick),
+        colors = CardDefaults.cardColors(
+            containerColor = if (selected) com.sibaqalmaalumat.app.ui.theme.SibaqColors.Emerald
+            else MaterialTheme.colorScheme.surfaceVariant,
+        ),
+        shape = RoundedCornerShape(10.dp),
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (selected) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(vertical = 10.dp, horizontal = 12.dp),
+        )
+    }
+}

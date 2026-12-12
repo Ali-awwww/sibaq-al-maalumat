@@ -1,0 +1,240 @@
+package com.sibaqalmaalumat.app.data.repository
+
+import com.sibaqalmaalumat.app.data.local.AsyncMatchCacheEntity
+import com.sibaqalmaalumat.app.data.local.SettingsStore
+import com.sibaqalmaalumat.app.data.local.SibaqDatabase
+import com.sibaqalmaalumat.app.data.remote.Match
+import com.sibaqalmaalumat.app.data.remote.ResultRow
+import com.sibaqalmaalumat.app.data.remote.Room
+import com.sibaqalmaalumat.app.data.remote.SupabaseAuth
+import com.sibaqalmaalumat.app.data.remote.SupabaseClient
+import com.sibaqalmaalumat.app.domain.model.Question
+import com.sibaqalmaalumat.app.domain.selection.QuestionSelection
+import com.sibaqalmaalumat.app.domain.usecase.AsyncRules
+import com.sibaqalmaalumat.app.domain.usecase.GhostLink
+import java.time.Instant
+
+/**
+ * Async matches (SPEC §4.11): 2/4/6/8 players, 48 hours, everyone plays
+ * the same room-seeded set. One `matches` row per player (player2 is null);
+ * the compare screen reads the `results` rows. A local cache keeps «مبارياتي»
+ * readable offline.
+ */
+class AsyncRepository(
+    private val client: SupabaseClient,
+    private val auth: SupabaseAuth,
+    private val settings: SettingsStore,
+    private val db: SibaqDatabase,
+) {
+
+    /** Create an async room + my match row; returns the room and my match row, or null offline. */
+    suspend fun createMatch(
+        bank: List<Question>,
+        playerCount: Int,
+        questionCount: Int = 10,
+        questionSeconds: Int = 15,
+    ): Pair<Room, Match?>? {
+        if (!AsyncRules.isValidPlayerCount(playerCount)) return null
+        val myId = auth.ensureAnonymous() ?: return null
+        val room = client.createRoom(
+            mode = "async",
+            hostId = myId,
+            maxPlayers = playerCount,
+            questionCount = questionCount,
+            questionSeconds = questionSeconds,
+        ) ?: return null
+        val expiresAt = Instant.now().plusMillis(AsyncRules.WINDOW_MS).toString()
+        // The shared seeded set (first `questionCount` of the room-seeded
+        // shuffle — async has no live tiebreak, so no spare questions).
+        val questionIds = QuestionSelection.onlineQuestions(bank, questionCount, room.code)
+            .take(questionCount).map { it.id }
+        val match = client.createMatch(
+            roomId = room.id,
+            player1Id = myId,
+            player2Id = null,
+            matchType = "async",
+            questionIds = questionIds,
+            expiresAt = expiresAt,
+        )
+        cacheRoom(room, match?.id, myScore = 0, mySubmitted = false)
+        return room to match
+    }
+
+    /** Join an async room by code; returns the room and my match row, or null when expired/missing/full. */
+    suspend fun joinMatch(code: String): Pair<Room, Match?>? {
+        val myId = auth.ensureAnonymous() ?: return null
+        val room = client.getRoomByCode(code) ?: return null
+        if (room.mode != "async" || room.status != "waiting") return null
+        if (AsyncRules.isExpired(Instant.parse(room.createdAt).toEpochMilli(), System.currentTimeMillis())) return null
+        val existing = client.listMatchesForRoom(room.id)
+        if (existing.size >= room.maxPlayers) return null
+        val mine = existing.firstOrNull { it.player1Id == myId }
+        if (mine != null) return room to mine // already joined
+        val expiresAt = Instant.now().plusMillis(AsyncRules.WINDOW_MS).toString()
+        val match = client.createMatch(
+            roomId = room.id,
+            player1Id = myId,
+            player2Id = null,
+            matchType = "async",
+            questionIds = existing.firstOrNull()?.questionIds ?: emptyList(),
+            expiresAt = expiresAt,
+        )
+        cacheRoom(room, match?.id, myScore = 0, mySubmitted = false)
+        return room to match
+    }
+
+    /** A room by id (for resuming a turn from «مبارياتي»). */
+    suspend fun getRoom(roomId: String): Room? = client.getRoom(roomId)
+
+    /** The seeded question set for a room (same for every player, SPEC §4.11). */
+    fun questionsForRoom(bank: List<Question>, room: Room): List<Question> =
+        QuestionSelection.onlineQuestions(bank, room.questionCount, room.code)
+
+    /** Submit my turn: score + result row, then mark my match row finished. */
+    suspend fun submitTurn(
+        matchId: String,
+        score: Int,
+        correct: Int,
+        wrong: Int,
+        bestStreak: Int,
+        durationSeconds: Long,
+        answersJson: String,
+    ): Boolean {
+        val myId = auth.currentUserId() ?: return false
+        val okResult = client.insertResult(matchId, myId, score, correct, wrong, bestStreak, durationSeconds, answersJson)
+        val okMatch = client.finishMatch(matchId, winnerId = null)
+        if (okResult && okMatch) {
+            db.asyncMatchCacheDao().byId(matchId)?.let {
+                db.asyncMatchCacheDao().upsert(it.copy(myScore = score, mySubmitted = true, status = "finished", updatedAt = System.currentTimeMillis()))
+            }
+        }
+        return okResult && okMatch
+    }
+
+    /** My async matches, newest first; offline falls back to the local cache. */
+    suspend fun myMatches(): List<Match> {
+        val myId = auth.currentUserId()
+        if (myId != null) {
+            val remote = client.listMyMatches(myId, "async")
+            if (remote.isNotEmpty()) return remote
+        }
+        return db.asyncMatchCacheDao().recent().map {
+            Match(
+                id = it.matchId, roomId = "", player1Id = myId ?: "", player2Id = null,
+                player1Score = it.myScore, player2Score = 0,
+                player1QuestionIndex = 0, player2QuestionIndex = 0,
+                status = it.status, winnerId = null, matchType = "async",
+                questionIds = emptyList(), expiresAt = null, challengeDate = null,
+                createdAt = Instant.ofEpochMilli(it.updatedAt).toString(),
+            )
+        }
+    }
+
+    /** Matches still waiting for my turn — the «🔴 دورك» badge source. */
+    suspend fun myTurnMatches(): List<Match> {
+        val myId = auth.currentUserId() ?: return emptyList()
+        val now = System.currentTimeMillis()
+        return client.listMyMatches(myId, "async").filter { m ->
+            val submitted = m.status == "finished"
+            val expired = m.expiresAt?.let {
+                runCatching { AsyncRules.isExpired(Instant.parse(m.createdAt).toEpochMilli(), now) }.getOrDefault(false)
+            } ?: false
+            AsyncRules.isMyTurn(submitted, m.status, expired)
+        }
+    }
+
+    /** All players' rows for one room (compare + group board). */
+    suspend fun roomMatches(roomId: String): List<Match> = client.listMatchesForRoom(roomId)
+
+    /** Result rows for the compare screen. */
+    suspend fun resultsForMatch(matchId: String): List<ResultRow> = client.listResultsForMatch(matchId)
+
+    /** The winner of a finished room: highest score, then lowest duration. */
+    suspend fun winnerOfRoom(roomId: String): AsyncRules.PlayerScore? {
+        val matches = client.listMatchesForRoom(roomId)
+        if (matches.isEmpty()) return null
+        val results = matches.flatMap { m ->
+            client.listResultsForMatch(m.id).map { r ->
+                AsyncRules.PlayerScore(r.playerId, r.score, r.durationSeconds * 1000)
+            }
+        }
+        if (results.isEmpty()) {
+            // Nobody submitted a result row yet: fall back to match scores.
+            return AsyncRules.winner(matches.map { AsyncRules.PlayerScore(it.player1Id, it.player1Score, 0L) })
+        }
+        return AsyncRules.winner(results)
+    }
+
+    /** Cancel: creator only, before any opponent joined (SPEC §4.11). */
+    suspend fun cancelMatch(room: Room, myMatchId: String?): Boolean {
+        val myId = auth.currentUserId() ?: return false
+        if (room.hostId != myId) return false
+        val joined = client.listMatchesForRoom(room.id).size
+        if (!AsyncRules.canCancel(isCreator = true, joinedCount = joined)) return false
+        if (myMatchId != null) client.finishMatch(myMatchId, winnerId = null)
+        return client.closeRoom(room.id)
+    }
+
+    /** A new async match against the same opponent, with only my wrong questions. */
+    suspend fun wrongQuestionRematch(
+        opponentMatch: Match,
+        wrongQuestionIds: List<Int>,
+        bank: List<Question>,
+    ): Pair<Room, Match?>? {
+        if (wrongQuestionIds.isEmpty()) return null
+        val myId = auth.ensureAnonymous() ?: return null
+        val room = client.createRoom(mode = "async", hostId = myId, maxPlayers = 2, questionCount = wrongQuestionIds.size, questionSeconds = 15)
+            ?: return null
+        val expiresAt = Instant.now().plusMillis(AsyncRules.WINDOW_MS).toString()
+        val match = client.createMatch(
+            roomId = room.id, player1Id = myId, player2Id = opponentMatch.player1Id,
+            matchType = "async", questionIds = wrongQuestionIds, expiresAt = expiresAt,
+        )
+        return room to match
+    }
+
+    /** Series vs one opponent: wins–losses, stored in DataStore (`async_series_<oppId>`). */
+    suspend fun recordSeriesResult(opponentId: String, won: Boolean) {
+        val key = "async_series_$opponentId"
+        val current = settings.getString(key) ?: "0-0"
+        val (w, l) = current.split("-").mapNotNull { it.toIntOrNull() }.let {
+            (it.getOrNull(0) ?: 0) to (it.getOrNull(1) ?: 0)
+        }
+        settings.setString(key, if (won) "${w + 1}-$l" else "$w-${l + 1}")
+    }
+
+    suspend fun seriesVs(opponentId: String): Pair<Int, Int> {
+        val current = settings.getString("async_series_$opponentId") ?: "0-0"
+        val parts = current.split("-").mapNotNull { it.toIntOrNull() }
+        return (parts.getOrNull(0) ?: 0) to (parts.getOrNull(1) ?: 0)
+    }
+
+    /** Reminder text for a match, throttled to one per match (SPEC §4.11). */
+    suspend fun reminderText(roomCode: String, opponentName: String): String? {
+        val key = SettingsStore.ASYNC_REMIND_PREFIX + roomCode
+        val last = settings.getLong(key) ?: 0L
+        if (System.currentTimeMillis() - last < AsyncRules.WINDOW_MS) return null
+        settings.setLong(key, System.currentTimeMillis())
+        return "دورك في سباق المعلومات! الغرفة $roomCode بانتظارك يا $opponentName — العب جولتك قبل انتهاء الـ 48 ساعة."
+    }
+
+    /** Ghost link for a finished round (SPEC §4.11). */
+    fun ghostLink(matchId: String, playerName: String, questionIds: List<Int>, chosen: List<Int?>): String =
+        GhostLink.encode(GhostLink.Payload(matchId, playerName, questionIds, chosen))
+
+    private suspend fun cacheRoom(room: Room, matchId: String?, myScore: Int, mySubmitted: Boolean) {
+        runCatching {
+            db.asyncMatchCacheDao().upsert(
+                AsyncMatchCacheEntity(
+                    matchId = matchId ?: room.id,
+                    code = room.code,
+                    status = room.status,
+                    myScore = myScore,
+                    mySubmitted = mySubmitted,
+                    updatedAt = System.currentTimeMillis(),
+                    expiresAt = System.currentTimeMillis() + AsyncRules.WINDOW_MS,
+                ),
+            )
+        }
+    }
+}

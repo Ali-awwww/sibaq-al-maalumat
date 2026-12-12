@@ -1,0 +1,268 @@
+package com.sibaqalmaalumat.app.ui.profile
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.sibaqalmaalumat.app.domain.model.Achievement
+import com.sibaqalmaalumat.app.domain.model.Avatar
+import com.sibaqalmaalumat.app.domain.model.SibaqCompanion
+import com.sibaqalmaalumat.app.domain.model.League
+import com.sibaqalmaalumat.app.domain.scoring.Scoring
+import com.sibaqalmaalumat.app.ui.components.AvatarView
+import com.sibaqalmaalumat.app.ui.theme.SibaqColors
+
+/**
+ * Profile screen (SPEC §3.7): avatar picker, name, title + level + XP bar,
+ * KPI grid, EN counter, companion picker, league box, achievements grid.
+ */
+@Composable
+fun ProfileScreen(
+    viewModel: ProfileViewModel,
+    onOpenSettings: () -> Unit,
+    onOpenRanks: () -> Unit,
+) {
+    val ui by viewModel.ui.collectAsState()
+    val profile = ui.profile
+    var editingName by remember { mutableStateOf(false) }
+    var nameDraft by remember { mutableStateOf(profile.name) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            AvatarView(avatar = profile.avatar, name = profile.name, size = 72.dp)
+            Column(modifier = Modifier.padding(start = 14.dp).weight(1f)) {
+                if (editingName) {
+                    OutlinedTextField(
+                        value = nameDraft,
+                        onValueChange = { nameDraft = it },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    TextButton(
+                        onClick = {
+                            viewModel.setName(nameDraft.trim().ifEmpty { "ضيف" })
+                            editingName = false
+                        },
+                        modifier = Modifier.height(48.dp),
+                    ) {
+                        Text("حفظ الاسم", style = MaterialTheme.typography.labelLarge, color = SibaqColors.Emerald)
+                    }
+                } else {
+                    Text(profile.name, style = MaterialTheme.typography.headlineMedium)
+                    TextButton(
+                        onClick = {
+                            nameDraft = profile.name
+                            editingName = true
+                        },
+                        modifier = Modifier.height(48.dp),
+                    ) {
+                        Text("تعديل الاسم", style = MaterialTheme.typography.labelLarge, color = SibaqColors.Emerald)
+                    }
+                }
+                Text(
+                    "${profile.title.labelAr} · المستوى ${Scoring.levelForXp(profile.xp)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+        // XP bar.
+        val inLevel = Scoring.xpInLevel(profile.xp)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(10.dp)
+                .semantics { contentDescription = "$inLevel من 250 نقطة خبرة" },
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(inLevel / 250f)
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(SibaqColors.Emerald),
+            )
+        }
+        Text("$inLevel من 250 نقطة خبرة", style = MaterialTheme.typography.labelMedium)
+
+        Spacer(modifier = Modifier.height(14.dp))
+        // KPI grid.
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Kpi("فوز", "${profile.wins}", Modifier.weight(1f))
+            Kpi("لعب", "${profile.games}", Modifier.weight(1f))
+            Kpi("دقة", "${(profile.accuracy * 100).toInt()}%", Modifier.weight(1f))
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Kpi("أفضل سلسلة", "${profile.bestStreak}", Modifier.weight(1f))
+            Kpi("أفضل بقاء", "${profile.bestSurvivalStreak}", Modifier.weight(1f))
+            Kpi("أفضل زمن", "60ث: ${profile.bestTimeTrial60} · 120ث: ${profile.bestTimeTrial120}", Modifier.weight(1f))
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            "${ui.englishQuestionCount} من ${ui.totalQuestions} سؤالاً بالإنجليزية",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+        Text("الأفاتار", style = MaterialTheme.typography.titleLarge)
+        Spacer(modifier = Modifier.height(8.dp))
+        androidx.compose.foundation.layout.FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Avatar.entries.forEach { avatar ->
+                AvatarView(
+                    avatar = avatar,
+                    name = profile.name,
+                    size = 48.dp,
+                    onClick = { viewModel.setAvatar(avatar) },
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+        Text("المرافق", style = MaterialTheme.typography.titleLarge)
+        Spacer(modifier = Modifier.height(8.dp))
+        SibaqCompanion.entries.forEach { companion ->
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
+                    .clickable { viewModel.setCompanion(companion) },
+                colors = CardDefaults.cardColors(
+                    containerColor = if (companion.id == profile.companionId) SibaqColors.Emerald.copy(alpha = 0.16f)
+                    else MaterialTheme.colorScheme.surface,
+                ),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Row(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                    Text("${companion.emoji} ${companion.labelAr}", style = MaterialTheme.typography.titleMedium)
+                    Spacer(modifier = Modifier.weight(1f))
+                    if (companion.id == profile.companionId) Text("✓", color = SibaqColors.Emerald)
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+        // League box.
+        Card(
+            modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenRanks),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            shape = RoundedCornerShape(14.dp),
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Text("الدوري", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "دوريك الحالي: ${League.forPoints(profile.xp).labelAr}",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    "الدوري الأسبوعي: برونزي/فضي/ذهبي حسب نقاط الأسبوع",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+        Text("الإنجازات", style = MaterialTheme.typography.titleLarge)
+        Spacer(modifier = Modifier.height(8.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Achievement.entries.chunked(2).forEach { row ->
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { achievement ->
+                        val unlocked = achievement.id in profile.achievements
+                        Card(
+                            modifier = Modifier.weight(1f),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (unlocked) SibaqColors.Gold.copy(alpha = 0.16f)
+                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text("${achievement.emoji} ${achievement.labelAr}", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    achievement.conditionAr,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(if (unlocked) "مفتوح ✓" else "مقفل", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                    if (row.size == 1) Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+        Text("الإصدار الحالي: v1.0.0 (33)", style = MaterialTheme.typography.bodyMedium)
+        Spacer(modifier = Modifier.height(8.dp))
+        TextButton(onClick = onOpenSettings, modifier = Modifier.height(48.dp)) {
+            Text("الإعدادات", style = MaterialTheme.typography.labelLarge, color = SibaqColors.Emerald)
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun Kpi(label: String, value: String, modifier: Modifier = Modifier) {
+    Card(
+        modifier = modifier,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(value, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black))
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}

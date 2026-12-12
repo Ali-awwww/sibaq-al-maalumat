@@ -1,0 +1,84 @@
+package com.sibaqalmaalumat.app.domain.model
+
+/** Question difficulty, matching the bank's Arabic labels. */
+enum class Difficulty(val labelAr: String) {
+    EASY("سهل"),
+    MEDIUM("متوسط"),
+    HARD("صعب");
+
+    companion object {
+        fun fromLabel(label: String): Difficulty = when (label.trim()) {
+            "سهل" -> EASY
+            "متوسط" -> MEDIUM
+            "صعب" -> HARD
+            else -> MEDIUM
+        }
+    }
+}
+
+/** Question type, matching the bank's `type` field. */
+enum class QuestionType {
+    MCQ, BOOLEAN, ORDER, COMPLETE;
+
+    companion object {
+        fun fromRaw(raw: String): QuestionType = when (raw.trim().lowercase()) {
+            "mcq" -> MCQ
+            "boolean" -> BOOLEAN
+            "order" -> ORDER
+            "complete" -> COMPLETE
+            else -> MCQ
+        }
+    }
+}
+
+/** Hifz training types (SPEC §4.6). */
+enum class HifzType(val id: String, val labelAr: String) {
+    COMPLETE_AYAH("complete-ayah", "أكمل الآية"),
+    ORDER_AYAT("order-ayat", "رتّب الآيات"),
+    MUTASHABIHAT("mutashabihat", "المتشابهات"),
+    IDENTIFY_SURAH("identify-surah", "حدّد السورة");
+
+    companion object {
+        fun fromId(id: String?): HifzType? = entries.firstOrNull { it.id == id }
+    }
+}
+
+/**
+ * A single bank question. The local Room bank (SPEC §5.1) is the single
+ * source of truth; Supabase `questions` is a mirror only.
+ */
+data class Question(
+    val id: Int,
+    val category: String,
+    val difficulty: Difficulty,
+    val type: QuestionType,
+    val questionText: String,
+    /** Answer options in display order (empty for ORDER, which uses [correctOrder]). */
+    val options: List<String>,
+    /** Index into [options] for MCQ/BOOLEAN/COMPLETE; null for ORDER. */
+    val correctIndex: Int?,
+    /** The correct order (list of option texts) for ORDER questions. */
+    val correctOrder: List<String>?,
+    val explanation: String,
+    val source: String,
+    val enQuestion: String?,
+    val enOptions: List<String>?,
+    val enExplanation: String?,
+    val hifzType: HifzType?,
+    val isRamadan: Boolean = false,
+) {
+    /** True when this question has an English translation. */
+    val hasEnglish: Boolean get() = enQuestion != null
+
+    /** The display question in the requested language (SPEC §2.8: untranslated shows Arabic + notice). */
+    fun displayQuestion(english: Boolean): String =
+        if (english && enQuestion != null) enQuestion else questionText
+
+    /** The display options in the requested language. */
+    fun displayOptions(english: Boolean): List<String> =
+        if (english && enOptions != null) enOptions else options
+
+    /** The display explanation in the requested language. */
+    fun displayExplanation(english: Boolean): String =
+        if (english && enExplanation != null) enExplanation else explanation
+}

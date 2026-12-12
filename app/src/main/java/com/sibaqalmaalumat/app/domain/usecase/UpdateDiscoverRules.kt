@@ -1,0 +1,91 @@
+package com.sibaqalmaalumat.app.domain.usecase
+
+/**
+ * Slice 8 rules (SPEC §2.8, §2.4-15, §4.14): version comparison for the
+ * daily update check, trending categories from local play counts, and
+ * the local-reminder decisions. All pure — no Android, no network.
+ */
+object UpdateCheck {
+
+    /** Current Android version (matches versionName in build.gradle.kts). */
+    const val CURRENT_VERSION = "1.0.1"
+
+    /** The showcase repo id for this app (repo-web/update-check.js). */
+    const val REPO = "sibaq-al-maalumat"
+
+    const val API_URL = "https://apps-showcase.pages.dev/api/latest"
+
+    /** Numeric comparison, part by part: 1.5.10 > 1.5.9 (never lexicographic). */
+    fun compareVersions(a: String, b: String): Int {
+        fun parts(v: String): List<Int> =
+            v.trim().removePrefix("v").removePrefix("V").split(".")
+                .map { it.toIntOrNull() ?: 0 }
+        val pa = parts(a)
+        val pb = parts(b)
+        val len = maxOf(pa.size, pb.size)
+        for (i in 0 until len) {
+            val na = pa.getOrNull(i) ?: 0
+            val nb = pb.getOrNull(i) ?: 0
+            if (na != nb) return if (na < nb) -1 else 1
+        }
+        return 0
+    }
+
+    /** An update is available only for a strictly newer version. */
+    fun isUpdateAvailable(latest: String?, current: String): Boolean {
+        if (latest.isNullOrBlank()) return false
+        return compareVersions(latest, current) > 0
+    }
+}
+
+/**
+ * Discover (SPEC §2.4-15): «رائجة لديك» comes from LOCAL category play
+ * counts only in v1 — the public server-side trending needs server
+ * aggregation that does not exist. Stored format: `name=count,name=count`
+ * (category names never contain `=` or `,`).
+ */
+object DiscoverRules {
+
+    fun encodeCounts(counts: Map<String, Int>): String =
+        counts.entries.joinToString(",") { "${it.key}=${it.value}" }
+
+    fun decodeCounts(stored: String?): Map<String, Int> {
+        if (stored.isNullOrBlank()) return emptyMap()
+        return stored.split(",").mapNotNull { part ->
+            val eq = part.lastIndexOf('=')
+            if (eq <= 0) return@mapNotNull null
+            val name = part.substring(0, eq)
+            val count = part.substring(eq + 1).toIntOrNull() ?: return@mapNotNull null
+            name to count
+        }.toMap()
+    }
+
+    /** Most-played categories first (ties keep insertion order). */
+    fun topCategories(stored: String?, limit: Int): List<Pair<String, Int>> =
+        decodeCounts(stored).entries
+            .sortedByDescending { it.value }
+            .take(limit)
+            .map { it.key to it.value }
+
+    fun recordPlay(stored: String?, category: String): String {
+        val counts = decodeCounts(stored).toMutableMap()
+        counts[category] = (counts[category] ?: 0) + 1
+        return encodeCounts(counts)
+    }
+}
+
+/**
+ * Local reminder decisions (SPEC §4.14): each reminder fires at most once
+ * a day, and only when its condition is actually true.
+ */
+object ReminderRules {
+
+    fun shouldRemindAsyncTurn(myTurnPending: Boolean, alreadyRemindedToday: Boolean): Boolean =
+        myTurnPending && !alreadyRemindedToday
+
+    fun shouldRemindDaily(dailyDone: Boolean, alreadyRemindedToday: Boolean): Boolean =
+        !dailyDone && !alreadyRemindedToday
+
+    fun shouldRemindStreak(streakDays: Int, playedToday: Boolean, alreadyRemindedToday: Boolean): Boolean =
+        streakDays > 0 && !playedToday && !alreadyRemindedToday
+}

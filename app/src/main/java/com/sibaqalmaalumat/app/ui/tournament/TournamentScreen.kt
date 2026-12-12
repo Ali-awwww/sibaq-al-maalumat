@@ -1,0 +1,124 @@
+package com.sibaqalmaalumat.app.ui.tournament
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.sibaqalmaalumat.app.domain.model.Bot
+import com.sibaqalmaalumat.app.domain.usecase.TournamentRules
+import com.sibaqalmaalumat.app.ui.theme.SibaqColors
+
+/**
+ * Tournament screen (SPEC §4.7, §7.3 shot 19): 3 knockout rounds.
+ * One clear decision per screen: start the next round, or see the result.
+ */
+@Composable
+fun TournamentScreen(
+    viewModel: TournamentViewModel,
+    onPlayRound: (Bot) -> Unit,
+    onBack: () -> Unit,
+    onHome: () -> Unit,
+) {
+    val state by viewModel.state.collectAsState()
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+    ) {
+        Text("← رجوع", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 12.dp))
+        Text("👑 بطولة الموسم", style = MaterialTheme.typography.displaySmall)
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            "3 جولات إقصائية — خسارة جولة تنهي البطولة، والفوز بالثلاث يمنحك لقب «بطل البطولة» و100 نقطة خبرة.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+
+        TournamentRules.roundOpponents().forEachIndexed { index, bot ->
+            val round = index + 1
+            val done = round < state.round || state.over
+            val current = round == state.round && !state.over
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (current) SibaqColors.Gold.copy(alpha = 0.15f)
+                    else MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                ),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = "الجولة $round — ضد ${bot.nameAr}",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
+                    )
+                    Text(
+                        text = when {
+                            state.over && state.champion -> "فزت بها ✓"
+                            done -> if (round < state.round) "فزت بها ✓" else "خسرتها ✗"
+                            current -> "جولتك الآن — 10 أسئلة"
+                            else -> "بانتظار فوزك بالجولة السابقة"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (current) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = { onPlayRound(bot) },
+                            modifier = Modifier.fillMaxWidth().height(52.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+                        ) {
+                            Text("ابدأ الجولة $round ←", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (state.over) {
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = if (state.champion) "🏆 بطل البطولة! كسبت 100 نقطة خبرة" else "انتهت البطولة — حاول مجدداً في المرة القادمة",
+                style = MaterialTheme.typography.titleLarge,
+                color = SibaqColors.Gold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Button(
+                onClick = { viewModel.reset() },
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+            ) {
+                Text("بطولة جديدة", style = MaterialTheme.typography.labelLarge)
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+        OutlinedButton(onClick = onHome, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+            Text("العودة للرئيسية", style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}

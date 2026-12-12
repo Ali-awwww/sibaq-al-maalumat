@@ -1,0 +1,70 @@
+package com.sibaqalmaalumat.app.data.remote
+
+import com.sibaqalmaalumat.app.domain.usecase.UpdateCheck
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** The latest published info for this app, or null when unknown. */
+data class LatestInfo(
+    val version: String,
+    val apkUrl: String,
+    val notes: String,
+)
+
+/**
+ * Daily update check (SPEC §4.14, ported from repo-web/update-check.js):
+ * GET the showcase /api/latest (30 s timeout), find the item whose
+ * `repo` is this app, return its tag + apkUrl + first body line.
+ * Any failure returns null and never stops the game — the check fails
+ * silently, exactly like the web version.
+ */
+class UpdateChecker(private val transport: HttpTransport) {
+
+    suspend fun fetchLatest(): LatestInfo? {
+        return try {
+            val response = transport.request("GET", UpdateCheck.API_URL, emptyMap(), null)
+            if (response.status !in 200..299) return null
+            parseLatest(response.body)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Lenient parse: the API has returned `latest` as an array, an object, or `apps`. */
+    fun parseLatest(body: String): LatestInfo? {
+        return try {
+            val root = JSONObject(body)
+            val items = collectItems(root) ?: return null
+            val item = items.firstOrNull { it.optString("repo") == UpdateCheck.REPO } ?: return null
+            val tag = item.optString("tag", "").trim()
+            val apkUrl = item.optString("apkUrl", "").trim()
+            if (tag.isEmpty() || apkUrl.isEmpty()) return null
+            LatestInfo(
+                version = tag.removePrefix("v").removePrefix("V"),
+                apkUrl = apkUrl,
+                notes = firstLineShort(item.optString("body", "")),
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun collectItems(root: JSONObject): List<JSONObject>? {
+        // `latest` as an array.
+        root.optJSONArray("latest")?.let { return jsonArrayToList(it) }
+        // `latest` as a single object.
+        root.optJSONObject("latest")?.let { return listOf(it) }
+        // `apps` array (older shape).
+        root.optJSONArray("apps")?.let { return jsonArrayToList(it) }
+        // The whole body is an array.
+        return null
+    }
+
+    private fun jsonArrayToList(array: JSONArray): List<JSONObject> =
+        List(array.length()) { i -> array.optJSONObject(i) }.filterNotNull()
+
+    private fun firstLineShort(body: String): String {
+        val line = body.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: ""
+        return if (line.length > 120) line.take(120) + "…" else line
+    }
+}

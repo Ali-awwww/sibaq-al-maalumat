@@ -1,0 +1,628 @@
+package com.sibaqalmaalumat.app.navigation
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.sibaqalmaalumat.app.AppContainer
+import com.sibaqalmaalumat.app.data.remote.Room
+import com.sibaqalmaalumat.app.domain.model.Achievement
+import com.sibaqalmaalumat.app.domain.model.Bot
+import com.sibaqalmaalumat.app.domain.model.HifzType
+import com.sibaqalmaalumat.app.domain.model.LiveSession
+import com.sibaqalmaalumat.app.domain.model.RaceMode
+import com.sibaqalmaalumat.app.domain.scoring.Scoring
+import com.sibaqalmaalumat.app.ui.async.AsyncCompareScreen
+import com.sibaqalmaalumat.app.ui.async.AsyncListScreen
+import com.sibaqalmaalumat.app.ui.async.AsyncViewModel
+import com.sibaqalmaalumat.app.ui.league.WeeklyLeagueScreen
+import com.sibaqalmaalumat.app.ui.online.FriendRoomSheet
+import com.sibaqalmaalumat.app.ui.online.FriendState
+import com.sibaqalmaalumat.app.ui.online.LiveRoomsSheet
+import com.sibaqalmaalumat.app.ui.online.OnlineViewModel
+import com.sibaqalmaalumat.app.ui.online.RandomMatchSheet
+import com.sibaqalmaalumat.app.ui.online.RandomState
+import com.sibaqalmaalumat.app.ui.online.SpectateScreen
+import com.sibaqalmaalumat.app.ui.online.WaitMiniWindow
+import com.sibaqalmaalumat.app.ui.campaign.CampaignScreen
+import com.sibaqalmaalumat.app.ui.campaign.CampaignViewModel
+import com.sibaqalmaalumat.app.ui.hifz.HifzScreen
+import com.sibaqalmaalumat.app.ui.hifz.HifzViewModel
+import com.sibaqalmaalumat.app.ui.home.HomeScreen
+import com.sibaqalmaalumat.app.ui.home.HomeViewModel
+import com.sibaqalmaalumat.app.ui.home.QuestsViewModel
+import com.sibaqalmaalumat.app.ui.home.WheelViewModel
+import com.sibaqalmaalumat.app.ui.profile.ProfileScreen
+import com.sibaqalmaalumat.app.ui.profile.ProfileViewModel
+import com.sibaqalmaalumat.app.ui.profile.RanksScreen
+import com.sibaqalmaalumat.app.ui.race.RaceScreen
+import com.sibaqalmaalumat.app.ui.race.RaceViewModel
+import com.sibaqalmaalumat.app.ui.result.ResultScreen
+import com.sibaqalmaalumat.app.ui.settings.SettingsScreen
+import com.sibaqalmaalumat.app.ui.settings.SettingsViewModel
+import com.sibaqalmaalumat.app.ui.teacher.TeacherScreen
+import com.sibaqalmaalumat.app.ui.teacher.TeacherViewModel
+import com.sibaqalmaalumat.app.ui.team.TeamScreen
+import com.sibaqalmaalumat.app.ui.tournament.TournamentScreen
+import com.sibaqalmaalumat.app.ui.tournament.TournamentViewModel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+/**
+ * App navigation (SPEC §6.2): one NavHost, bottom nav with 5 items + the
+ * centre big Play button. Sub-flows are bottom sheets, not routes.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SibaqNavGraph(
+    container: AppContainer,
+    navController: NavHostController = rememberNavController(),
+    onRequestNotificationPermission: () -> Unit = {},
+    notificationPermissionGranted: Boolean = false,
+    initialJoinCode: String? = null,
+) {
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val navContext = LocalContext.current
+    val showMessage: (String) -> Unit = { message ->
+        scope.launch { snackbarHostState.showSnackbar(message) }
+    }
+    val backStack by navController.currentBackStackEntryAsState()
+    val currentRoute = backStack?.destination?.route
+
+    // The last race result is held here so the result screen survives nav.
+    val raceVm = remember {
+        RaceViewModel(
+            container.questions,
+            container.profiles,
+            container.sounds,
+            container.haptics,
+            dailyRepository = container.daily,
+            questRepository = container.quests,
+            weeklyLeagueRepository = container.weeklyLeague,
+        )
+    }
+    val tournamentVm = remember { TournamentViewModel() }
+    val onlineVm = remember { OnlineViewModel(container.online, container.questions, raceVm) }
+    val asyncVm = remember { AsyncViewModel(container.async, container.questions, raceVm) }
+    val teacherVm = remember { TeacherViewModel(container.teacher, container.questions) }
+    val homeVm = remember {
+        HomeViewModel(
+            container.profiles,
+            container.settings,
+            container.daily,
+            container.powers,
+            container.quests,
+            container.weeklyLeague,
+            com.sibaqalmaalumat.app.data.remote.UpdateChecker(container.httpTransport),
+            container.db,
+        )
+    }
+    var team by remember { mutableStateOf<com.sibaqalmaalumat.app.data.local.TeamEntity?>(null) }
+    LaunchedEffect(Unit) { team = container.teams.myTeam() }
+    // Which online sheet is open ("random" / "friend" / "live"), null = none.
+    var onlineSheet by remember { mutableStateOf<String?>(null) }
+    var spectateRoom by remember { mutableStateOf<Room?>(null) }
+    val sheetState = rememberModalBottomSheetState()
+    val onRaceReady: (LiveSession) -> Unit = { session ->
+        onlineSheet = null
+        navController.navigate(Route.Race.build(session.mode.id))
+    }
+    // Deep link sibaqalmaalumat://room?code=XXXXXX: open the friend sheet
+    // and join immediately (SPEC §4).
+    var pendingJoinCode by remember { mutableStateOf(initialJoinCode) }
+    LaunchedEffect(pendingJoinCode) {
+        if (pendingJoinCode != null) onlineSheet = "friend"
+    }
+
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        bottomBar = {
+            if (currentRoute != Route.Race.path && currentRoute != Route.Result.path) {
+                SibaqBottomNav(
+                    currentRoute = currentRoute,
+                    onNavigate = { route ->
+                        navController.navigate(route) {
+                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    },
+                    onPlay = { navController.navigate(Route.Race.build(RaceMode.TRAINING.id)) },
+                )
+            }
+        },
+    ) { padding ->
+        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                NavHost(
+                    navController = navController,
+                    startDestination = Route.Home.path,
+                    modifier = Modifier.weight(1f),
+                ) {
+                composable(Route.Home.path) {
+                    val vm = homeVm
+                    val questsVm = remember {
+                        QuestsViewModel(container.quests, container.profiles, container.settings)
+                    }
+                    val wheelVm = remember {
+                        WheelViewModel(container.settings, container.powers, container.profiles)
+                    }
+                    val rejoinable by onlineVm.rejoinable.collectAsState()
+                    LaunchedEffect(Unit) { onlineVm.checkRejoin() }
+                    HomeScreen(
+                        viewModel = vm,
+                        onPlayNow = { navController.navigate(Route.Race.build(RaceMode.TRAINING.id)) },
+                        onMode = { mode ->
+                            when (mode) {
+                                RaceMode.TIME_TRIAL_60 -> navController.navigate(Route.Race.build(RaceMode.TIME_TRIAL_60.id))
+                                RaceMode.TIME_TRIAL_120 -> navController.navigate(Route.Race.build(RaceMode.TIME_TRIAL_120.id))
+                                RaceMode.DAILY -> navController.navigate(Route.Race.build(RaceMode.DAILY.id))
+                                RaceMode.TOURNAMENT -> navController.navigate(Route.Tournament.path)
+                                else -> navController.navigate(Route.Race.build(mode.id))
+                            }
+                        },
+                        onOpenProfile = { navController.navigate(Route.Profile.path) },
+                        onOpenCampaign = { navController.navigate(Route.Campaign.path) },
+                        onOpenHifz = { navController.navigate(Route.Hifz.path) },
+                        onOpenSettings = { navController.navigate(Route.Settings.path) },
+                        onShowOfflineMessage = showMessage,
+                        questsViewModel = questsVm,
+                        wheelViewModel = wheelVm,
+                        onOpenOnline = { kind -> onlineSheet = kind },
+                        onOpenAsync = { navController.navigate(Route.Async.path) },
+                        onOpenTeam = { navController.navigate(Route.Team.path) },
+                        onOpenTeacher = { navController.navigate(Route.Teacher.path) },
+                        onOpenLeague = { navController.navigate(Route.League.path) },
+                        onOpenUpdate = { url ->
+                            val customTabs = androidx.browser.customtabs.CustomTabsIntent.Builder().build()
+                            customTabs.launchUrl(navContext, android.net.Uri.parse(url))
+                        },
+                        onDismissUpdate = { vm.dismissUpdateToday() },
+                        rejoinable = rejoinable,
+                        onRejoin = { onlineVm.rejoinMatch(onRaceReady) },
+                    )
+                }
+                composable(
+                    route = Route.Race.path,
+                    arguments = listOf(
+                        navArgument("mode") { type = NavType.StringType; defaultValue = RaceMode.TRAINING.id },
+                        navArgument("level") { type = NavType.IntType; defaultValue = 0 },
+                        navArgument("hifzType") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("category") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("opponent") { type = NavType.StringType; defaultValue = "" },
+                    ),
+                ) { entry ->
+                    val modeId = entry.arguments?.getString("mode") ?: RaceMode.TRAINING.id
+                    val mode = RaceMode.entries.firstOrNull { it.id == modeId } ?: RaceMode.TRAINING
+                    val level = entry.arguments?.getInt("level") ?: 0
+                    val hifzType = entry.arguments?.getString("hifzType")
+                        ?.takeIf { it.isNotEmpty() }?.let { HifzType.fromId(it) }
+                    val category = entry.arguments?.getString("category") ?: ""
+                    val opponentId = entry.arguments?.getString("opponent") ?: ""
+                    val opponent = Bot.entries.firstOrNull { it.name.lowercase() == opponentId } ?: Bot.SIRAJ
+                    RaceScreen(
+                        viewModel = raceVm,
+                        mode = mode,
+                        level = level,
+                        hifzType = hifzType,
+                        category = category,
+                        kidsMode = false,
+                        english = false,
+                        companionName = "سراج",
+                        onFinish = { navController.navigate(Route.Result.path) },
+                        onQuit = { navController.popBackStack() },
+                        opponent = opponent,
+                    )
+                }
+                composable(Route.Result.path) {
+                    val result = raceVm.result.collectAsState().value
+                    if (result == null) {
+                        navController.popBackStack()
+                    } else {
+                        // Record campaign progress when a campaign race finishes.
+                        val campaignVm = remember { CampaignViewModel(container.db, container.settings) }
+                        val tournamentState by tournamentVm.state.collectAsState()
+                        LaunchedEffect(result) {
+                            if (result.mode == RaceMode.CAMPAIGN) {
+                                campaignVm.recordLevel(
+                                    result.campaignLevel,
+                                    result.stars,
+                                    result.playerScore,
+                                    result.won,
+                                )
+                            }
+                            // Discover counts (slice 8, SPEC §2.4-15): record
+                            // the categories of the questions just played.
+                            val counts = container.settings.getCategoryPlayCounts() ?: ""
+                            var updated = counts
+                            result.answers.map { it.question.category }.distinct().forEach { category ->
+                                updated = com.sibaqalmaalumat.app.domain.usecase.DiscoverRules.recordPlay(updated, category)
+                            }
+                            if (updated != counts) container.settings.setCategoryPlayCounts(updated)
+                            if (result.mode == RaceMode.ASYNC) {
+                                // Submit my async turn (SPEC §4.11): score +
+                                // result row; the compare screen reads it.
+                                asyncVm.submitTurn(result) { ok ->
+                                    if (!ok) showMessage("تعذر إرسال جولتك — ستُعاد المحاولة لاحقاً")
+                                }
+                            }
+                            if (result.mode == RaceMode.TOURNAMENT) {
+                                tournamentVm.recordRound(result.won)
+                                if (tournamentVm.state.value.champion) {
+                                    val profile = container.profiles.get()
+                                    if (Achievement.CHAMPION.id !in profile.achievements) {
+                                        container.profiles.save(
+                                            profile.copy(
+                                                xp = profile.xp + Scoring.TOURNAMENT_WIN_XP,
+                                                achievements = profile.achievements + Achievement.CHAMPION.id,
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        val isTournament = result.mode == RaceMode.TOURNAMENT
+                        ResultScreen(
+                            result = result,
+                            companionName = "سراج",
+                            onRematch = {
+                                val raceRoute = when (result.mode) {
+                                    RaceMode.CAMPAIGN -> Route.Race.build(
+                                        RaceMode.CAMPAIGN.id,
+                                        level = result.campaignLevel,
+                                    )
+                                    RaceMode.TOURNAMENT -> Route.Race.build(
+                                        RaceMode.TOURNAMENT.id,
+                                        opponent = tournamentVm.state.value.opponent.name.lowercase(),
+                                    )
+                                    else -> Route.Race.build(result.mode.id)
+                                }
+                                navController.navigate(raceRoute) {
+                                    popUpTo(Route.Home.path)
+                                }
+                            },
+                            onHome = {
+                                navController.navigate(Route.Home.path) {
+                                    popUpTo(Route.Home.path) { inclusive = true }
+                                }
+                            },
+                            onNextLevel = if (result.mode == RaceMode.CAMPAIGN && result.won) {
+                                {
+                                    navController.navigate(
+                                        Route.Race.build(
+                                            RaceMode.CAMPAIGN.id,
+                                            level = (result.campaignLevel + 1).coerceAtMost(50),
+                                        ),
+                                    )
+                                }
+                            } else null,
+                            onCampaignMap = if (result.mode == RaceMode.CAMPAIGN) {
+                                { navController.navigate(Route.Campaign.path) }
+                            } else null,
+                            onNextRound = if (isTournament && !tournamentState.over) {
+                                {
+                                    navController.navigate(
+                                        Route.Race.build(
+                                            RaceMode.TOURNAMENT.id,
+                                            opponent = tournamentState.opponent.name.lowercase(),
+                                        ),
+                                    ) {
+                                        popUpTo(Route.Home.path)
+                                    }
+                                }
+                            } else null,
+                            endNote = if (isTournament) {
+                                when {
+                                    tournamentState.champion -> "🏆 بطل البطولة! كسبت 100 نقطة خبرة"
+                                    tournamentState.over -> "انتهت البطولة — حاول مجدداً"
+                                    else -> null
+                                }
+                            } else null,
+                            onShare = {
+                                // Share result as PNG (slice 9, SPEC §4.15):
+                                // render the card off-screen, then ACTION_SEND.
+                                scope.launch {
+                                    try {
+                                        val profile = container.profiles.get()
+                                        val streak = container.settings.streakDays.let {
+                                            runCatching { it.first() }.getOrDefault(0)
+                                        }
+                                        val bitmap = com.sibaqalmaalumat.app.ui.share.renderResultImage(
+                                            navContext, result, profile.name, streak,
+                                        )
+                                        val ok = com.sibaqalmaalumat.app.ui.share.shareBitmap(navContext, bitmap)
+                                        if (!ok) showMessage("تعذرت المشاركة — حاول مجدداً")
+                                    } catch (_: Exception) {
+                                        showMessage("تعذرت المشاركة — حاول مجدداً")
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+                composable(Route.Tournament.path) {
+                    TournamentScreen(
+                        viewModel = tournamentVm,
+                        onPlayRound = { bot ->
+                            navController.navigate(
+                                Route.Race.build(
+                                    RaceMode.TOURNAMENT.id,
+                                    opponent = bot.name.lowercase(),
+                                ),
+                            )
+                        },
+                        onBack = { navController.popBackStack() },
+                        onHome = {
+                            navController.navigate(Route.Home.path) {
+                                popUpTo(Route.Home.path) { inclusive = true }
+                            }
+                        },
+                    )
+                }
+                composable(Route.Campaign.path) {
+                    val vm = remember { CampaignViewModel(container.db, container.settings) }
+                    CampaignScreen(
+                        viewModel = vm,
+                        onPlayLevel = { level ->
+                            navController.navigate(Route.Race.build(RaceMode.CAMPAIGN.id, level = level))
+                        },
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+                composable(Route.Hifz.path) {
+                    val vm = remember { HifzViewModel(container.db) }
+                    HifzScreen(
+                        viewModel = vm,
+                        onTrain = { type ->
+                            navController.navigate(
+                                Route.Race.build(RaceMode.HIFZ.id, hifzType = type?.id ?: ""),
+                            )
+                        },
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+                composable(Route.Ranks.path) {
+                    val vm = remember { ProfileViewModel(container.profiles, container.questions) }
+                    RanksScreen(viewModel = vm)
+                }
+                composable(Route.Profile.path) {
+                    val vm = remember { ProfileViewModel(container.profiles, container.questions) }
+                    ProfileScreen(
+                        viewModel = vm,
+                        onOpenSettings = { navController.navigate(Route.Settings.path) },
+                        onOpenRanks = { navController.navigate(Route.Ranks.path) },
+                    )
+                }
+                composable(Route.Settings.path) {
+                    val vm = remember { SettingsViewModel(container.settings, container.profiles) }
+                    SettingsScreen(
+                        viewModel = vm,
+                        onBack = { navController.popBackStack() },
+                        onRequestNotificationPermission = onRequestNotificationPermission,
+                        notificationPermissionGranted = notificationPermissionGranted,
+                    )
+                }
+                composable(Route.Teacher.path) {
+                    val bankState = remember { mutableStateOf<List<com.sibaqalmaalumat.app.domain.model.Question>>(emptyList()) }
+                    LaunchedEffect(Unit) { bankState.value = container.questions.regularBank() }
+                    TeacherScreen(
+                        viewModel = teacherVm,
+                        bank = bankState.value,
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+                composable(Route.Async.path) {
+                    val compare by asyncVm.compare.collectAsState()
+                    if (compare != null) {
+                        AsyncCompareScreen(
+                            data = compare!!,
+                            onWrongRematch = {
+                                asyncVm.wrongQuestionRematch(compare!!.room) {
+                                    navController.navigate(Route.Race.build(RaceMode.ASYNC.id))
+                                }
+                            },
+                            onBack = { asyncVm.clearCompare() },
+                        )
+                    } else {
+                        AsyncListScreen(
+                            viewModel = asyncVm,
+                            onPlayTurn = { match ->
+                                asyncVm.playTurnByMatch(match) {
+                                    navController.navigate(Route.Race.build(RaceMode.ASYNC.id))
+                                }
+                            },
+                            onCompare = { room ->
+                                asyncVm.loadCompare(room)
+                            },
+                            onRaceReady = {
+                                navController.navigate(Route.Race.build(RaceMode.ASYNC.id))
+                            },
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+                }
+                composable(Route.League.path) {
+                    val homeUi by homeVm.ui.collectAsState()
+                    WeeklyLeagueScreen(
+                        weeklyPoints = homeUi.weeklyPoints,
+                        tier = homeUi.weeklyTier,
+                        recentOpponents = homeUi.recentOpponents,
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+                composable(Route.Team.path) {
+                    TeamScreen(
+                        team = team,
+                        onCreateTeam = { name, avatar ->
+                            scope.launch {
+                                if (container.teams.createTeam(name, avatar)) {
+                                    team = container.teams.myTeam()
+                                }
+                            }
+                        },
+                        onBattle = { rival ->
+                            scope.launch {
+                                val bank = container.questions.regularBank()
+                                val picked = com.sibaqalmaalumat.app.domain.selection.QuestionSelection
+                                    .trainingQuestions(bank, 10, rival.name.hashCode())
+                                raceVm.reset()
+                                raceVm.startTeamBattle(rival.name, picked)
+                                navController.navigate(Route.Race.build(RaceMode.TEAM_BATTLE.id))
+                            }
+                        },
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+                composable(Route.Spectate.path) {
+                    val room = spectateRoom
+                    if (room == null) {
+                        navController.popBackStack()
+                    } else {
+                        SpectateScreen(
+                            room = room,
+                            online = container.online,
+                            onBack = { navController.popBackStack() },
+                            onStartMyRace = {
+                                navController.navigate(Route.Race.build(RaceMode.TRAINING.id))
+                            },
+                        )
+                    }
+                }
+            }
+
+            // Floating mini-window while waiting in a room (SPEC §4.10).
+            val randomState by onlineVm.randomState.collectAsState()
+            val friendState by onlineVm.friendState.collectAsState()
+            val waiting: Pair<Triple<String, Long, Int>, String>? = when {
+                randomState is RandomState.Waiting && onlineSheet == null -> {
+                    val s = randomState as RandomState.Waiting
+                    Triple(s.room.code, s.startedAtMs, 60) to "random"
+                }
+                friendState is FriendState.Waiting && onlineSheet == null -> {
+                    val s = friendState as FriendState.Waiting
+                    Triple(s.room.code, s.startedAtMs, 120) to "friend"
+                }
+                else -> null
+            }
+            if (waiting != null && currentRoute != Route.Race.path && currentRoute != Route.Result.path) {
+                WaitMiniWindow(
+                    roomCode = waiting.first.first,
+                    startedAtMs = waiting.first.second,
+                    totalSeconds = waiting.first.third,
+                    onExpand = { onlineSheet = waiting.second },
+                    onCancel = { onlineVm.cancelWait() },
+                )
+            }
+        }
+
+        // Online sheets (SPEC §3: one reusable bottom sheet).
+        if (onlineSheet == "random") {
+            ModalBottomSheet(onDismissRequest = { onlineSheet = null }, sheetState = sheetState) {
+                RandomMatchSheet(
+                    viewModel = onlineVm,
+                    onRaceReady = onRaceReady,
+                    onBotRace = {
+                        onlineSheet = null
+                        navController.navigate(Route.Race.build(RaceMode.TRAINING.id))
+                    },
+                    onDismiss = { onlineSheet = null },
+                )
+            }
+        }
+        if (onlineSheet == "friend") {
+            ModalBottomSheet(onDismissRequest = { onlineSheet = null; pendingJoinCode = null }, sheetState = sheetState) {
+                FriendRoomSheet(
+                    viewModel = onlineVm,
+                    onRaceReady = onRaceReady,
+                    onDismiss = { onlineSheet = null; pendingJoinCode = null },
+                    initialCode = pendingJoinCode,
+                )
+            }
+        }
+        if (onlineSheet == "live") {
+            ModalBottomSheet(onDismissRequest = { onlineSheet = null }, sheetState = sheetState) {
+                LiveRoomsSheet(
+                    viewModel = onlineVm,
+                    onSpectate = { room ->
+                        spectateRoom = room
+                        onlineSheet = null
+                        navController.navigate(Route.Spectate.path)
+                    },
+                    onDismiss = { onlineSheet = null },
+                )
+            }
+        }
+        }
+    }
+}
+
+@Composable
+private fun SibaqBottomNav(
+    currentRoute: String?,
+    onNavigate: (String) -> Unit,
+    onPlay: () -> Unit,
+) {
+    NavigationBar {
+        NavItem("الرئيسية", "🏠", currentRoute == Route.Home.path) { onNavigate(Route.Home.path) }
+        NavItem("الحملة", "🗺", currentRoute == Route.Campaign.path) { onNavigate(Route.Campaign.path) }
+        // Centre big Play button (SPEC §3).
+        NavigationBarItem(
+            selected = false,
+            onClick = onPlay,
+            icon = {
+                androidx.compose.foundation.layout.Box(
+                    modifier = Modifier
+                        .semantics { contentDescription = "العب" },
+                ) { Text("▶", style = androidx.compose.material3.MaterialTheme.typography.headlineLarge) }
+            },
+            label = { Text("العب") },
+        )
+        NavItem("الترتيب", "🏆", currentRoute == Route.Ranks.path) { onNavigate(Route.Ranks.path) }
+        NavItem("ملفي", "👤", currentRoute == Route.Profile.path) { onNavigate(Route.Profile.path) }
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.NavItem(
+    label: String,
+    icon: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    NavigationBarItem(
+        selected = selected,
+        onClick = onClick,
+        icon = { Text(icon, style = androidx.compose.material3.MaterialTheme.typography.titleLarge) },
+        label = { Text(label) },
+    )
+}

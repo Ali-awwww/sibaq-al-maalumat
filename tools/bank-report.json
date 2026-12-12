@@ -1,0 +1,68 @@
+{
+  "total": 1030,
+  "base_count": 35,
+  "extra_count": 995,
+  "duplicate_ids": [],
+  "missing_ids_in_range": [
+    12,
+    38,
+    101,
+    102,
+    103,
+    106,
+    107,
+    108,
+    109,
+    110,
+    111,
+    112,
+    115,
+    118,
+    122,
+    123,
+    126,
+    127,
+    130,
+    230
+  ],
+  "no_source": [],
+  "no_explanation": [],
+  "bad_correct": [],
+  "order_without_correctOrder": [],
+  "order_bad_correctOrder": [],
+  "empty_options": [],
+  "by_category": {
+    "القرآن": 175,
+    "الفقه": 171,
+    "السيرة": 181,
+    "الحديث": 179,
+    "التاريخ": 160,
+    "العقيدة": 164
+  },
+  "by_difficulty": {
+    "سهل": 310,
+    "متوسط": 597,
+    "صعب": 123
+  },
+  "by_type": {
+    "mcq": 996,
+    "boolean": 26,
+    "complete": 4,
+    "order": 4
+  },
+  "english_count": 230,
+  "hifz_count": 20,
+  "hifz_by_type": {
+    "complete-ayah": 5,
+    "order-ayat": 5,
+    "mutashabihat": 5,
+    "identify-surah": 5
+  },
+  "hifz_duplicate_ids": [],
+  "hifz_no_source": [],
+  "bank_id_range": [
+    1,
+    1050
+  ],
+  "ramadan_ids_present": null
+}
