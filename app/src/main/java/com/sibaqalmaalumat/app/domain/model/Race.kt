@@ -25,11 +25,17 @@ enum class Power(val id: String, val labelAr: String, val emoji: String) {
     DOUBLE("double", "ضاعف التالية", "✖️");
 }
 
-/** The bot opponents (SPEC §4.1). */
-enum class Bot(val nameAr: String) {
-    SIRAJ("سراج"),
-    HAFIZ("حافظ"),
-    QARI("قارئ");
+/**
+ * The bot opponents (SPEC §4.1) — also the player-chosen difficulty
+ * levels: سراج easy, حافظ medium, قارئ hard. The level is real, not a
+ * name only: [com.sibaqalmaalumat.app.domain.usecase.BotEngine] gives
+ * each bot its own accuracy and answer-delay range, and the tournament
+ * rounds escalate سراج ← حافظ ← قارئ.
+ */
+enum class Bot(val nameAr: String, val levelLabelAr: String) {
+    SIRAJ("سراج", "سهل"),
+    HAFIZ("حافظ", "متوسط"),
+    QARI("قارئ", "صعب");
 }
 
 /** One answered question, kept for the result screen + answer review. */

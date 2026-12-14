@@ -104,6 +104,8 @@ class RaceViewModel(
     private var answeredCurrent = false
     private var botCorrectCount = 0
     private var modeClockMs: Long = 0L
+    /** Chosen bot difficulty level for this race (سراج/حافظ/قارئ). */
+    private var botOpponent: Bot = Bot.SIRAJ
 
     /** Clear the current race (rematch / leaving the screen). */
     fun reset() {
@@ -121,6 +123,7 @@ class RaceViewModel(
         answeredCurrent = false
         botCorrectCount = 0
         modeClockMs = 0L
+        botOpponent = Bot.SIRAJ
         _state.value = null
         _result.value = null
         _secondsLeft.value = QUESTION_SECONDS
@@ -138,6 +141,7 @@ class RaceViewModel(
         opponent: Bot = Bot.SIRAJ,
     ) {
         if (_state.value != null) return
+        botOpponent = opponent
         viewModelScope.launch {
             val seed = (nowMs() % Int.MAX_VALUE).toInt()
             rng = Mulberry32(seed)
@@ -381,7 +385,7 @@ class RaceViewModel(
         }
     }
 
-    /** The bot answers after a random 2.2-6.1 s (SPEC §4.1). Frozen = waits 5 s. */
+    /** The bot answers after a random delay for its level (SPEC §4.1). Frozen = waits 5 s. */
     private fun scheduleBot() {
         if (!timersEnabled) return
         botJob?.cancel()
@@ -397,7 +401,7 @@ class RaceViewModel(
             // through the question, correctly exactly when the original
             // player did (slice 7, SPEC §4.11).
             val isGhost = s.mode == RaceMode.GHOST
-            val delayMs = if (isGhost) (s.questionSeconds * 500L) else BotEngine.answerDelayMs(rng) + if (frozen) 5000L else 0L
+            val delayMs = if (isGhost) (s.questionSeconds * 500L) else BotEngine.answerDelayMs(rng, botOpponent) + if (frozen) 5000L else 0L
             delay(delayMs)
             val current = _state.value ?: return@launch
             if (answeredCurrent || current.finished) return@launch
@@ -414,7 +418,7 @@ class RaceViewModel(
                     .scoreAfterQuestion(ghostScore, current.questionIndex, current.totalQuestions)
                 botCorrect = newOpponentScore > current.opponentScore
             } else {
-                botCorrect = BotEngine.answersCorrectly(q, rng)
+                botCorrect = BotEngine.answersCorrectly(q, rng, botOpponent)
                 newOpponentScore = current.opponentScore + if (botCorrect) 10 else 0
             }
             if (botCorrect) botCorrectCount++
