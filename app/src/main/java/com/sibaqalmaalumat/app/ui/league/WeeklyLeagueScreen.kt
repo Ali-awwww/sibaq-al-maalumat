@@ -59,7 +59,7 @@ fun WeeklyLeagueScreen(
         ) {
             Column(modifier = Modifier.padding(18.dp)) {
                 Text("نقاط خبرتي هذا الأسبوع: $weeklyPoints", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black))
-                Text("درجتي: ${tier.labelAr}", style = MaterialTheme.typography.titleMedium, color = SibaqColors.Gold)
+                Text("درجتي: ${tier.labelAr}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
                 if (nextTier != null) {
                     Text(
                         "بقيت ${nextTier.second - weeklyPoints} نقطة خبرة للدرجة ${nextTier.first.labelAr}",

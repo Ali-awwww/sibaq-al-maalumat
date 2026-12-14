@@ -69,7 +69,7 @@ fun RaceTrack(
         Spacer(modifier = Modifier.height(6.dp))
         RunnerLane(
             progress = opponentAnim,
-            color = SibaqColors.Gold,
+            color = MaterialTheme.colorScheme.primary,
             label = opponentName,
             isTarget = opponentIsTarget,
         )
@@ -109,7 +109,7 @@ private fun RunnerLane(
             Text(
                 text = if (isTarget) "🎯" else label.take(1),
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Black),
-                color = Color.White,
+                color = if (color == SibaqColors.Gold) Color(0xFF1A1206) else Color.White,
             )
         }
         Spacer(modifier = Modifier.width(8.dp))

@@ -45,7 +45,7 @@ fun TournamentScreen(
             .verticalScroll(rememberScrollState())
             .padding(20.dp),
     ) {
-        Text("← رجوع", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 12.dp))
+        com.sibaqalmaalumat.app.ui.components.BackButton(onBack = onBack)
         Text("👑 بطولة الموسم", style = MaterialTheme.typography.displaySmall)
         Spacer(modifier = Modifier.height(8.dp))
         Text(
@@ -76,6 +76,7 @@ fun TournamentScreen(
                     Text(
                         text = when {
                             state.over && state.champion -> "فزت بها ✓"
+                            state.over && round > state.round -> "لم تصل إليها"
                             done -> if (round < state.round) "فزت بها ✓" else "خسرتها ✗"
                             current -> "جولتك الآن — 10 أسئلة"
                             else -> "بانتظار فوزك بالجولة السابقة"
@@ -88,7 +89,7 @@ fun TournamentScreen(
                         Button(
                             onClick = { onPlayRound(bot) },
                             modifier = Modifier.fillMaxWidth().height(52.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+                            colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
                         ) {
                             Text("ابدأ الجولة $round ←", style = MaterialTheme.typography.labelLarge)
                         }
@@ -102,7 +103,7 @@ fun TournamentScreen(
             Text(
                 text = if (state.champion) "🏆 بطل البطولة! كسبت 100 نقطة خبرة" else "انتهت البطولة — حاول مجدداً في المرة القادمة",
                 style = MaterialTheme.typography.titleLarge,
-                color = SibaqColors.Gold,
+                color = MaterialTheme.colorScheme.primary,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -110,7 +111,7 @@ fun TournamentScreen(
             Button(
                 onClick = { viewModel.reset() },
                 modifier = Modifier.fillMaxWidth().height(52.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+                colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
             ) {
                 Text("بطولة جديدة", style = MaterialTheme.typography.labelLarge)
             }

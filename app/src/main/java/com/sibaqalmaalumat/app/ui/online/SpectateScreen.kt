@@ -46,9 +46,10 @@ fun SpectateScreen(
     onStartMyRace: () -> Unit,
 ) {
     var match by remember { mutableStateOf<Match?>(null) }
+    var retryTick by remember { mutableStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(room.id) {
+    LaunchedEffect(room.id, retryTick) {
         while (true) {
             try {
                 val m = online.spectateMatch(room)
@@ -72,8 +73,8 @@ fun SpectateScreen(
             .verticalScroll(rememberScrollState())
             .padding(20.dp),
     ) {
-        Text("← رجوع", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 12.dp))
-        Text("👁️ مشاهدة", style = MaterialTheme.typography.displaySmall)
+        com.sibaqalmaalumat.app.ui.components.BackButton(onBack = onBack)
+        Text("🔍 مشاهدة", style = MaterialTheme.typography.displaySmall)
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             "تشاهد سباقاً حياً للقراءة فقط — لا يمكنك الإجابة هنا.",
@@ -84,7 +85,18 @@ fun SpectateScreen(
 
         val m = match
         if (error != null) {
-            Text(error!!, style = MaterialTheme.typography.bodyMedium, color = SibaqColors.Red)
+            Text(error!!, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            Spacer(modifier = Modifier.height(12.dp))
+            Button(
+                onClick = { error = null; retryTick++ },
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = SibaqColors.Gold,
+                    contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206),
+                ),
+            ) {
+                Text("أعد المحاولة", style = MaterialTheme.typography.labelLarge)
+            }
         } else if (m == null) {
             Text("جارٍ تحميل المباراة…", style = MaterialTheme.typography.bodyMedium)
         } else {
@@ -112,7 +124,7 @@ fun SpectateScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
-                        "السؤال ${maxOf(m.player1QuestionIndex, m.player2QuestionIndex) + 1} من ${room.questionCount}",
+                        "السؤال ${(maxOf(m.player1QuestionIndex, m.player2QuestionIndex) + 1).coerceAtMost(room.questionCount)} من ${room.questionCount}",
                         style = MaterialTheme.typography.bodyMedium,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth(),
@@ -120,11 +132,13 @@ fun SpectateScreen(
                     Text(
                         if (m.status == "finished") "انتهت المباراة" else "جارٍ الآن…",
                         style = MaterialTheme.typography.titleMedium,
-                        color = SibaqColors.Gold,
+                        color = MaterialTheme.colorScheme.primary,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     )
-                    if (m.status == "finished" && m.winnerId != null) {
+                    if (m.status == "finished" && m.winnerId != null &&
+                        (m.winnerId == m.player1Id || m.winnerId == m.player2Id)
+                    ) {
                         Text(
                             "الفائز: " + if (m.winnerId == m.player1Id) "اللاعب 1" else "اللاعب 2",
                             style = MaterialTheme.typography.titleMedium,
@@ -138,7 +152,7 @@ fun SpectateScreen(
             Button(
                 onClick = onStartMyRace,
                 modifier = Modifier.fillMaxWidth().height(56.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+                colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
             ) {
                 Text("ابدأ سباقك الآن", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Black))
             }

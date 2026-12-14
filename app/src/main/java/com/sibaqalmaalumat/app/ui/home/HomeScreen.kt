@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,7 +55,7 @@ import com.sibaqalmaalumat.app.ui.theme.SibaqColors
 @Composable
 fun HomeScreen(
     viewModel: HomeViewModel,
-    onPlayNow: () -> Unit,
+    onPlayNow: (com.sibaqalmaalumat.app.domain.model.Bot) -> Unit,
     onMode: (RaceMode) -> Unit,
     onOpenProfile: () -> Unit,
     onOpenCampaign: () -> Unit,
@@ -79,6 +80,11 @@ fun HomeScreen(
     var giftClaimed by remember { mutableStateOf(false) }
     var showQuests by remember { mutableStateOf(false) }
     var showWheel by remember { mutableStateOf(false) }
+    var showTimeTrialChoice by remember { mutableStateOf(false) }
+    // Robot difficulty, chosen by the player (Ali): three clear levels.
+    var selectedBot by remember {
+        mutableStateOf(com.sibaqalmaalumat.app.domain.model.Bot.SIRAJ)
+    }
     val sheetState = rememberModalBottomSheetState()
 
     Column(
@@ -91,10 +97,17 @@ fun HomeScreen(
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(24.dp),
+            border = androidx.compose.foundation.BorderStroke(
+                1.dp, SibaqColors.Gold.copy(alpha = 0.55f),
+            ),
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text("سباق المعلومات", style = MaterialTheme.typography.displaySmall)
+            Column(modifier = Modifier.padding(18.dp)) {
+                Text(
+                    "🕌 سباق المعلومات",
+                    style = MaterialTheme.typography.displaySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
                 Text(
                     "اختبر معلوماتك الإسلامية في سباق ممتع",
                     style = MaterialTheme.typography.bodyMedium,
@@ -105,13 +118,50 @@ fun HomeScreen(
                     playerProgress = 0.35f,
                     opponentProgress = 0.3f,
                     playerName = "أنت",
-                    opponentName = "سراج",
+                    opponentName = selectedBot.nameAr,
                 )
                 Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    "مستوى الروبوت",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(
+                        com.sibaqalmaalumat.app.domain.model.Bot.SIRAJ to "سراج · سهل",
+                        com.sibaqalmaalumat.app.domain.model.Bot.HAFIZ to "حافظ · متوسط",
+                        com.sibaqalmaalumat.app.domain.model.Bot.QARI to "قارئ · صعب",
+                    ).forEach { (bot, label) ->
+                        OutlinedButton(
+                            onClick = { selectedBot = bot },
+                            modifier = Modifier.weight(1f).height(48.dp)
+                                .semantics {
+                                    contentDescription = "مستوى الروبوت: $label"
+                                },
+                            colors = if (bot == selectedBot) {
+                                ButtonDefaults.outlinedButtonColors(
+                                    containerColor = SibaqColors.Gold.copy(alpha = 0.25f),
+                                )
+                            } else {
+                                ButtonDefaults.outlinedButtonColors()
+                            },
+                        ) {
+                            Text(
+                                (if (bot == selectedBot) "✓ " else "") + label,
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
                 Button(
-                    onClick = onPlayNow,
+                    onClick = { onPlayNow(selectedBot) },
                     modifier = Modifier.fillMaxWidth().height(60.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+                    colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
                     shape = RoundedCornerShape(16.dp),
                 ) {
                     Text("▶ العب الآن", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black))
@@ -141,7 +191,7 @@ fun HomeScreen(
                 else -> "أكملت تحدي اليوم ✓"
             },
             style = MaterialTheme.typography.bodyMedium,
-            color = SibaqColors.Gold,
+            color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.fillMaxWidth(),
             textAlign = TextAlign.Center,
         )
@@ -166,7 +216,7 @@ fun HomeScreen(
                         Button(
                             onClick = { onOpenUpdate(info.apkUrl) },
                             modifier = Modifier.height(48.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+                            colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
                         ) {
                             Text("تحديث", style = MaterialTheme.typography.labelLarge)
                         }
@@ -194,11 +244,11 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("انقطع سباقك الحي — أكمل من حيث توقفت", style = MaterialTheme.typography.titleMedium)
+                    Text("انقطع سباقك الحي — أكمل من حيث توقفت", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                     Button(
                         onClick = onRejoin,
                         modifier = Modifier.height(48.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+                        colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
                     ) {
                         Text("أكمل السباق", style = MaterialTheme.typography.labelLarge)
                     }
@@ -209,12 +259,16 @@ fun HomeScreen(
 
         // Streak card + daily gift.
         Card(
-            modifier = Modifier.fillMaxWidth().clickable {
+            modifier = Modifier.fillMaxWidth().then(
                 if (ui.giftAvailable && !giftClaimed) {
-                    viewModel.claimDailyGift()
-                    giftClaimed = true
-                }
-            },
+                    Modifier.clickable {
+                        viewModel.claimDailyGift()
+                        giftClaimed = true
+                    }.semantics { contentDescription = "خذ هدية اليوم" }
+                } else {
+                    Modifier
+                },
+            ),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             shape = RoundedCornerShape(16.dp),
         ) {
@@ -229,7 +283,7 @@ fun HomeScreen(
                         text = "●".repeat(ui.streakDays.coerceIn(0, 7)) +
                             "○".repeat(7 - ui.streakDays.coerceIn(0, 7)),
                         style = MaterialTheme.typography.bodySmall,
-                        color = SibaqColors.Gold,
+                        color = MaterialTheme.colorScheme.primary,
                     )
                     if (ui.newQuestionsCount != null) {
                         Text(
@@ -243,7 +297,7 @@ fun HomeScreen(
                     Text(
                         "🎁 خذ هديتك",
                         style = MaterialTheme.typography.labelLarge,
-                        color = SibaqColors.Gold,
+                        color = MaterialTheme.colorScheme.primary,
                     )
                 } else if (ui.giftResult != null) {
                     Text("هديتك اليوم: ${ui.giftResult}", style = MaterialTheme.typography.labelLarge)
@@ -290,9 +344,9 @@ fun HomeScreen(
                     onClick = { onMode(RaceMode.DAILY) },
                     enabled = !ui.dailyDone,
                     modifier = Modifier.fillMaxWidth().height(52.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold),
+                    colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color.Black),
                 ) {
-                    Text("العب التحدي", style = MaterialTheme.typography.labelLarge, color = androidx.compose.ui.graphics.Color.Black)
+                    Text(if (ui.dailyDone) "أكملت تحدي اليوم ✓" else "العب التحدي", style = MaterialTheme.typography.labelLarge, color = androidx.compose.ui.graphics.Color.Black)
                 }
             }
         }
@@ -304,15 +358,15 @@ fun HomeScreen(
         Spacer(modifier = Modifier.height(8.dp))
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ModeCard("🏋️ تدريب", "ضد سراج", ready = true, modifier = Modifier.weight(1f)) { onMode(RaceMode.TRAINING) }
+                ModeCard("🎯 تدريب", "ضد ${selectedBot.nameAr}", ready = true, modifier = Modifier.weight(1f)) { onPlayNow(selectedBot) }
                 ModeCard("🔥 البقاء", "خطأ واحد ينهي السباق", ready = true, modifier = Modifier.weight(1f)) { onMode(RaceMode.SURVIVAL) }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ModeCard("⏱ سباق الزمن", "60 أو 120 ثانية", ready = true, modifier = Modifier.weight(1f)) { onMode(RaceMode.TIME_TRIAL_60) }
+                ModeCard("⏱ سباق الزمن", "60 أو 120 ثانية", ready = true, modifier = Modifier.weight(1f)) { showTimeTrialChoice = true }
                 ModeCard("🗺 الحملة", "50 مستوى", ready = true, modifier = Modifier.weight(1f)) { onOpenCampaign() }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ModeCard("🌐 سباق سريع", "مطابقة عشوائية", ready = true, modifier = Modifier.weight(1f)) {
+                ModeCard("🌐 سباق سريع", "مطابقة عشوائية", ready = false, modifier = Modifier.weight(1f)) {
                     onOpenOnline("random")
                 }
                 ModeCard("👑 البطولة", "3 جولات إقصائية", ready = true, modifier = Modifier.weight(1f)) {
@@ -332,23 +386,23 @@ fun HomeScreen(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ModeCard("📖 الحفظ", "4 أنواع تدريب", ready = true, modifier = Modifier.weight(1f)) { onOpenHifz() }
-                    ModeCard("👥 غرفة أصدقاء", "أنشئ أو انضم برمز", ready = true, modifier = Modifier.weight(1f)) {
+                    ModeCard("🔑 غرفة أصدقاء", "أنشئ أو انضم برمز", ready = false, modifier = Modifier.weight(1f)) {
                         onOpenOnline("friend")
                     }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ModeCard("🔄 غير متزامن", "العب في وقتك", ready = true, modifier = Modifier.weight(1f)) {
+                    ModeCard("🔄 غير متزامن", "العب في وقتك", ready = false, modifier = Modifier.weight(1f)) {
                         onOpenAsync()
                     }
-                    ModeCard("👨‍🏫 المعلم", "جلسة أسئلة حية", ready = true, modifier = Modifier.weight(1f)) {
+                    ModeCard("🏫 المعلم", "جلسة أسئلة حية", ready = false, modifier = Modifier.weight(1f)) {
                         onOpenTeacher()
                     }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ModeCard("👥 فريقي", "معركة محاكاة", ready = true, modifier = Modifier.weight(1f)) {
+                    ModeCard("⚔️ فريقي", "معركة محاكاة", ready = true, modifier = Modifier.weight(1f)) {
                         onOpenTeam()
                     }
-                    ModeCard("👁️ مشاهدة", "شاهد سباقاً حياً", ready = true, modifier = Modifier.weight(1f)) {
+                    ModeCard("🔍 مشاهدة", "شاهد سباقاً حياً", ready = false, modifier = Modifier.weight(1f)) {
                         onOpenOnline("live")
                     }
                     Spacer(modifier = Modifier.weight(1f))
@@ -361,7 +415,7 @@ fun HomeScreen(
         // Quick tools row.
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { /* kids mode toggle lives in settings; here it opens settings */ onOpenSettings() }, modifier = Modifier.weight(1f).height(48.dp)) {
-                Text("🧸 الأطفال", style = MaterialTheme.typography.labelLarge)
+                Text("🎈 إعدادات الأطفال", style = MaterialTheme.typography.labelLarge)
             }
             OutlinedButton(onClick = { if (questsViewModel != null) showQuests = true else onShowOfflineMessage("المهام غير متاحة") }, modifier = Modifier.weight(1f).height(48.dp)) {
                 Text("✅ المهام: ${ui.questsDone} من 3", style = MaterialTheme.typography.labelLarge)
@@ -434,9 +488,9 @@ fun HomeScreen(
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
-                    "المصادر المستخدمة",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = SibaqColors.Gold,
+                    "المصادر: القرآن الكريم، صحيح البخاري ومسلم، كتب السيرة والتاريخ المعتمدة.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 6.dp),
                 )
             }
@@ -444,13 +498,53 @@ fun HomeScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
         Text(
-            "سباق المعلومات · v1.0.0",
+            "سباق المعلومات · v${com.sibaqalmaalumat.app.BuildConfig.VERSION_NAME}",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.fillMaxWidth(),
             textAlign = TextAlign.Center,
         )
         Spacer(modifier = Modifier.height(16.dp))
+    }
+
+    if (showTimeTrialChoice) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showTimeTrialChoice = false },
+            title = { Text("سباق الزمن — اختر المدة") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            showTimeTrialChoice = false
+                            onMode(RaceMode.TIME_TRIAL_60)
+                        },
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = SibaqColors.Gold,
+                            contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206),
+                        ),
+                    ) { Text("60 ثانية", style = MaterialTheme.typography.labelLarge) }
+                    Button(
+                        onClick = {
+                            showTimeTrialChoice = false
+                            onMode(RaceMode.TIME_TRIAL_120)
+                        },
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = SibaqColors.Gold,
+                            contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206),
+                        ),
+                    ) { Text("120 ثانية", style = MaterialTheme.typography.labelLarge) }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = { showTimeTrialChoice = false },
+                    modifier = Modifier.height(48.dp),
+                ) { Text("إلغاء") }
+            },
+        )
     }
 
     // One reusable bottom sheet (SPEC §3): quests and wheel open here.
@@ -538,17 +632,20 @@ private fun ModeCard(
     onClick: () -> Unit,
 ) {
     Card(
-        modifier = modifier.clickable(onClick = onClick),
+        modifier = modifier.heightIn(min = 48.dp).clickable(onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(18.dp),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp, MaterialTheme.colorScheme.outlineVariant,
+        ),
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
                 text = if (ready) "جاهز ✓" else "يحتاج إنترنت",
                 style = MaterialTheme.typography.labelSmall,
-                color = if (ready) SibaqColors.Emerald else SibaqColors.Gold,
+                color = if (ready) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
             )
         }
     }

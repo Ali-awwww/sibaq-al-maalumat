@@ -16,7 +16,13 @@ sealed class Route(val path: String) {
             hifzType: String = "",
             category: String = "",
             opponent: String = "",
-        ): String = "race?mode=$mode&level=$level&hifzType=$hifzType&category=$category&opponent=$opponent"
+        ): String {
+            // Encode every value: an Arabic category (or one containing
+            // & ? #) interpolated raw would corrupt the argument parsing.
+            fun enc(v: String) = java.net.URLEncoder.encode(v, "UTF-8")
+            return "race?mode=${enc(mode)}&level=$level&hifzType=${enc(hifzType)}" +
+                "&category=${enc(category)}&opponent=${enc(opponent)}"
+        }
     }
     data object Result : Route("result")
     data object Teacher : Route("teacher")

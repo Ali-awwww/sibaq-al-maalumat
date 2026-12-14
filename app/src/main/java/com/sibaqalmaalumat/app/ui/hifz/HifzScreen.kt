@@ -1,6 +1,7 @@
 package com.sibaqalmaalumat.app.ui.hifz
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,7 +52,7 @@ fun HifzScreen(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack, modifier = Modifier.height(48.dp)) {
-                Text("← رجوع", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("→ رجوع", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(modifier = Modifier.weight(1f))
             Text("اختبر حفظك — 4 أنواع تدريب", style = MaterialTheme.typography.titleLarge)
@@ -59,7 +61,7 @@ fun HifzScreen(
         Button(
             onClick = { onTrain(null) },
             modifier = Modifier.fillMaxWidth().height(56.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+            colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
             shape = RoundedCornerShape(14.dp),
         ) {
             Text("تدريب شامل ←", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black))
@@ -101,8 +103,13 @@ fun HifzScreen(
                         Card(
                             modifier = Modifier
                                 .weight(1f)
-                                .clickable { viewModel.toggleSurah(surahId) }
-                                .semantics { contentDescription = "سورة $name ${if (done) "محفوظ" else "غير محفوظ"}" },
+                                .heightIn(min = 48.dp)
+                                .toggleable(
+                                    value = done,
+                                    role = androidx.compose.ui.semantics.Role.Checkbox,
+                                    onValueChange = { viewModel.toggleSurah(surahId) },
+                                )
+                                .semantics { contentDescription = "سورة $name" },
                             colors = CardDefaults.cardColors(
                                 containerColor = if (done) SibaqColors.Emerald.copy(alpha = 0.18f)
                                 else MaterialTheme.colorScheme.surface,
@@ -114,7 +121,7 @@ fun HifzScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Text(name, style = MaterialTheme.typography.titleMedium)
-                                Text(if (done) "✓ محفوظ" else "○", style = MaterialTheme.typography.titleMedium, color = SibaqColors.Emerald)
+                                Text(if (done) "✓ محفوظ" else "○", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.secondary)
                             }
                         }
                     }

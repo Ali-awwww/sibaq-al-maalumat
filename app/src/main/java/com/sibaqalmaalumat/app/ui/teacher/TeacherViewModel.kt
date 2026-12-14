@@ -189,6 +189,18 @@ class TeacherViewModel(
         }
     }.getOrDefault(emptyList())
 
+    /** Leave the finished session so a new one can be created/joined. */
+    fun resetSession() {
+        pollJob?.cancel()
+        _code.value = null
+        _finished.value = false
+        _currentQuestion.value = null
+        _answers.value = emptyList()
+        _status.value = ""
+        _error.value = null
+        loadMySessions()
+    }
+
     fun clearError() {
         _error.value = null
     }

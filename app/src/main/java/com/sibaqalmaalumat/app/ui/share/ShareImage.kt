@@ -53,7 +53,7 @@ fun ShareResultCard(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(SibaqColors.Emerald)
+            .background(SibaqColors.DarkBg)
             .padding(28.dp),
     ) {
         Column(
@@ -67,7 +67,7 @@ fun ShareResultCard(
             Text(
                 "🕌 سباق المعلومات",
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
-                color = SibaqColors.Emerald,
+                color = SibaqColors.GoldDeep,
             )
             Spacer(modifier = Modifier.height(12.dp))
             Text(
@@ -78,7 +78,7 @@ fun ShareResultCard(
             Text(
                 if (result.won) "🏆 فزت بالسباق!" else "انتهى السباق",
                 style = MaterialTheme.typography.titleLarge,
-                color = SibaqColors.Gold,
+                color = SibaqColors.GoldDeep,
                 textAlign = TextAlign.Center,
             )
             Spacer(modifier = Modifier.height(16.dp))
@@ -114,7 +114,7 @@ fun ShareResultCard(
             Text(
                 "هل تستطيع التفوق عليّ؟",
                 style = MaterialTheme.typography.titleMedium,
-                color = SibaqColors.Emerald,
+                color = SibaqColors.GoldDeep,
                 textAlign = TextAlign.Center,
             )
         }
@@ -200,7 +200,7 @@ fun TeacherReportCard(
     questionText: (Int) -> String?,
 ) {
     Box(
-        modifier = Modifier.fillMaxWidth().background(SibaqColors.Emerald).padding(28.dp),
+        modifier = Modifier.fillMaxWidth().background(SibaqColors.DarkBg).padding(28.dp),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
@@ -209,7 +209,7 @@ fun TeacherReportCard(
             Text(
                 "📋 تقرير جلسة المعلم",
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
-                color = SibaqColors.Emerald,
+                color = SibaqColors.GoldDeep,
             )
             Spacer(modifier = Modifier.height(12.dp))
             Text("نتائج الطلاب", style = MaterialTheme.typography.titleMedium, color = Color(0xFF1A1A1A))
@@ -240,7 +240,7 @@ fun TeacherReportCard(
             Text(
                 "🕌 سباق المعلومات",
                 style = MaterialTheme.typography.titleMedium,
-                color = SibaqColors.Emerald,
+                color = SibaqColors.GoldDeep,
             )
         }
     }

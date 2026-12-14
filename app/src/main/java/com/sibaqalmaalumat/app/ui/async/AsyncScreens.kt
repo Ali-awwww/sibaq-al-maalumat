@@ -27,6 +27,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.sibaqalmaalumat.app.data.remote.Room
@@ -55,7 +58,7 @@ fun AsyncListScreen(
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
     ) {
-        Text("← رجوع", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 12.dp))
+        com.sibaqalmaalumat.app.ui.components.BackButton(onBack = onBack)
         Text("🔄 مبارياتي غير المتزامنة", style = MaterialTheme.typography.displaySmall)
         Spacer(modifier = Modifier.height(4.dp))
         Text(
@@ -65,17 +68,17 @@ fun AsyncListScreen(
         )
         if (myTurnCount > 0) {
             Spacer(modifier = Modifier.height(8.dp))
-            Text("🔴 دورك في $myTurnCount مباراة", style = MaterialTheme.typography.titleMedium, color = SibaqColors.Red)
+            Text("🔴 دورك في $myTurnCount مباراة", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
         }
         if (error != null) {
             Spacer(modifier = Modifier.height(8.dp))
-            Text(error!!, style = MaterialTheme.typography.bodyMedium, color = SibaqColors.Red)
+            Text(error!!, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
         }
         Spacer(modifier = Modifier.height(12.dp))
         Button(
             onClick = { showSetup = true },
             modifier = Modifier.fillMaxWidth().height(52.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+            colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
         ) {
             Text("أنشئ مباراة غير متزامنة", style = MaterialTheme.typography.labelLarge)
         }
@@ -99,7 +102,7 @@ fun AsyncListScreen(
             onClick = { viewModel.joinAsync(code, onRaceReady) },
             enabled = code.length == 6,
             modifier = Modifier.fillMaxWidth().height(52.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold),
+            colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color.Black),
         ) {
             Text("انضم بالرمز", style = MaterialTheme.typography.labelLarge, color = androidx.compose.ui.graphics.Color.Black)
         }
@@ -144,7 +147,20 @@ private fun AsyncSetupCard(onCreate: (Int) -> Unit, onDismiss: () -> Unit) {
             Text("عدد اللاعبين", style = MaterialTheme.typography.titleMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(2, 4, 6, 8).forEach { n ->
-                    OutlinedButton(onClick = { count = n }, modifier = Modifier.height(48.dp)) { Text("$n") }
+                    OutlinedButton(
+                        onClick = { count = n },
+                        modifier = Modifier.height(48.dp).semantics {
+                            contentDescription = "$n لاعبين"
+                            stateDescription = if (n == count) "مختار" else "غير مختار"
+                        },
+                        colors = if (n == count) {
+                            ButtonDefaults.outlinedButtonColors(
+                                containerColor = SibaqColors.Gold.copy(alpha = 0.25f),
+                            )
+                        } else {
+                            ButtonDefaults.outlinedButtonColors()
+                        },
+                    ) { Text((if (n == count) "✓ " else "") + "$n") }
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))
@@ -153,7 +169,7 @@ private fun AsyncSetupCard(onCreate: (Int) -> Unit, onDismiss: () -> Unit) {
             Button(
                 onClick = { onCreate(count) },
                 modifier = Modifier.fillMaxWidth().height(52.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+                colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
             ) {
                 Text("إنشاء ($count لاعبين)", style = MaterialTheme.typography.labelLarge)
             }
@@ -172,7 +188,7 @@ private fun asyncStatusLabel(status: String): String = when (status) {
     "finished" -> "مكتملة"
     "expired" -> "منتهية"
     "cancelled" -> "ملغاة"
-    else -> "مكتملة"
+    else -> "حالة غير معروفة"
 }
 
 @Composable
@@ -181,7 +197,7 @@ private fun AsyncMatchCard(
     onPlayTurn: () -> Unit,
     onCompare: () -> Unit,
 ) {
-    val myTurn = match.status != "finished"
+    val myTurn = match.status == "waiting" || match.status == "playing"
     Card(
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -193,9 +209,9 @@ private fun AsyncMatchCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    if (myTurn) "🔴 دورك — العب جولتك" else "مباراة مكتملة",
+                    if (myTurn) "🔴 دورك — العب جولتك" else "مباراة ${asyncStatusLabel(match.status)}",
                     style = MaterialTheme.typography.titleMedium,
-                    color = if (myTurn) SibaqColors.Red else MaterialTheme.colorScheme.onSurface,
+                    color = if (myTurn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
                     "نقاطي: ${match.player1Score} · ${asyncStatusLabel(match.status)}",
@@ -204,7 +220,7 @@ private fun AsyncMatchCard(
                 )
             }
             if (myTurn) {
-                Button(onClick = onPlayTurn, modifier = Modifier.height(48.dp), colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald)) {
+                Button(onClick = onPlayTurn, modifier = Modifier.height(48.dp), colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206))) {
                     Text("العب", style = MaterialTheme.typography.labelLarge)
                 }
             } else {
@@ -226,10 +242,10 @@ fun AsyncCompareScreen(
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
     ) {
-        Text("← رجوع", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 12.dp))
+        com.sibaqalmaalumat.app.ui.components.BackButton(onBack = onBack)
         Text("📊 مقارنة النتائج", style = MaterialTheme.typography.displaySmall)
         Spacer(modifier = Modifier.height(8.dp))
-        data.matches.forEach { m ->
+        data.matches.forEachIndexed { index, m ->
             val row = data.results.firstOrNull { it.matchId == m.id }
             Card(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -238,7 +254,7 @@ fun AsyncCompareScreen(
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Text(
-                        "اللاعب ${m.player1Id.take(8)}",
+                        "اللاعب ${index + 1}",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black),
                     )
                     Text(
@@ -246,7 +262,7 @@ fun AsyncCompareScreen(
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     if (data.winnerId == m.player1Id) {
-                        Text("🏆 الفائز", style = MaterialTheme.typography.titleMedium, color = SibaqColors.Gold)
+                        Text("🏆 الفائز", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
@@ -257,8 +273,9 @@ fun AsyncCompareScreen(
         Spacer(modifier = Modifier.height(16.dp))
         Button(
             onClick = onWrongRematch,
+            enabled = data.results.isNotEmpty(),
             modifier = Modifier.fillMaxWidth().height(52.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+            colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
         ) {
             Text("أعد لعب أسئلتي الخاطئة", style = MaterialTheme.typography.labelLarge)
         }
