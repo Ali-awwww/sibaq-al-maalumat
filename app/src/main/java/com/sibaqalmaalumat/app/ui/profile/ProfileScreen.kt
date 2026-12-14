@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -68,18 +70,27 @@ fun ProfileScreen(
                 if (editingName) {
                     OutlinedTextField(
                         value = nameDraft,
-                        onValueChange = { nameDraft = it },
+                        onValueChange = { nameDraft = it.take(24) },
                         singleLine = true,
+                        label = { Text("الاسم") },
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    TextButton(
-                        onClick = {
-                            viewModel.setName(nameDraft.trim().ifEmpty { "ضيف" })
-                            editingName = false
-                        },
-                        modifier = Modifier.height(48.dp),
-                    ) {
-                        Text("حفظ الاسم", style = MaterialTheme.typography.labelLarge, color = SibaqColors.Emerald)
+                    Row {
+                        TextButton(
+                            onClick = {
+                                viewModel.setName(nameDraft.trim().ifEmpty { "ضيف" })
+                                editingName = false
+                            },
+                            modifier = Modifier.height(48.dp),
+                        ) {
+                            Text("حفظ الاسم", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        }
+                        TextButton(
+                            onClick = { editingName = false },
+                            modifier = Modifier.height(48.dp),
+                        ) {
+                            Text("إلغاء", style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                 } else {
                     Text(profile.name, style = MaterialTheme.typography.headlineMedium)
@@ -90,7 +101,7 @@ fun ProfileScreen(
                         },
                         modifier = Modifier.height(48.dp),
                     ) {
-                        Text("تعديل الاسم", style = MaterialTheme.typography.labelLarge, color = SibaqColors.Emerald)
+                        Text("تعديل الاسم", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                     }
                 }
                 Text(
@@ -173,7 +184,13 @@ fun ProfileScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 4.dp)
-                    .clickable { viewModel.setCompanion(companion) },
+                    .heightIn(min = 48.dp)
+                    .clickable { viewModel.setCompanion(companion) }
+                    .semantics {
+                        contentDescription = "المرافق ${companion.labelAr}"
+                        stateDescription =
+                            if (companion.id == profile.companionId) "مختار" else "غير مختار"
+                    },
                 colors = CardDefaults.cardColors(
                     containerColor = if (companion.id == profile.companionId) SibaqColors.Emerald.copy(alpha = 0.16f)
                     else MaterialTheme.colorScheme.surface,
@@ -183,7 +200,7 @@ fun ProfileScreen(
                 Row(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
                     Text("${companion.emoji} ${companion.labelAr}", style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.weight(1f))
-                    if (companion.id == profile.companionId) Text("✓", color = SibaqColors.Emerald)
+                    if (companion.id == profile.companionId) Text("✓", color = MaterialTheme.colorScheme.secondary)
                 }
             }
         }
@@ -202,7 +219,7 @@ fun ProfileScreen(
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
-                    "الدوري الأسبوعي: برونزي/فضي/ذهبي حسب نقاط الأسبوع",
+                    "اضغط لعرض لوحة الترتيب",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -242,10 +259,10 @@ fun ProfileScreen(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
-        Text("الإصدار الحالي: v1.0.0 (33)", style = MaterialTheme.typography.bodyMedium)
+        Text("الإصدار الحالي: v${com.sibaqalmaalumat.app.BuildConfig.VERSION_NAME} (${com.sibaqalmaalumat.app.BuildConfig.VERSION_CODE})", style = MaterialTheme.typography.bodyMedium)
         Spacer(modifier = Modifier.height(8.dp))
         TextButton(onClick = onOpenSettings, modifier = Modifier.height(48.dp)) {
-            Text("الإعدادات", style = MaterialTheme.typography.labelLarge, color = SibaqColors.Emerald)
+            Text("الإعدادات", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         }
         Spacer(modifier = Modifier.height(16.dp))
     }

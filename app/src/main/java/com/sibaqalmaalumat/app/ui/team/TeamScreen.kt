@@ -25,6 +25,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.sibaqalmaalumat.app.data.local.TeamEntity
@@ -50,8 +53,8 @@ fun TeamScreen(
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
     ) {
-        Text("← رجوع", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 12.dp))
-        Text("👥 فريقي", style = MaterialTheme.typography.displaySmall)
+        com.sibaqalmaalumat.app.ui.components.BackButton(onBack = onBack)
+        Text("⚔️ فريقي", style = MaterialTheme.typography.displaySmall)
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             "معركة فريق = سباق ضد بوت يلعب فيه فريقك ضد فريق محاكاة للتدريب.",
@@ -70,12 +73,18 @@ fun TeamScreen(
                 singleLine = true,
             )
             Spacer(modifier = Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 avatars.forEach { a ->
                     OutlinedButton(
                         onClick = { avatar = a },
-                        modifier = Modifier.height(48.dp),
-                        colors = if (a == avatar) ButtonDefaults.outlinedButtonColors(containerColor = SibaqColors.Gold.copy(alpha = 0.2f)) else ButtonDefaults.outlinedButtonColors(),
+                        modifier = Modifier.height(48.dp).semantics {
+                            contentDescription = "أيقونة الفريق $a"
+                            stateDescription = if (a == avatar) "مختارة" else "غير مختارة"
+                        },
+                        colors = if (a == avatar) ButtonDefaults.outlinedButtonColors(containerColor = SibaqColors.Gold.copy(alpha = 0.25f)) else ButtonDefaults.outlinedButtonColors(),
                     ) { Text(a, style = MaterialTheme.typography.titleLarge) }
                 }
             }
@@ -84,7 +93,7 @@ fun TeamScreen(
                 onClick = { onCreateTeam(name, avatar) },
                 enabled = name.isNotBlank(),
                 modifier = Modifier.fillMaxWidth().height(52.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+                colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
             ) {
                 Text("أنشئ الفريق", style = MaterialTheme.typography.labelLarge)
             }
@@ -125,7 +134,7 @@ fun TeamScreen(
                         Button(
                             onClick = { onBattle(rival) },
                             modifier = Modifier.height(48.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+                            colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
                         ) {
                             Text("تحدَّ", style = MaterialTheme.typography.labelLarge)
                         }

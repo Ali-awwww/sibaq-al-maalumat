@@ -68,8 +68,8 @@ fun TeacherScreen(
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
     ) {
-        Text("← رجوع", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 12.dp))
-        Text("👨‍🏫 وضع المعلم", style = MaterialTheme.typography.displaySmall)
+        com.sibaqalmaalumat.app.ui.components.BackButton(onBack = onBack)
+        Text("🏫 وضع المعلم", style = MaterialTheme.typography.displaySmall)
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             "معلم يرسل الأسئلة وطلاب يجيبون حياً في جلسة واحدة.",
@@ -81,12 +81,12 @@ fun TeacherScreen(
             Text(
                 "دون إنترنت: الجلسة تعمل على هذا الجهاز فقط.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = SibaqColors.Gold,
+                color = MaterialTheme.colorScheme.primary,
             )
         }
         if (error != null) {
             Spacer(modifier = Modifier.height(8.dp))
-            Text(error!!, style = MaterialTheme.typography.bodyMedium, color = SibaqColors.Red)
+            Text(error!!, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
         }
         Spacer(modifier = Modifier.height(12.dp))
 
@@ -109,7 +109,7 @@ fun TeacherScreen(
                 Button(
                     onClick = { viewModel.createSession() },
                     modifier = Modifier.fillMaxWidth().height(56.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+                    colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
                 ) {
                     Text("أنشئ جلسة", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Black))
                 }
@@ -117,7 +117,16 @@ fun TeacherScreen(
                 if (mySessions.isNotEmpty()) {
                     Text("جلساتي السابقة:", style = MaterialTheme.typography.titleMedium)
                     mySessions.take(5).forEach { s ->
-                        Text("الرمز ${s.code} · ${s.role} · ${s.status}", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "الرمز ${s.code} · " +
+                                (if (s.role == "host") "معلم" else "طالب") + " · " +
+                                when (s.status) {
+                                    "active" -> "جارية"
+                                    "finished" -> "منتهية"
+                                    else -> s.status
+                                },
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
                     }
                 }
             } else {
@@ -126,7 +135,7 @@ fun TeacherScreen(
         } else {
             // Active session.
             Text("رمز الجلسة: $code", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black))
-            Text(status, style = MaterialTheme.typography.bodyMedium, color = SibaqColors.Gold)
+            Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
             Spacer(modifier = Modifier.height(12.dp))
             if (isHost && finished) {
                 // Session report (v1.0.3): per-student scores + per-question
@@ -147,9 +156,17 @@ fun TeacherScreen(
                         )
                     },
                     modifier = Modifier.fillMaxWidth().height(52.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+                    colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
                 ) {
                     Text("شارك التقرير كنص", style = MaterialTheme.typography.labelLarge)
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { viewModel.resetSession() },
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                ) {
+                    Text("جلسة جديدة", style = MaterialTheme.typography.labelLarge)
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
@@ -175,21 +192,57 @@ fun TeacherScreen(
                     singleLine = true,
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                val categories = bank.map { it.category }.distinct().take(8)
+                val categories = bank.map { it.category }.distinct()
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    OutlinedButton(onClick = { category = null }, modifier = Modifier.height(48.dp)) { Text("الكل") }
-                    categories.take(3).forEach { c ->
-                        OutlinedButton(onClick = { category = c }, modifier = Modifier.height(48.dp)) { Text(c) }
+                    OutlinedButton(
+                        onClick = { category = null },
+                        modifier = Modifier.height(48.dp),
+                        colors = if (category == null) {
+                            ButtonDefaults.outlinedButtonColors(
+                                containerColor = SibaqColors.Gold.copy(alpha = 0.25f),
+                            )
+                        } else {
+                            ButtonDefaults.outlinedButtonColors()
+                        },
+                    ) { Text(if (category == null) "✓ الكل" else "الكل") }
+                    categories.forEach { c ->
+                        OutlinedButton(
+                            onClick = { category = c },
+                            modifier = Modifier.height(48.dp),
+                            colors = if (category == c) {
+                                ButtonDefaults.outlinedButtonColors(
+                                    containerColor = SibaqColors.Gold.copy(alpha = 0.25f),
+                                )
+                            } else {
+                                ButtonDefaults.outlinedButtonColors()
+                            },
+                        ) { Text(if (category == c) "✓ $c" else c) }
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                val filtered = bank.filter { q ->
+                val allFiltered = bank.filter { q ->
                     (category == null || q.category == category) &&
                         (search.isBlank() || q.questionText.contains(search))
-                }.take(10)
+                }
+                val filtered = allFiltered.take(10)
+                if (filtered.isEmpty()) {
+                    Text(
+                        "لا أسئلة تطابق البحث — جرّب كلمة أخرى أو فئة أخرى.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                } else if (allFiltered.size > filtered.size) {
+                    Text(
+                        "تُعرض أول ${filtered.size} من ${allFiltered.size} سؤالاً — ابحث لتضييق النتائج.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
                 filtered.forEach { q ->
                     Card(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -204,7 +257,7 @@ fun TeacherScreen(
                             Button(
                                 onClick = { viewModel.sendQuestion(q) },
                                 modifier = Modifier.height(48.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+                                colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
                             ) {
                                 Text("أرسل", style = MaterialTheme.typography.labelLarge)
                             }
@@ -233,6 +286,7 @@ fun TeacherScreen(
             } else {
                 // Student: answer card for the current question.
                 val q = currentQuestion
+                var answeredQuestionId by remember { mutableStateOf<Int?>(null) }
                 if (q == null) {
                     Text("بانتظار سؤال المعلم…", style = MaterialTheme.typography.bodyMedium)
                 } else {
@@ -246,7 +300,11 @@ fun TeacherScreen(
                             rowOptions.forEach { option ->
                                 val index = q.options.indexOf(option)
                                 OutlinedButton(
-                                    onClick = { viewModel.submitAnswer(index) },
+                                    onClick = {
+                                        answeredQuestionId = q.id
+                                        viewModel.submitAnswer(index)
+                                    },
+                                    enabled = answeredQuestionId != q.id,
                                     modifier = Modifier.weight(1f).height(56.dp),
                                 ) {
                                     Text(option, style = MaterialTheme.typography.labelLarge)
@@ -255,6 +313,13 @@ fun TeacherScreen(
                             if (rowOptions.size == 1) Spacer(modifier = Modifier.weight(1f))
                         }
                         Spacer(modifier = Modifier.height(8.dp))
+                    }
+                    if (answeredQuestionId == q.id) {
+                        Text(
+                            "أُرسلت إجابتك ✓ — بانتظار السؤال التالي",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
                     }
                 }
             }
@@ -291,7 +356,7 @@ private fun StudentJoinCard(onJoin: (String, String) -> Unit) {
             onClick = { onJoin(code, name) },
             enabled = code.length == 5 && name.isNotBlank(),
             modifier = Modifier.fillMaxWidth().height(52.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+            colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
         ) {
             Text("انضم", style = MaterialTheme.typography.labelLarge)
         }

@@ -1,5 +1,6 @@
 package com.sibaqalmaalumat.app.ui.online
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -24,6 +25,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.sibaqalmaalumat.app.data.remote.Room
@@ -70,7 +74,7 @@ fun RandomMatchSheet(
                 Button(
                     onClick = { viewModel.startRandomMatch(onRaceReady) },
                     modifier = Modifier.fillMaxWidth().height(56.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+                    colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
                 ) {
                     Text("ابحث عن خصم", style = MaterialTheme.typography.labelLarge)
                 }
@@ -102,7 +106,7 @@ fun RandomMatchSheet(
                 Button(
                     onClick = { viewModel.resetRandom(); onBotRace() },
                     modifier = Modifier.fillMaxWidth().height(52.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+                    colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
                 ) {
                     Text("العب ضد سراج بدلاً من ذلك", style = MaterialTheme.typography.labelLarge)
                 }
@@ -112,7 +116,7 @@ fun RandomMatchSheet(
                 }
             }
             is RandomState.Error -> {
-                Text(s.message, style = MaterialTheme.typography.bodyMedium, color = SibaqColors.Red)
+                Text(s.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                 Spacer(modifier = Modifier.height(12.dp))
                 OutlinedButton(onClick = { viewModel.resetRandom() }, modifier = Modifier.fillMaxWidth().height(48.dp)) {
                     Text("حاول مجدداً", style = MaterialTheme.typography.labelLarge)
@@ -144,12 +148,12 @@ fun FriendRoomSheet(
         }
     }
     Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
-        Text("👥 غرفة أصدقاء", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black))
+        Text("🔑 غرفة أصدقاء", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black))
         Spacer(modifier = Modifier.height(8.dp))
         when (val s = state) {
             FriendState.Idle, is FriendState.Error -> {
                 if (s is FriendState.Error) {
-                    Text(s.message, style = MaterialTheme.typography.bodyMedium, color = SibaqColors.Red)
+                    Text(s.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                     Spacer(modifier = Modifier.height(8.dp))
                 }
                 Text("أنشئ غرفة وشارك رمزها، أو انضم برمز صديقك.", style = MaterialTheme.typography.bodyMedium)
@@ -159,23 +163,47 @@ fun FriendRoomSheet(
                     listOf(5, 10, 15, 20).forEach { n ->
                         OutlinedButton(
                             onClick = { questionCount = n },
-                            modifier = Modifier.height(48.dp),
-                            colors = if (n == questionCount) ButtonDefaults.outlinedButtonColors() else ButtonDefaults.outlinedButtonColors(),
-                        ) { Text("$n") }
+                            modifier = Modifier.height(48.dp).semantics {
+                                contentDescription = "$n أسئلة"
+                                stateDescription =
+                                    if (n == questionCount) "مختار" else "غير مختار"
+                            },
+                            colors = if (n == questionCount) {
+                                ButtonDefaults.outlinedButtonColors(
+                                    containerColor = SibaqColors.Gold.copy(alpha = 0.25f),
+                                )
+                            } else {
+                                ButtonDefaults.outlinedButtonColors()
+                            },
+                        ) { Text((if (n == questionCount) "✓ " else "") + "$n") }
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Text("ثوانٍ لكل سؤال", style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(10, 15, 20, 30).forEach { n ->
-                        OutlinedButton(onClick = { questionSeconds = n }, modifier = Modifier.height(48.dp)) { Text("$n") }
+                        OutlinedButton(
+                            onClick = { questionSeconds = n },
+                            modifier = Modifier.height(48.dp).semantics {
+                                contentDescription = "$n ثانية لكل سؤال"
+                                stateDescription =
+                                    if (n == questionSeconds) "مختار" else "غير مختار"
+                            },
+                            colors = if (n == questionSeconds) {
+                                ButtonDefaults.outlinedButtonColors(
+                                    containerColor = SibaqColors.Gold.copy(alpha = 0.25f),
+                                )
+                            } else {
+                                ButtonDefaults.outlinedButtonColors()
+                            },
+                        ) { Text((if (n == questionSeconds) "✓ " else "") + "$n") }
                     }
                 }
                 Spacer(modifier = Modifier.height(12.dp))
                 Button(
                     onClick = { viewModel.createFriendRoom(questionCount, questionSeconds, onRaceReady) },
                     modifier = Modifier.fillMaxWidth().height(52.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+                    colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
                 ) {
                     Text("أنشئ غرفة", style = MaterialTheme.typography.labelLarge)
                 }
@@ -192,7 +220,7 @@ fun FriendRoomSheet(
                     onClick = { viewModel.joinFriendRoom(code, onRaceReady) },
                     enabled = code.length == 6,
                     modifier = Modifier.fillMaxWidth().height(52.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold),
+                    colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color.Black),
                 ) {
                     Text("انضم بالرمز", style = MaterialTheme.typography.labelLarge, color = androidx.compose.ui.graphics.Color.Black)
                 }
@@ -229,9 +257,14 @@ fun LiveRoomsSheet(
     onDismiss: () -> Unit,
 ) {
     val rooms by viewModel.liveRooms.collectAsState()
-    LaunchedEffect(Unit) { viewModel.loadLiveRooms() }
+    var loading by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        viewModel.loadLiveRooms()
+        kotlinx.coroutines.delay(1500)
+        loading = false
+    }
     Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
-        Text("👁️ غرف حية الآن", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black))
+        Text("🔍 غرف حية الآن", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black))
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             "شاهد سباقاً حياً للقراءة فقط — بلا أكواد وبلا مشاركة.",
@@ -240,7 +273,21 @@ fun LiveRoomsSheet(
         )
         Spacer(modifier = Modifier.height(12.dp))
         if (rooms.isEmpty()) {
-            Text("لا توجد غرف حية الآن — كن أول من يلعب!", style = MaterialTheme.typography.bodyMedium)
+            Text(
+                if (loading) {
+                    "جارٍ تحميل الغرف الحية…"
+                } else {
+                    "لا توجد غرف حية الآن — كن أول من يلعب!"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = { loading = true; viewModel.loadLiveRooms() },
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) {
+                Text("تحديث القائمة", style = MaterialTheme.typography.labelLarge)
+            }
         } else {
             rooms.forEach { room ->
                 Card(
@@ -269,7 +316,7 @@ fun LiveRoomsSheet(
                         Button(
                             onClick = { onSpectate(room) },
                             modifier = Modifier.height(48.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+                            colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
                         ) {
                             Text("مشاهدة", style = MaterialTheme.typography.labelLarge)
                         }
@@ -295,7 +342,8 @@ fun WaitMiniWindow(
 ) {
     val left = WaitCountdown(totalSeconds, startedAtMs)
     Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+            .clickable(onClick = onExpand),
         colors = CardDefaults.cardColors(
             containerColor = SibaqColors.Gold.copy(alpha = 0.2f),
             contentColor = MaterialTheme.colorScheme.onSurface,
@@ -313,7 +361,12 @@ fun WaitMiniWindow(
             OutlinedButton(onClick = onExpand, modifier = Modifier.height(48.dp)) {
                 Text("عرض", style = MaterialTheme.typography.labelLarge)
             }
-            OutlinedButton(onClick = onCancel, modifier = Modifier.height(48.dp)) {
+            OutlinedButton(
+                onClick = onCancel,
+                modifier = Modifier.height(48.dp).semantics {
+                    contentDescription = "إلغاء الانتظار"
+                },
+            ) {
                 Text("✕", style = MaterialTheme.typography.labelLarge)
             }
         }

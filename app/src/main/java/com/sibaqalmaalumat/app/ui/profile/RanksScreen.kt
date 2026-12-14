@@ -50,7 +50,8 @@ fun RanksScreen(viewModel: ProfileViewModel) {
         .groupBy { it.opponentName }
         .map { (name, races) -> name to races.sumOf { it.score } }
         .sortedByDescending { it.second }
-    val rows = listOf(profile.name to profile.xp) + opponents
+    val rows = listOf(Triple(profile.name, profile.xp, true)) +
+        opponents.map { Triple(it.first, it.second, false) }
 
     Column(
         modifier = Modifier
@@ -84,11 +85,11 @@ fun RanksScreen(viewModel: ProfileViewModel) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Text("الدوري الأسبوعي", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "نقاط الأسبوع: ${profile.xp} — الدرجة: ${weeklyTier(profile.xp)}",
+                        "نقاط أسبوعك ودرجتك تظهر في شاشة «الدوري الأسبوعي» من الرئيسية — هنا لا نعرض رقماً غير أسبوعي.",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Text(
-                        "الدرجات: برونزي 100 · فضي 250 · ذهبي 500",
+                        "الدرجات: برونزي 100 · فضي 250 · ذهبي 500 نقطة خبرة أسبوعية",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -100,8 +101,7 @@ fun RanksScreen(viewModel: ProfileViewModel) {
         if (rows.isEmpty()) {
             Text("كن أول من يلعب!", style = MaterialTheme.typography.titleMedium)
         } else {
-            rows.sortedByDescending { it.second }.take(25).forEachIndexed { index, (name, points) ->
-                val isMe = name == profile.name
+            rows.sortedByDescending { it.second }.take(25).forEachIndexed { index, (name, points, isMe) ->
                 Card(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                     colors = CardDefaults.cardColors(
@@ -115,7 +115,15 @@ fun RanksScreen(viewModel: ProfileViewModel) {
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text("${index + 1}", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black))
-                        AvatarView(avatar = profile.avatar, name = name, size = 40.dp)
+                        AvatarView(
+                            avatar = if (isMe) {
+                                profile.avatar
+                            } else {
+                                com.sibaqalmaalumat.app.domain.model.Avatar.DEFAULT
+                            },
+                            name = name,
+                            size = 40.dp,
+                        )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(name, style = MaterialTheme.typography.titleMedium)
                             Text(
@@ -133,9 +141,3 @@ fun RanksScreen(viewModel: ProfileViewModel) {
     }
 }
 
-private fun weeklyTier(points: Int): String = when {
-    points >= 500 -> "ذهبي"
-    points >= 250 -> "فضي"
-    points >= 100 -> "برونزي"
-    else -> "بلا درجة"
-}

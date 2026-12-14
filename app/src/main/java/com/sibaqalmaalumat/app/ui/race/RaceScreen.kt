@@ -1,6 +1,7 @@
 package com.sibaqalmaalumat.app.ui.race
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -97,15 +98,40 @@ fun RaceScreen(
 
     val s = state
     if (s == null) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = SibaqColors.Emerald)
+        Column(
+            modifier = Modifier.fillMaxSize().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+            Spacer(modifier = Modifier.height(16.dp))
+            Text("جارٍ تجهيز السباق…", style = MaterialTheme.typography.bodyLarge)
+            Spacer(modifier = Modifier.height(16.dp))
+            OutlinedButton(onClick = onQuit, modifier = Modifier.height(48.dp)) {
+                Text("رجوع", style = MaterialTheme.typography.labelLarge)
+            }
         }
         return
     }
     val question = s.currentQuestion
     if (question == null) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("لا توجد أسئلة متاحة", style = MaterialTheme.typography.bodyLarge)
+        Column(
+            modifier = Modifier.fillMaxSize().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text("لا توجد أسئلة متاحة لهذا النمط", style = MaterialTheme.typography.bodyLarge)
+            Spacer(modifier = Modifier.height(16.dp))
+            Button(
+                onClick = onQuit,
+                modifier = Modifier.height(52.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = SibaqColors.Gold,
+                    contentColor = Color(0xFF1A1206),
+                ),
+            ) {
+                Text("العودة", style = MaterialTheme.typography.labelLarge)
+            }
         }
         return
     }
@@ -149,7 +175,7 @@ fun RaceScreen(
             Text(
                 text = "🔥 ${s.streak}",
                 style = MaterialTheme.typography.titleMedium,
-                color = SibaqColors.Gold,
+                color = MaterialTheme.colorScheme.primary,
             )
         }
 
@@ -186,7 +212,7 @@ fun RaceScreen(
                     )
                 }
                 if (kidsMode) {
-                    Text("🧸 وضع الأطفال", style = MaterialTheme.typography.labelMedium)
+                    Text("🎈 وضع الأطفال", style = MaterialTheme.typography.labelMedium)
                 }
             }
             Text(
@@ -202,7 +228,7 @@ fun RaceScreen(
             Text(
                 "أنهيت أسئلتك — بانتظار إجابة ${s.opponentName} الأخيرة…",
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
-                color = SibaqColors.Gold,
+                color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.fillMaxWidth(),
                 textAlign = TextAlign.Center,
             )
@@ -211,7 +237,7 @@ fun RaceScreen(
             Text(
                 "⚡ سؤال فاصل — من يجيب صحيحاً وحده يفوز",
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
-                color = SibaqColors.Gold,
+                color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.fillMaxWidth(),
                 textAlign = TextAlign.Center,
             )
@@ -256,7 +282,7 @@ fun RaceScreen(
                         Text(
                             text = com.sibaqalmaalumat.app.domain.usecase.AntiCheatRules.FLAGGED_LABEL_AR,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = SibaqColors.Gold,
+                            color = MaterialTheme.colorScheme.primary,
                         )
                     }
                     Spacer(modifier = Modifier.height(4.dp))
@@ -274,13 +300,13 @@ fun RaceScreen(
                     Text(
                         text = "$companionName: ${if (lastAnswer.correct) "أحسنت! واصل التقدم" else "لا بأس، تعلمت شيئاً جديداً"}",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = SibaqColors.Gold,
+                        color = MaterialTheme.colorScheme.primary,
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     if (!s.waitingForOpponent) Button(
                         onClick = { viewModel.nextEarly() },
                         modifier = Modifier.fillMaxWidth().height(48.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+                        colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
                     ) {
                         Text("السؤال التالي ←", style = MaterialTheme.typography.labelLarge)
                     }
@@ -309,7 +335,7 @@ fun RaceScreen(
                 Text(
                     "الإجابة الصحيحة التالية بنقاط مضاعفة مرتين",
                     style = MaterialTheme.typography.labelMedium,
-                    color = SibaqColors.Gold,
+                    color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(top = 6.dp),
                 )
             }
@@ -378,7 +404,7 @@ private fun QuestionCard(
         shape = RoundedCornerShape(20.dp),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Chip(text = question.category)
                 Chip(text = question.difficulty.labelAr)
                 Chip(
@@ -414,34 +440,47 @@ private fun QuestionCard(
                         val chosen = pickedIndex >= 0
                         val correctOrder = question.displayCorrectOrder(english)
                         val bg = when {
-                            answered && chosen && correctOrder.getOrNull(pickedIndex) == option -> SibaqColors.Emerald
-                            answered && chosen -> SibaqColors.Red
+                            answered && chosen && correctOrder.getOrNull(pickedIndex) == option -> SibaqColors.EmeraldDeep
+                            answered && chosen -> Color(0xFFB3261E)
                             chosen -> SibaqColors.Gold
                             else -> MaterialTheme.colorScheme.surfaceVariant
+                        }
+                        // White on the unchosen surfaceVariant was invisible
+                        // in the light theme; gold needs black text.
+                        val fg = when {
+                            chosen && !answered -> Color(0xFF1A1206)
+                            answered && chosen -> Color.White
+                            else -> MaterialTheme.colorScheme.onSurface
                         }
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 52.dp)
+                                .heightIn(min = 56.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(bg)
-                                .semantics { contentDescription = "خيار الترتيب: $option" },
+                                .then(
+                                    if (!answered) {
+                                        Modifier.clickable { onToggleOrder(option) }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .semantics {
+                                    contentDescription =
+                                        "خيار الترتيب: $option" +
+                                        if (chosen) "، اخترته رقم ${pickedIndex + 1}" else ""
+                                },
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
                                     text = if (chosen) "${pickedIndex + 1}. " else "",
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = Color.White,
+                                    color = fg,
                                 )
-                                TextButton(
-                                    onClick = { if (!answered) onToggleOrder(option) },
-                                    enabled = !answered,
-                                ) {
-                                    Text(option, style = MaterialTheme.typography.titleMedium, color = Color.White)
-                                }
+                                Text(option, style = MaterialTheme.typography.titleMedium, color = fg)
                             }
                         }
                     }
@@ -451,7 +490,7 @@ private fun QuestionCard(
                     onClick = onConfirmOrder,
                     enabled = !answered && pickedOrder.size == displayOptions.size,
                     modifier = Modifier.fillMaxWidth().height(52.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+                    colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
                 ) {
                     Text("تأكيد الترتيب", style = MaterialTheme.typography.labelLarge)
                 }
@@ -469,9 +508,14 @@ private fun QuestionCard(
                                 val isChosen = lastAnswer?.chosenIndex == originalIndex
                                 val bg = when {
                                     answered && isCorrect -> SibaqColors.AnswerGreen
-                                    answered && isChosen -> SibaqColors.Red
-                                    answered -> SibaqColors.AnswerColors[displayOptions.indexOf(option) % 4].copy(alpha = 0.45f)
+                                    answered && isChosen -> Color(0xFFB3261E)
                                     else -> SibaqColors.AnswerColors[displayOptions.indexOf(option) % 4]
+                                }
+                                // White on the yellow answer is 2.38:1.
+                                val fg = if (bg == SibaqColors.AnswerYellow) {
+                                    Color(0xFF1A1206)
+                                } else {
+                                    Color.White
                                 }
                                 Box(
                                     modifier = Modifier
@@ -487,9 +531,13 @@ private fun QuestionCard(
                                         modifier = Modifier.fillMaxSize(),
                                     ) {
                                         Text(
-                                            text = option,
+                                            text = option + when {
+                                                answered && isCorrect -> " ✓"
+                                                answered && isChosen -> " ✗"
+                                                else -> ""
+                                            },
                                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = Color.White,
+                                            color = fg,
                                             textAlign = TextAlign.Center,
                                         )
                                     }
@@ -518,7 +566,7 @@ private fun QuestionCard(
                     Text(
                         text = if (reported) "تم الإبلاغ ✓" else "⚑ أبلغ عن سؤال",
                         style = MaterialTheme.typography.labelLarge,
-                        color = if (reported) SibaqColors.Emerald
+                        color = if (reported) MaterialTheme.colorScheme.secondary
                         else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -560,7 +608,10 @@ private fun QuestionCard(
                     },
                     confirmButton = {},
                     dismissButton = {
-                        TextButton(onClick = { showReportDialog = false }) {
+                        TextButton(
+                            onClick = { showReportDialog = false },
+                            modifier = Modifier.height(48.dp),
+                        ) {
                             Text("إلغاء")
                         }
                     },

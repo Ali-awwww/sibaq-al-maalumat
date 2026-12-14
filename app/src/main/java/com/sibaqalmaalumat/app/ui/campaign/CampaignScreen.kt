@@ -49,7 +49,7 @@ fun CampaignScreen(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack, modifier = Modifier.height(48.dp)) {
-                Text("← رجوع", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("→ رجوع", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(modifier = Modifier.weight(1f))
             Text("الحملة الفردية — 50 مستوى", style = MaterialTheme.typography.titleLarge)
@@ -64,10 +64,17 @@ fun CampaignScreen(
         Button(
             onClick = { onPlayLevel(ui.unlockedLevel) },
             modifier = Modifier.fillMaxWidth().height(56.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+            colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
             shape = RoundedCornerShape(14.dp),
         ) {
-            Text("العب المستوى التالي ←", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black))
+            Text(
+                if (ui.completedCount >= 50) {
+                    "أكملت الحملة — أعد لعب المستوى 50"
+                } else {
+                    "العب المستوى ${ui.unlockedLevel} ←"
+                },
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black),
+            )
         }
         Spacer(modifier = Modifier.height(16.dp))
 
@@ -123,7 +130,7 @@ private fun LevelNode(level: CampaignLevelUi, modifier: Modifier = Modifier, onC
             Text(
                 text = if (level.stars > 0) "⭐".repeat(level.stars) else "بلا نجوم",
                 style = MaterialTheme.typography.bodyMedium,
-                color = SibaqColors.Gold,
+                color = MaterialTheme.colorScheme.primary,
             )
             Text(
                 text = if (level.unlocked) "${level.questionCount} أسئلة" else "أكمل السابق أولاً",

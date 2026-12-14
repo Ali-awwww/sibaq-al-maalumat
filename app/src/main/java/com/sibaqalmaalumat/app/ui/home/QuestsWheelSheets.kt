@@ -75,7 +75,7 @@ fun QuestsSheetContent(viewModel: QuestsViewModel, onDismiss: () -> Unit) {
                         onClick = { viewModel.claim(row.quest.id) },
                         enabled = row.complete && !row.claimed,
                         modifier = Modifier.height(48.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+                        colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
                     ) {
                         Text(
                             when {
@@ -126,7 +126,7 @@ fun QuestsSheetContent(viewModel: QuestsViewModel, onDismiss: () -> Unit) {
                         onClick = { viewModel.claimStreakBonus() },
                         enabled = !streakClaimed,
                         modifier = Modifier.height(48.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold),
+                        colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color.Black),
                     ) {
                         Text(
                             if (streakClaimed) "أُخذت ✓" else "خذها",
@@ -139,7 +139,7 @@ fun QuestsSheetContent(viewModel: QuestsViewModel, onDismiss: () -> Unit) {
         }
         if (message != null) {
             Spacer(modifier = Modifier.height(8.dp))
-            Text(message!!, style = MaterialTheme.typography.bodyMedium, color = SibaqColors.Gold)
+            Text(message!!, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
         }
         Spacer(modifier = Modifier.height(12.dp))
         OutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().height(48.dp)) {
@@ -195,7 +195,7 @@ fun WheelSheetContent(viewModel: WheelViewModel, onDismiss: () -> Unit) {
             Text(
                 "🎉 جائزتك اليوم: ${spun!!.labelAr}",
                 style = MaterialTheme.typography.titleMedium,
-                color = SibaqColors.Gold,
+                color = MaterialTheme.colorScheme.primary,
             )
             Spacer(modifier = Modifier.height(10.dp))
         }
@@ -203,7 +203,7 @@ fun WheelSheetContent(viewModel: WheelViewModel, onDismiss: () -> Unit) {
             onClick = { viewModel.spin() },
             enabled = canSpin,
             modifier = Modifier.fillMaxWidth().height(56.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+            colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
         ) {
             Text(if (canSpin) "أدر العجلة" else "دُرت اليوم — عُد غداً", style = MaterialTheme.typography.labelLarge)
         }

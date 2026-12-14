@@ -1,5 +1,6 @@
 package com.sibaqalmaalumat.app.navigation
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -170,6 +171,7 @@ fun SibaqNavGraph(
     }
 
     Scaffold(
+        containerColor = androidx.compose.material3.MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
             if (currentRoute != Route.Race.path && currentRoute != Route.Result.path) {
@@ -187,7 +189,22 @@ fun SibaqNavGraph(
             }
         },
     ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+        Box(
+            modifier = Modifier.fillMaxSize().padding(padding)
+                // Luxurious dark-gold vignette behind every screen
+                // (the light identity keeps its ivory background).
+                .then(
+                    if (androidx.compose.material3.MaterialTheme.colorScheme.background ==
+                        com.sibaqalmaalumat.app.ui.theme.SibaqColors.DarkBg
+                    ) {
+                        Modifier.background(
+                            com.sibaqalmaalumat.app.ui.theme.SibaqColors.BackgroundGradient,
+                        )
+                    } else {
+                        Modifier
+                    },
+                ),
+        ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 NavHost(
                     navController = navController,
@@ -206,7 +223,14 @@ fun SibaqNavGraph(
                     LaunchedEffect(Unit) { onlineVm.checkRejoin() }
                     HomeScreen(
                         viewModel = vm,
-                        onPlayNow = { navController.navigate(Route.Race.build(RaceMode.TRAINING.id)) },
+                        onPlayNow = { bot ->
+                            navController.navigate(
+                                Route.Race.build(
+                                    RaceMode.TRAINING.id,
+                                    opponent = bot.name.lowercase(),
+                                ),
+                            )
+                        },
                         onMode = { mode ->
                             when (mode) {
                                 RaceMode.TIME_TRIAL_60 -> navController.navigate(Route.Race.build(RaceMode.TIME_TRIAL_60.id))
@@ -236,6 +260,8 @@ fun SibaqNavGraph(
                             ) {
                                 val customTabs = androidx.browser.customtabs.CustomTabsIntent.Builder().build()
                                 customTabs.launchUrl(navContext, android.net.Uri.parse(url))
+                            } else {
+                                showMessage("رابط التحديث غير موثوق — لم يُفتح")
                             }
                         },
                         onDismissUpdate = { vm.dismissUpdateToday() },
@@ -282,7 +308,15 @@ fun SibaqNavGraph(
                 composable(Route.Result.path) {
                     val result = raceVm.result.collectAsState().value
                     if (result == null) {
-                        navController.popBackStack()
+                        // Restored after process death with no result held:
+                        // leave via an effect, never navigate in composition.
+                        LaunchedEffect(Unit) {
+                            if (!navController.popBackStack()) {
+                                navController.navigate(Route.Home.path) {
+                                    popUpTo(Route.Home.path) { inclusive = true }
+                                }
+                            }
+                        }
                     } else {
                         // Record campaign progress when a campaign race finishes.
                         val campaignVm = remember { CampaignViewModel(container.db, container.settings) }
@@ -354,18 +388,25 @@ fun SibaqNavGraph(
                                     popUpTo(Route.Home.path) { inclusive = true }
                                 }
                             },
-                            onNextLevel = if (result.mode == RaceMode.CAMPAIGN && result.won) {
+                            onNextLevel = if (
+                                result.mode == RaceMode.CAMPAIGN && result.won &&
+                                result.campaignLevel < 50
+                            ) {
                                 {
                                     navController.navigate(
                                         Route.Race.build(
                                             RaceMode.CAMPAIGN.id,
-                                            level = (result.campaignLevel + 1).coerceAtMost(50),
+                                            level = result.campaignLevel + 1,
                                         ),
-                                    )
+                                    ) { popUpTo(Route.Home.path) }
                                 }
                             } else null,
                             onCampaignMap = if (result.mode == RaceMode.CAMPAIGN) {
-                                { navController.navigate(Route.Campaign.path) }
+                                {
+                                    navController.navigate(Route.Campaign.path) {
+                                        popUpTo(Route.Home.path)
+                                    }
+                                }
                             } else null,
                             onNextRound = if (isTournament && !tournamentState.over) {
                                 {
@@ -553,6 +594,8 @@ fun SibaqNavGraph(
                             scope.launch {
                                 if (container.teams.createTeam(name, avatar)) {
                                     team = container.teams.myTeam()
+                                } else {
+                                    showMessage("تعذر إنشاء الفريق — حاول مجدداً")
                                 }
                             }
                         },
@@ -572,14 +615,22 @@ fun SibaqNavGraph(
                 composable(Route.Spectate.path) {
                     val room = spectateRoom
                     if (room == null) {
-                        navController.popBackStack()
+                        LaunchedEffect(Unit) {
+                            if (!navController.popBackStack()) {
+                                navController.navigate(Route.Home.path) {
+                                    popUpTo(Route.Home.path) { inclusive = true }
+                                }
+                            }
+                        }
                     } else {
                         SpectateScreen(
                             room = room,
                             online = container.online,
                             onBack = { navController.popBackStack() },
                             onStartMyRace = {
-                                navController.navigate(Route.Race.build(RaceMode.TRAINING.id))
+                                navController.navigate(Route.Race.build(RaceMode.TRAINING.id)) {
+                                    popUpTo(Route.Home.path)
+                                }
                             },
                         )
                     }
@@ -658,13 +709,21 @@ private fun SibaqBottomNav(
     onNavigate: (String) -> Unit,
     onPlay: () -> Unit,
 ) {
-    NavigationBar {
+    NavigationBar(
+        containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface,
+        contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+    ) {
         NavItem("الرئيسية", "🏠", currentRoute == Route.Home.path) { onNavigate(Route.Home.path) }
         NavItem("الحملة", "🗺", currentRoute == Route.Campaign.path) { onNavigate(Route.Campaign.path) }
         // Centre big Play button (SPEC §3).
         NavigationBarItem(
             selected = false,
             onClick = onPlay,
+            colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                indicatorColor = androidx.compose.material3.MaterialTheme.colorScheme.primaryContainer,
+                selectedIconColor = androidx.compose.material3.MaterialTheme.colorScheme.primary,
+                selectedTextColor = androidx.compose.material3.MaterialTheme.colorScheme.primary,
+            ),
             icon = {
                 androidx.compose.foundation.layout.Box(
                     modifier = Modifier
@@ -674,7 +733,7 @@ private fun SibaqBottomNav(
             label = { Text("العب") },
         )
         NavItem("الترتيب", "🏆", currentRoute == Route.Ranks.path) { onNavigate(Route.Ranks.path) }
-        NavItem("ملفي", "👤", currentRoute == Route.Profile.path) { onNavigate(Route.Profile.path) }
+        NavItem("ملفي", "🏅", currentRoute == Route.Profile.path) { onNavigate(Route.Profile.path) }
     }
 }
 
@@ -688,6 +747,11 @@ private fun androidx.compose.foundation.layout.RowScope.NavItem(
     NavigationBarItem(
         selected = selected,
         onClick = onClick,
+        colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+            indicatorColor = androidx.compose.material3.MaterialTheme.colorScheme.primaryContainer,
+            selectedIconColor = androidx.compose.material3.MaterialTheme.colorScheme.primary,
+            selectedTextColor = androidx.compose.material3.MaterialTheme.colorScheme.primary,
+        ),
         icon = { Text(icon, style = androidx.compose.material3.MaterialTheme.typography.titleLarge) },
         label = { Text(label) },
     )

@@ -1,6 +1,7 @@
 package com.sibaqalmaalumat.app.ui.settings
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -79,7 +81,8 @@ class SettingsViewModel(
         )
     }
 
-    fun setLanguage(value: String) = update { it.copy(language = value) }
+    fun setLanguage(value: String, onSaved: () -> Unit = {}) =
+        update({ it.copy(language = value) }, onSaved)
     fun setTheme(value: String) = update { it.copy(theme = value) }
     fun setSoundFx(value: Boolean) = update { it.copy(soundFx = value) }
     fun setMusic(value: Boolean) = update { it.copy(music = value) }
@@ -87,7 +90,10 @@ class SettingsViewModel(
     fun setKidsMode(value: Boolean) = update { it.copy(kidsMode = value) }
     fun setNotifications(value: Boolean) = update { it.copy(notifications = value) }
 
-    private fun update(transform: (SettingsUiState) -> SettingsUiState) {
+    private fun update(
+        transform: (SettingsUiState) -> SettingsUiState,
+        onSaved: () -> Unit = {},
+    ) {
         viewModelScope.launch {
             val next = transform(_ui.value)
             _ui.value = next
@@ -108,6 +114,7 @@ class SettingsViewModel(
             settings.setMusic(next.music)
             settings.setHaptics(next.haptics)
             settings.setKidsMode(next.kidsMode)
+            onSaved()
         }
     }
 
@@ -117,6 +124,7 @@ class SettingsViewModel(
             profiles.save(
                 com.sibaqalmaalumat.app.domain.model.Profile(),
             )
+            refreshFromProfile()
             onDone()
         }
     }
@@ -142,18 +150,19 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showClearConfirm = false },
             title = { Text("مسح بيانات اللعب المحلية؟") },
-            text = { Text("سيُحذف تقدمك المحلي (النقاط، المستويات، السجل). لا يمكن التراجع.") },
+            text = { Text("سيُصفَّر ملفك المحلي (النقاط، الإنجازات، السجل). مستويات الحملة وإعداداتك تبقى كما هي. لا يمكن التراجع.") },
             confirmButton = {
                 Button(
                     onClick = {
                         showClearConfirm = false
                         viewModel.clearLocalData { cleared = true }
                     },
+                    modifier = Modifier.height(48.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 ) { Text("مسح") }
             },
             dismissButton = {
-                TextButton(onClick = { showClearConfirm = false }) { Text("إلغاء") }
+                TextButton(onClick = { showClearConfirm = false }, modifier = Modifier.height(48.dp)) { Text("إلغاء") }
             },
         )
     }
@@ -166,7 +175,7 @@ fun SettingsScreen(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack, modifier = Modifier.height(48.dp)) {
-                Text("← رجوع", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("→ رجوع", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(modifier = Modifier.weight(1f))
             Text("الإعدادات", style = MaterialTheme.typography.titleLarge)
@@ -175,19 +184,14 @@ fun SettingsScreen(
 
         SectionCard("اللغة") {
             val context = androidx.compose.ui.platform.LocalContext.current
-            val scope = androidx.compose.runtime.rememberCoroutineScope()
             Row(modifier = Modifier.fillMaxWidth()) {
                 OptionChip("العربية", selected = ui.language == "ar", modifier = Modifier.weight(1f)) {
-                    viewModel.setLanguage("ar")
-                    scope.launch {
-                        kotlinx.coroutines.delay(300)
+                    viewModel.setLanguage("ar") {
                         (context as? android.app.Activity)?.recreate()
                     }
                 }
                 OptionChip("English", selected = ui.language == "en", modifier = Modifier.weight(1f)) {
-                    viewModel.setLanguage("en")
-                    scope.launch {
-                        kotlinx.coroutines.delay(300)
+                    viewModel.setLanguage("en") {
                         (context as? android.app.Activity)?.recreate()
                     }
                 }
@@ -211,19 +215,22 @@ fun SettingsScreen(
 
         SectionCard("الصوت والاهتزاز") {
             ToggleRow("المؤثرات الصوتية", ui.soundFx) { viewModel.setSoundFx(it) }
-            ToggleRow("الموسيقى (مغلقة افتراضياً)", ui.music) { viewModel.setMusic(it) }
             ToggleRow("الاهتزاز", ui.haptics) { viewModel.setHaptics(it) }
         }
         Spacer(modifier = Modifier.height(10.dp))
 
         SectionCard("الإشعارات") {
-            ToggleRow("تذكيرات محلية", ui.notifications) {
-                if (it && !notificationPermissionGranted) onRequestNotificationPermission()
-                else viewModel.setNotifications(it)
+            ToggleRow("تذكيرات محلية", ui.notifications && notificationPermissionGranted) {
+                if (it) {
+                    viewModel.setNotifications(true)
+                    if (!notificationPermissionGranted) onRequestNotificationPermission()
+                } else {
+                    viewModel.setNotifications(false)
+                }
             }
             if (!notificationPermissionGranted) {
                 Text(
-                    "فعّلها من إعدادات النظام",
+                    "تحتاج إذن الإشعارات — فعّله عند الطلب أو من إعدادات النظام",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -232,7 +239,7 @@ fun SettingsScreen(
         Spacer(modifier = Modifier.height(10.dp))
 
         SectionCard("اللعب") {
-            ToggleRow("وضع الأطفال 🧸", ui.kidsMode) { viewModel.setKidsMode(it) }
+            ToggleRow("وضع الأطفال 🎈", ui.kidsMode) { viewModel.setKidsMode(it) }
         }
         Spacer(modifier = Modifier.height(10.dp))
 
@@ -250,7 +257,7 @@ fun SettingsScreen(
         Spacer(modifier = Modifier.height(10.dp))
 
         SectionCard("عن التطبيق") {
-            Text("سباق المعلومات — v1.0.0 (33)", style = MaterialTheme.typography.bodyMedium)
+            Text("سباق المعلومات — v${com.sibaqalmaalumat.app.BuildConfig.VERSION_NAME} (${com.sibaqalmaalumat.app.BuildConfig.VERSION_CODE})", style = MaterialTheme.typography.bodyMedium)
             Text("سياسة الخصوصية: لا حساب، لا بيانات تُرسل دون إذنك.", style = MaterialTheme.typography.bodySmall)
             Text(
                 "المصادر: القرآن الكريم، صحيح البخاري ومسلم، كتب السيرة والتاريخ المعتمدة.",
@@ -282,7 +289,11 @@ private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
         modifier = Modifier
             .fillMaxWidth()
             .height(48.dp)
-            .clickable { onChange(!checked) }
+            .toggleable(
+                value = checked,
+                role = androidx.compose.ui.semantics.Role.Switch,
+                onValueChange = onChange,
+            )
             .semantics { contentDescription = label },
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -298,18 +309,30 @@ private fun OptionChip(label: String, selected: Boolean, modifier: Modifier = Mo
         modifier = modifier
             .padding(2.dp)
             .height(48.dp)
-            .clickable(onClick = onClick),
+            .clickable(onClick = onClick)
+            .semantics {
+                contentDescription = label
+                stateDescription = if (selected) "مختار" else "غير مختار"
+            },
         colors = CardDefaults.cardColors(
-            containerColor = if (selected) com.sibaqalmaalumat.app.ui.theme.SibaqColors.Emerald
+            containerColor = if (selected) com.sibaqalmaalumat.app.ui.theme.SibaqColors.Gold
             else MaterialTheme.colorScheme.surfaceVariant,
         ),
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(12.dp),
     ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelLarge,
-            color = if (selected) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(vertical = 10.dp, horizontal = 12.dp),
-        )
+        androidx.compose.foundation.layout.Box(
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (selected) {
+                    androidx.compose.ui.graphics.Color(0xFF1A1206)
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+            )
+        }
     }
 }

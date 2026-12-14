@@ -63,7 +63,14 @@ fun ResultScreen(
             .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("🏆", style = MaterialTheme.typography.displayLarge)
+        Text(
+            when {
+                result.won -> "🏆"
+                result.draw -> "⚖️"
+                else -> "🏁"
+            },
+            style = MaterialTheme.typography.displayLarge,
+        )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = when {
@@ -79,6 +86,8 @@ fun ResultScreen(
         )
         Text(
             text = when {
+                result.mode == RaceMode.CAMPAIGN && result.won && result.campaignLevel >= 50 ->
+                    "أحسنت! أكملت الحملة كلها — 50 مستوى"
                 result.mode == RaceMode.CAMPAIGN -> if (result.won) "أحسنت! فتحت المستوى التالي" else "حاول مجدداً — النجاح قريب"
                 result.won -> "تفوقت على ${result.opponentName} — واصل التقدم"
                 else -> "لا بأس — كل سباق يعلمك شيئاً جديداً"
@@ -91,14 +100,14 @@ fun ResultScreen(
         Text(
             text = "$companionName: ${if (result.won) "فوز مستحق!" else "المحاولة القادمة أفضل"}",
             style = MaterialTheme.typography.bodyMedium,
-            color = SibaqColors.Gold,
+            color = MaterialTheme.colorScheme.primary,
         )
         if (result.note != null) {
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 result.note,
                 style = MaterialTheme.typography.bodyMedium,
-                color = SibaqColors.Gold,
+                color = MaterialTheme.colorScheme.primary,
                 textAlign = TextAlign.Center,
             )
         }
@@ -107,7 +116,7 @@ fun ResultScreen(
             Text(
                 endNote,
                 style = MaterialTheme.typography.titleMedium,
-                color = SibaqColors.Gold,
+                color = MaterialTheme.colorScheme.primary,
                 textAlign = TextAlign.Center,
             )
         }
@@ -116,7 +125,7 @@ fun ResultScreen(
             Text(
                 text = "إنجاز جديد: " + result.newAchievements.joinToString("، ") { "${it.emoji} ${it.labelAr}" },
                 style = MaterialTheme.typography.titleMedium,
-                color = SibaqColors.Gold,
+                color = MaterialTheme.colorScheme.primary,
                 textAlign = TextAlign.Center,
             )
         }
@@ -136,7 +145,7 @@ fun ResultScreen(
                 Text(
                     text = "كسبت ${result.xpEarned} نقطة خبرة",
                     style = MaterialTheme.typography.titleLarge,
-                    color = SibaqColors.Emerald,
+                    color = MaterialTheme.colorScheme.secondary,
                 )
                 if (result.stars > 0) {
                     Text(
@@ -165,11 +174,17 @@ fun ResultScreen(
 
         Spacer(modifier = Modifier.height(20.dp))
 
-        // Rematch: the biggest button on the screen (SPEC §2.7-ج).
-        Button(
+        // Rematch: the biggest button on the screen (SPEC §2.7-ج), only
+        // where replaying the same mode is honest.
+        if (result.mode in setOf(
+                RaceMode.TRAINING, RaceMode.SURVIVAL,
+                RaceMode.TIME_TRIAL_60, RaceMode.TIME_TRIAL_120,
+                RaceMode.CAMPAIGN,
+            )
+        ) Button(
             onClick = onRematch,
             modifier = Modifier.fillMaxWidth().height(64.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Emerald),
+            colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
             shape = RoundedCornerShape(16.dp),
         ) {
             Text("↻ إعادة المباراة", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black))
@@ -194,7 +209,7 @@ fun ResultScreen(
                 onClick = onShareGhost,
                 modifier = Modifier.fillMaxWidth().height(52.dp),
             ) {
-                Text("👻 تحدَّ صديقاً برابط الشبح", style = MaterialTheme.typography.labelLarge)
+                Text("⚑ تحدَّ صديقاً برابط الشبح", style = MaterialTheme.typography.labelLarge)
             }
         }
         if (onNextRound != null) {
@@ -202,7 +217,7 @@ fun ResultScreen(
             Button(
                 onClick = onNextRound,
                 modifier = Modifier.fillMaxWidth().height(56.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold),
+                colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color.Black),
             ) {
                 Text("الجولة التالية ←", style = MaterialTheme.typography.labelLarge, color = androidx.compose.ui.graphics.Color.Black)
             }
@@ -212,7 +227,7 @@ fun ResultScreen(
             Button(
                 onClick = onNextLevel,
                 modifier = Modifier.fillMaxWidth().height(52.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold),
+                colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color.Black),
             ) {
                 Text("المستوى التالي ←", style = MaterialTheme.typography.labelLarge, color = androidx.compose.ui.graphics.Color.Black)
             }

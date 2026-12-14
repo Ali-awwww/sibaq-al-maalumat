@@ -34,19 +34,19 @@ fun AvatarView(
     modifier: Modifier = Modifier,
 ) {
     val bg = when (avatar) {
-        Avatar.DEFAULT -> SibaqColors.Emerald
-        Avatar.LION -> Color(0xFFD97706)
+        Avatar.DEFAULT -> SibaqColors.Gold
+        Avatar.LION -> Color(0xFF92400E)
         Avatar.FALCON -> Color(0xFF0369A1)
         Avatar.CRESCENT -> SibaqColors.GoldDeep
-        Avatar.BOOK -> Color(0xFF7C3AED)
-        Avatar.STAR -> Color(0xFFCA8A04)
+        Avatar.BOOK -> Color(0xFF6D28D9)
+        Avatar.STAR -> Color(0xFFA16207)
         Avatar.LANTERN -> Color(0xFFB45309)
         Avatar.SHIELD -> Color(0xFF0F766E)
     }
     val label = if (avatar == Avatar.DEFAULT) name.take(1).ifEmpty { "ض" } else avatar.emoji
     Box(
         modifier = modifier
-            .size(size)
+            .size(if (onClick != null) maxOf(size, 48.dp) else size)
             .clip(CircleShape)
             .background(bg)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
@@ -60,7 +60,7 @@ fun AvatarView(
             } else {
                 MaterialTheme.typography.headlineMedium
             },
-            color = Color.White,
+            color = if (avatar == Avatar.DEFAULT) Color(0xFF1A1206) else Color.White,
         )
     }
 }
