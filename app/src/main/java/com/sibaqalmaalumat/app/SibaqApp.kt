@@ -67,10 +67,19 @@ class AppContainer(private val context: Context) {
     fun initialize(onReady: () -> Unit = {}) {
         scope.launch {
             try {
-                if (!settings.isBankSeeded()) {
+                // Bank versioning (PUBLISHING.md): a newer bundled bank
+                // replaces the Room bank on first launch after an app
+                // update; legacy installs (no bank_version) resync once.
+                if (settings.getBankVersion() < BankLoader.BANK_VERSION) {
+                    BankLoader.syncBank(context, db)
+                    settings.setBankVersion(BankLoader.BANK_VERSION)
+                    settings.setBankSeeded(true)
+                } else if (!settings.isBankSeeded()) {
                     BankLoader.seedIfEmpty(context, db)
                     settings.setBankSeeded(true)
                 }
+                // Keep the synchronous language mirror in sync.
+                SettingsStore.cacheLanguage(context, settings.language.first())
                 // Legacy migration (SPEC §5.1): only when a profile is still fresh.
                 val current = profiles.get()
                 if (current.games == 0 && current.xp == 0) {
@@ -132,12 +141,15 @@ class SibaqApp : Application(), androidx.work.Configuration.Provider {
         super.onCreate()
         container = AppContainer(this)
         // Local reminders (slice 8, SPEC §4.14): channel + 6-hourly worker.
-        // Best-effort: a scheduling failure never blocks startup.
-        try {
-            com.sibaqalmaalumat.app.work.ReminderWorker.createChannel(this)
-            com.sibaqalmaalumat.app.work.ReminderWorker.schedule(this)
-        } catch (_: Exception) {
-            // Reminders will be scheduled on the next launch.
+        // Scheduled off the main thread (حزمة E): WorkManager init does
+        // disk I/O and must not delay the first frame. Best-effort.
+        container.scope.launch {
+            try {
+                com.sibaqalmaalumat.app.work.ReminderWorker.createChannel(this@SibaqApp)
+                com.sibaqalmaalumat.app.work.ReminderWorker.schedule(this@SibaqApp)
+            } catch (_: Exception) {
+                // Reminders will be scheduled on the next launch.
+            }
         }
         container.initialize()
     }

@@ -125,6 +125,16 @@ interface QuestionDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(questions: List<QuestionEntity>)
+
+    @Query("DELETE FROM questions")
+    suspend fun deleteAll()
+
+    /** Replace the whole bank atomically (bank update path, PUBLISHING.md). */
+    @androidx.room.Transaction
+    suspend fun replaceAll(questions: List<QuestionEntity>) {
+        deleteAll()
+        insertAll(questions)
+    }
 }
 
 @Dao

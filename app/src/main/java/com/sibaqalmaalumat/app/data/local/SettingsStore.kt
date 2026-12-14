@@ -68,7 +68,27 @@ class SettingsStore(
         val STREAK_DAYS = intPreferencesKey("streak_days")
         val LAST_GIFT_DATE = stringPreferencesKey("last_gift_date")
         val BANK_SEEDED = booleanPreferencesKey("bank_seeded")
+        val BANK_VERSION = intPreferencesKey("bank_version")
         const val SEEN_QUESTION_IDS = "seen_question_ids"
+
+        /**
+         * Synchronous language mirror (startup, حزمة E): attachBaseContext
+         * must pick the locale before the first frame; reading DataStore
+         * there meant runBlocking disk I/O on the main thread every cold
+         * start. SharedPreferences is the fast mirror; DataStore stays
+         * the source of truth and re-syncs the mirror in initialize().
+         */
+        private const val LANGUAGE_CACHE_PREFS = "sibaq_language_cache"
+        private const val LANGUAGE_CACHE_KEY = "language"
+
+        fun cachedLanguage(context: Context): String =
+            context.getSharedPreferences(LANGUAGE_CACHE_PREFS, Context.MODE_PRIVATE)
+                .getString(LANGUAGE_CACHE_KEY, null) ?: "ar"
+
+        fun cacheLanguage(context: Context, value: String) {
+            context.getSharedPreferences(LANGUAGE_CACHE_PREFS, Context.MODE_PRIVATE)
+                .edit().putString(LANGUAGE_CACHE_KEY, value).apply()
+        }
         const val RECENT_QUESTION_IDS = "recent_question_ids"
     }
 
@@ -81,7 +101,10 @@ class SettingsStore(
     val unlockedLevel: Flow<Int> = context.dataStore.data.map { it[UNLOCKED_LEVEL] ?: 1 }
     val streakDays: Flow<Int> = context.dataStore.data.map { it[STREAK_DAYS] ?: 0 }
 
-    suspend fun setLanguage(value: String) { context.dataStore.edit { it[LANGUAGE] = value } }
+    suspend fun setLanguage(value: String) {
+        context.dataStore.edit { it[LANGUAGE] = value }
+        cacheLanguage(context, value)
+    }
     suspend fun setTheme(value: String) { context.dataStore.edit { it[THEME] = value } }
     suspend fun setSoundFx(value: Boolean) { context.dataStore.edit { it[SOUND_FX] = value } }
     suspend fun setMusic(value: Boolean) { context.dataStore.edit { it[MUSIC] = value } }
@@ -221,6 +244,7 @@ class SettingsStore(
         context.dataStore.edit { if (value == null) it.remove(PENDING_ACTION) else it[PENDING_ACTION] = value }
     }
     suspend fun setBankSeeded(value: Boolean) { context.dataStore.edit { it[BANK_SEEDED] = value } }
+    suspend fun setBankVersion(value: Int) { context.dataStore.edit { it[BANK_VERSION] = value } }
 
     /** Generic key access for per-item keys (async series/reminders, SPEC §5.1). */
     suspend fun getString(key: String): String? =
@@ -249,6 +273,7 @@ class SettingsStore(
     suspend fun getEloRetryQueueJson(): String = context.dataStore.data.first()[ELO_RETRY_QUEUE_DATA] ?: ""
     suspend fun getRoomLastCreatedAt(): Long? = context.dataStore.data.first()[ROOM_LAST_CREATED_AT]
     suspend fun isBankSeeded(): Boolean = context.dataStore.data.first()[BANK_SEEDED] ?: false
+    suspend fun getBankVersion(): Int = context.dataStore.data.first()[BANK_VERSION] ?: 0
     suspend fun getUnlockedLevel(): Int = context.dataStore.data.first()[UNLOCKED_LEVEL] ?: 1
 
     // ---- Seen questions (v1.0.2): near-repeat prevention + new counter ----

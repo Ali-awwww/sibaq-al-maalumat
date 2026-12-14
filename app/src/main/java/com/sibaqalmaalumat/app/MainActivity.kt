@@ -16,9 +16,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sibaqalmaalumat.app.navigation.SibaqNavGraph
 import com.sibaqalmaalumat.app.ui.theme.SibaqTheme
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import java.util.Locale
 
 /**
@@ -38,10 +36,10 @@ class MainActivity : ComponentActivity() {
     /** Apply the saved language (AR/EN) before the first frame (SPEC §3.8). */
     override fun attachBaseContext(newBase: Context) {
         val base = try {
-            val app = newBase.applicationContext as? SibaqApp
-            val language = app?.let {
-                runBlocking { it.container.settings.language.first() }
-            } ?: "ar"
+            // Fast synchronous mirror (حزمة E) — no runBlocking DataStore
+            // read on the main thread before the first frame.
+            val language = com.sibaqalmaalumat.app.data.local.SettingsStore
+                .cachedLanguage(newBase)
             val locale = Locale(if (language == "en") "en" else "ar")
             val config = Configuration(newBase.resources.configuration)
             config.setLocale(locale)
