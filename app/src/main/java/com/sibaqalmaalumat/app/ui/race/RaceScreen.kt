@@ -110,11 +110,17 @@ fun RaceScreen(
         return
     }
 
-    // Deterministic answer order per question (seeded by question id).
-    val displayOptions = remember(question.id, english) {
+    // Answer order shuffled per race (seeded by race start + question):
+    // seeding by question id alone put the correct answer in the same
+    // position every time the question appeared, so positions could be
+    // memorised instead of answers learned.
+    val displayOptions = remember(question.id, english, s.raceStartedAtMs, s.questionIndex) {
         // ORDER pool = the options in the player's language (English options
         // are parallel to Arabic), shuffled; the check accepts either order.
-        seededShuffle(question.displayOptions(english), Mulberry32(question.id * 31 + 7))
+        seededShuffle(
+            question.displayOptions(english),
+            Mulberry32(question.id * 31 + (s.raceStartedAtMs % Int.MAX_VALUE).toInt() + s.questionIndex),
+        )
     }
     // The current question is answered once an answer record exists for it.
     val answered = s.answers.size > s.questionIndex

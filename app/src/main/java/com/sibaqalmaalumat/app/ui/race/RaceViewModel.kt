@@ -385,16 +385,57 @@ class RaceViewModel(
         }
     }
 
+    /** Modes with a bot/ghost opponent answering alongside the player. */
+    private fun hasBotOpponent(mode: RaceMode): Boolean = when (mode) {
+        RaceMode.TIME_TRIAL_60, RaceMode.TIME_TRIAL_120, RaceMode.HIFZ,
+        RaceMode.CAMPAIGN, RaceMode.DAILY, RaceMode.RANDOM_ONLINE,
+        RaceMode.FRIEND_ROOM, RaceMode.ASYNC -> false
+        else -> true
+    }
+
+    /**
+     * Resolve the bot's pending answer when the player answers (or skips)
+     * first. The bot still gets its answer — 5 points when the player was
+     * already correct, 10 when it is the first correct answer, exactly as
+     * the web race scores it. Before this, answering before the bot's
+     * delay cancelled its answer entirely, so a fast player shut the bot
+     * out of every question and the score comparison was meaningless.
+     * Returns (opponentScore, botAnsweredCurrent, botCorrectCurrent).
+     */
+    private fun pendingBotResult(
+        s: RaceState,
+        playerCorrect: Boolean,
+    ): Triple<Int, Boolean, Boolean> {
+        if (!timersEnabled || s.botAnsweredCurrent || !hasBotOpponent(s.mode)) {
+            return Triple(s.opponentScore, s.botAnsweredCurrent, s.botCorrectCurrent)
+        }
+        val q = s.currentQuestion
+            ?: return Triple(s.opponentScore, s.botAnsweredCurrent, s.botCorrectCurrent)
+        val legacy = ghostCorrect
+        val botCorrect: Boolean
+        val newOpponentScore: Int
+        if (s.mode == RaceMode.GHOST && legacy != null) {
+            botCorrect = legacy.getOrNull(s.questionIndex) ?: false
+            newOpponentScore = s.opponentScore + if (botCorrect) 10 else 0
+        } else if (s.mode == RaceMode.GHOST) {
+            newOpponentScore = com.sibaqalmaalumat.app.domain.usecase.GhostLink
+                .scoreAfterQuestion(ghostScore, s.questionIndex, s.totalQuestions)
+            botCorrect = newOpponentScore > s.opponentScore
+        } else {
+            botCorrect = BotEngine.answersCorrectly(q, rng, botOpponent)
+            newOpponentScore = s.opponentScore +
+                if (botCorrect) (if (playerCorrect) 5 else 10) else 0
+        }
+        if (botCorrect) botCorrectCount++
+        return Triple(newOpponentScore, true, botCorrect)
+    }
+
     /** The bot answers after a random delay for its level (SPEC §4.1). Frozen = waits 5 s. */
     private fun scheduleBot() {
         if (!timersEnabled) return
         botJob?.cancel()
         val s = _state.value ?: return
-        if (s.mode == RaceMode.TIME_TRIAL_60 || s.mode == RaceMode.TIME_TRIAL_120 ||
-            s.mode == RaceMode.HIFZ || s.mode == RaceMode.CAMPAIGN || s.mode == RaceMode.DAILY ||
-            s.mode == RaceMode.RANDOM_ONLINE || s.mode == RaceMode.FRIEND_ROOM ||
-            s.mode == RaceMode.ASYNC
-        ) return // No bot in these modes (SPEC §4.1); live races use the link.
+        if (!hasBotOpponent(s.mode)) return // No bot in these modes (SPEC §4.1); live races use the link.
         botJob = viewModelScope.launch {
             val frozen = s.frozenUntilMs > nowMs()
             // A ghost replays the recorded round: it answers halfway
@@ -485,7 +526,16 @@ class RaceViewModel(
         // lose only the speed bonus; offline is never flagged.
         val tooFast = com.sibaqalmaalumat.app.domain.usecase.AntiCheatRules
             .isTooFast(s.mode, correct, answerTime)
-        val points = Scoring.pointsForAnswer(correct, beforeBot && !tooFast, doubled)
+        // Async scoring (SPEC §4.11): 10 in the first half of the question
+        // time, 5 in the second — pointsForAsyncAnswer existed but was
+        // never wired, so every correct async answer scored 10.
+        val points = if (s.mode == RaceMode.ASYNC) {
+            val firstHalf = answerTime * 2 <= s.questionSeconds * 1000L
+            Scoring.pointsForAsyncAnswer(correct, firstHalf) * if (doubled) 2 else 1
+        } else {
+            Scoring.pointsForAnswer(correct, beforeBot && !tooFast, doubled)
+        }
+        val (opponentScore, botAnswered, botCorrect) = pendingBotResult(s, correct)
         val record = AnswerRecord(q, chosenIndex, chosenOrder, correct, points, answerTime, beforeBot, tooFast)
         val newStreak = if (correct) s.streak + 1 else 0
         if (correct) sounds.correct() else sounds.wrong()
@@ -493,6 +543,9 @@ class RaceViewModel(
         _state.update {
             it?.copy(
                 playerScore = it.playerScore + points,
+                opponentScore = opponentScore,
+                botAnsweredCurrent = botAnswered,
+                botCorrectCurrent = botCorrect,
                 streak = newStreak,
                 bestStreakInRace = maxOf(it.bestStreakInRace, newStreak),
                 doubledNext = false,
@@ -593,7 +646,17 @@ class RaceViewModel(
         when (power) {
             Power.SKIP -> {
                 sounds.click()
-                _state.update { it?.copy(powersLeft = it.powersLeft - power) }
+                // Skipping does not erase the bot's pending answer either.
+                val (opponentScore, botAnswered, botCorrect) =
+                    pendingBotResult(s, playerCorrect = false)
+                _state.update {
+                    it?.copy(
+                        powersLeft = it.powersLeft - power,
+                        opponentScore = opponentScore,
+                        botAnsweredCurrent = botAnswered,
+                        botCorrectCurrent = botCorrect,
+                    )
+                }
                 timerJob?.cancel()
                 botJob?.cancel()
                 // Live race: publish my index even on a skip, or the opponent
