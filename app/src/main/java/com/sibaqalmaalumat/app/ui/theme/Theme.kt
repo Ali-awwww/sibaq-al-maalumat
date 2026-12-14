@@ -41,29 +41,29 @@ object SibaqColors {
     val Bronze = Color(0xFF8A6D2F)
 
     // Emerald — secondary accent only.
-    val Emerald = Color(0xFF10B981)
-    val EmeraldLight = Color(0xFF4CE6AE)
-    val EmeraldDeep = Color(0xFF066E4E)
-    val RaceEmerald = Color(0xFF18B889)
+    val Emerald = Color(0xFF8B5CF6)
+    val EmeraldLight = Color(0xFFC4B5FD)
+    val EmeraldDeep = Color(0xFF5B21B6)
+    val RaceEmerald = Color(0xFFA78BFA)
 
     val Red = Color(0xFFFF8A80)
     val Blue = Color(0xFF7AB0FB)
 
     // Luxurious dark surfaces (warm, never blue/grey-black).
-    val DarkBg = Color(0xFF0B0906)
-    val DarkBgGlow = Color(0xFF1D1508)
-    val DarkCard = Color(0xFF171208)
-    val DarkCardRaised = Color(0xFF241B0E)
+    val DarkBg = Color(0xFF0D0716)
+    val DarkBgGlow = Color(0xFF241040)
+    val DarkCard = Color(0xFF1A0F2E)
+    val DarkCardRaised = Color(0xFF271845)
     val DarkOutline = Color(0xFF8A6D2F)
-    val DarkOutlineVariant = Color(0xFF3A2E18)
-    val DarkText = Color(0xFFF7EEDD)
-    val DarkMuted = Color(0xFFC9B995)
+    val DarkOutlineVariant = Color(0xFF3B2A5E)
+    val DarkText = Color(0xFFF5EFFF)
+    val DarkMuted = Color(0xFFC9B8E8)
 
     // Light identity: ivory + deep gold.
-    val LightBg = Color(0xFFFAF3E3)
+    val LightBg = Color(0xFFF6F1FF)
     val LightCard = Color(0xFFFFFDF7)
-    val LightText = Color(0xFF211806)
-    val LightMuted = Color(0xFF5C4D33)
+    val LightText = Color(0xFF1D1030)
+    val LightMuted = Color(0xFF55466E)
 
     /** Fixed answer colours by position (SPEC §2.7-أ). */
     val AnswerRed = Color(0xFFE21B3C)
@@ -96,9 +96,9 @@ private val DarkScheme = darkColorScheme(
     primaryContainer = SibaqColors.DarkCardRaised,
     onPrimaryContainer = SibaqColors.GoldPale,
     secondary = SibaqColors.EmeraldLight,
-    onSecondary = Color(0xFF04110C),
-    secondaryContainer = Color(0xFF0E2A20),
-    onSecondaryContainer = Color(0xFFB9F2DC),
+    onSecondary = Color(0xFF150A2E),
+    secondaryContainer = Color(0xFF2A1650),
+    onSecondaryContainer = Color(0xFFE9E2FF),
     tertiary = SibaqColors.GoldLight,
     onTertiary = Color(0xFF1A1206),
     background = SibaqColors.DarkBg,
@@ -121,19 +121,19 @@ private val LightScheme = lightColorScheme(
     onPrimaryContainer = Color(0xFF3A2A08),
     secondary = SibaqColors.EmeraldDeep,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFD8F2E6),
-    onSecondaryContainer = Color(0xFF06301F),
+    secondaryContainer = Color(0xFFE9E2FF),
+    onSecondaryContainer = Color(0xFF2A1650),
     tertiary = SibaqColors.Bronze,
     onTertiary = Color.White,
     background = SibaqColors.LightBg,
     onBackground = SibaqColors.LightText,
     surface = SibaqColors.LightCard,
     onSurface = SibaqColors.LightText,
-    surfaceVariant = Color(0xFFF0E3C4),
+    surfaceVariant = Color(0xFFE9E0FA),
     onSurfaceVariant = SibaqColors.LightMuted,
     surfaceTint = SibaqColors.GoldDeep,
     outline = SibaqColors.Bronze,
-    outlineVariant = Color(0xFFD9C69A),
+    outlineVariant = Color(0xFFC9B8E8),
     error = Color(0xFFB3261E),
     onError = Color.White,
 )
