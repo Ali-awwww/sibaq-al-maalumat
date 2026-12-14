@@ -67,8 +67,18 @@ class AppContainer(private val context: Context) {
     fun initialize(onReady: () -> Unit = {}) {
         scope.launch {
             try {
-                if (!settings.isBankSeeded()) {
-                    BankLoader.seedIfEmpty(context, db)
+                // Seed on first launch and re-seed whenever the bundled
+                // bank version grows, so added/corrected questions reach
+                // existing installs (the old boolean flag froze the bank
+                // at whatever version was installed first). Also re-seed
+                // if the table is empty despite the stored version (e.g.
+                // database cleared but preferences kept).
+                if (settings.getBankVersion() < BankLoader.BANK_VERSION ||
+                    questions.count() == 0
+                ) {
+                    BankLoader.seedOrUpdate(context, db)
+                    questions.invalidateCache()
+                    settings.setBankVersion(BankLoader.BANK_VERSION)
                     settings.setBankSeeded(true)
                 }
                 // Legacy migration (SPEC §5.1): only when a profile is still fresh.

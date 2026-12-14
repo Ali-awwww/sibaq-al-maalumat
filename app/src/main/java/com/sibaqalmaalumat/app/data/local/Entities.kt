@@ -125,6 +125,10 @@ interface QuestionDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(questions: List<QuestionEntity>)
+
+    /** Used by BankLoader.seedOrUpdate inside a transaction (re-seed). */
+    @Query("DELETE FROM questions")
+    suspend fun deleteAll()
 }
 
 @Dao

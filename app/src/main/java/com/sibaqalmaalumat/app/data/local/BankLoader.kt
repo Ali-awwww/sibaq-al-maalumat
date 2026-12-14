@@ -1,6 +1,7 @@
 package com.sibaqalmaalumat.app.data.local
 
 import android.content.Context
+import androidx.room.withTransaction
 import com.sibaqalmaalumat.app.domain.model.Difficulty
 import com.sibaqalmaalumat.app.domain.model.HifzType
 import com.sibaqalmaalumat.app.domain.model.Question
@@ -9,48 +10,165 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Bank loader (slice 0): parses the bundled `questions.json` /
- * `hifz_questions.json` assets (extracted from the web bank as data) into
- * Room entities with plain org.json — no serialization library involved.
+ * Bank loader: parses the bundled `questions.json` / `hifz_questions.json`
+ * assets into Room entities with plain org.json — no serialization library.
+ *
+ * Integrity contract (round 1, package D): parsing FAILS FAST on any
+ * malformed question instead of silently defaulting. The assets are bundled
+ * and covered by BankValidationTest, so a bad question must break the build,
+ * never reach a player as an unwinnable or unsourced question. Every
+ * question must carry a citable `source` (Ali's rule: no religious question
+ * without a source — ayah with its reference, hadith with collection/grade).
  */
 object BankLoader {
 
-    /** Parse one asset file into entities. */
+    /**
+     * Version of the bundled bank. BUMP THIS on every change to
+     * `questions.json` / `hifz_questions.json` (tools/bank_add.py does
+     * it automatically). Installed apps
+     * compare it against the stored version and re-seed when it grows —
+     * without the bump, bank fixes/additions never reach existing installs.
+     * v1 = original 1,030 + 20 seed; v2 = two source corrections
+     * (2026-12-14). The local bank is the sole source of truth; Supabase
+     * is an online mirror only and is never merged over it.
+     */
+    const val BANK_VERSION = 2
+
+    private val TYPES = setOf("mcq", "boolean", "order", "complete")
+    private val DIFFICULTIES = mapOf("سهل" to "EASY", "متوسط" to "MEDIUM", "صعب" to "HARD")
+
+    /** Parse one asset file into entities, validating every question. */
     fun parseAsset(json: String): List<QuestionEntity> {
         val array = JSONArray(json)
         val out = ArrayList<QuestionEntity>(array.length())
+        val seenIds = HashSet<Int>()
         for (i in 0 until array.length()) {
-            out.add(parseOne(array.getJSONObject(i)))
+            val entity = parseOne(array.getJSONObject(i))
+            require(seenIds.add(entity.id)) { "bank: duplicate question id ${entity.id}" }
+            out.add(entity)
         }
         return out
     }
 
     fun parseOne(o: JSONObject): QuestionEntity {
+        val id = o.getInt("id")
+        fun fail(reason: String): Nothing =
+            throw IllegalArgumentException("bank: question $id: $reason")
+
+        if (id <= 0) fail("id must be positive")
+        val category = o.optString("category", "").trim()
+        val questionText = o.optString("question", "").trim()
+        val explanation = o.optString("explanation", "").trim()
+        val source = o.optString("source", "").trim()
+        if (category.isEmpty()) fail("missing category")
+        if (questionText.isEmpty()) fail("missing question text")
+        if (explanation.isEmpty()) fail("missing explanation")
+        if (source.isEmpty()) fail("missing source (every question needs a citable source)")
+
+        val difficultyLabel = o.optString("difficulty", "").trim()
+        val difficulty = DIFFICULTIES[difficultyLabel]
+            ?: fail("unknown difficulty '$difficultyLabel' (expected سهل/متوسط/صعب)")
+        val type = o.optString("type", "").trim().lowercase()
+        if (type !in TYPES) fail("unknown type '$type' (expected mcq/boolean/order/complete)")
+
+        val options = stringList(o.optJSONArray("options")) ?: fail("missing options")
+        // The race UI identifies options by their text (indexOf / picked
+        // order), so duplicate or blank option texts make a question
+        // ambiguous or unwinnable.
+        if (options.any { it.isBlank() }) fail("blank option")
+        if (options.map { it.trim().lowercase() }.toSet().size != options.size) {
+            fail("duplicate option texts")
+        }
+        when (type) {
+            "boolean" -> if (options.size != 2) fail("boolean must have exactly 2 options")
+            "mcq", "complete" -> if (options.size != 4) fail("$type must have exactly 4 options")
+            "order" -> if (options.size < 3) fail("order must have at least 3 options")
+        }
+
+        val correctOrder = o.optJSONArray("correctOrder")
+        val correctIndex: Int?
+        if (type == "order") {
+            // ORDER is graded by correctOrder only; the domain contract is
+            // correctIndex == null. The bank historically stored a dummy
+            // "correct": 0 on order questions — never propagate it.
+            correctIndex = null
+            if (correctOrder == null) fail("order question without correctOrder")
+            val order = intList(correctOrder) ?: fail("correctOrder must be an array of indices")
+            if (order.sorted() != options.indices.toList()) {
+                fail("correctOrder $order is not a permutation of option indices")
+            }
+        } else {
+            if (correctOrder != null) fail("$type question must not carry correctOrder")
+            if (!o.has("correct") || o.isNull("correct")) fail("missing correct index")
+            correctIndex = o.getInt("correct")
+            if (correctIndex !in options.indices) {
+                fail("correct index $correctIndex out of range for ${options.size} options")
+            }
+        }
+
+        val hifzType = o.optString("hifzType").takeIf { it.isNotEmpty() }
+        if (hifzType != null && HifzType.fromId(hifzType) == null) {
+            fail("unknown hifzType '$hifzType'")
+        }
+
         val en = o.optJSONObject("en")
+        var enQuestion: String? = null
+        var enOptionsJson: String? = null
+        var enExplanation: String? = null
+        if (en != null) {
+            enQuestion = en.optString("question", "").trim().takeIf { it.isNotEmpty() }
+                ?: fail("en block without a question")
+            val enOptions = stringList(en.optJSONArray("options"))
+                ?: fail("en block without options")
+            if (enOptions.size != options.size) {
+                fail("en options (${enOptions.size}) not parallel to options (${options.size})")
+            }
+            if (enOptions.any { it.isBlank() }) fail("blank en option")
+            if (enOptions.map { it.trim().lowercase() }.toSet().size != enOptions.size) {
+                fail("duplicate en option texts")
+            }
+            enOptionsJson = en.optJSONArray("options")?.toString()
+            enExplanation = en.optString("explanation").takeIf { it.isNotBlank() }
+        }
+
         return QuestionEntity(
-            id = o.getInt("id"),
-            category = o.optString("category", ""),
-            difficulty = difficultyCode(o.optString("difficulty", "متوسط")),
-            type = o.optString("type", "mcq").uppercase(),
-            questionText = o.optString("question", ""),
+            id = id,
+            category = category,
+            difficulty = difficulty,
+            type = type.uppercase(),
+            questionText = questionText,
             optionsJson = o.optJSONArray("options")?.toString() ?: "[]",
-            correctIndex = if (o.has("correct") && !o.isNull("correct")) o.getInt("correct") else null,
-            correctOrderJson = o.optJSONArray("correctOrder")?.toString(),
-            explanation = o.optString("explanation", ""),
-            source = o.optString("source", ""),
-            enQuestion = en?.optString("question"),
-            enOptionsJson = en?.optJSONArray("options")?.toString(),
-            enExplanation = en?.optString("explanation"),
-            hifzType = o.optString("hifzType").takeIf { it.isNotEmpty() },
+            correctIndex = correctIndex,
+            correctOrderJson = correctOrder?.toString(),
+            explanation = explanation,
+            source = source,
+            enQuestion = enQuestion,
+            enOptionsJson = enOptionsJson,
+            enExplanation = enExplanation,
+            hifzType = hifzType,
             isRamadan = o.optBoolean("isRamadan", false),
         )
     }
 
-    private fun difficultyCode(label: String): String = when (label.trim()) {
-        "سهل" -> "EASY"
-        "متوسط" -> "MEDIUM"
-        "صعب" -> "HARD"
-        else -> "MEDIUM"
+    private fun stringList(array: JSONArray?): List<String>? {
+        if (array == null) return null
+        val out = ArrayList<String>(array.length())
+        for (i in 0 until array.length()) {
+            val value = array.opt(i)
+            if (value !is String) return null
+            out.add(value)
+        }
+        return out
+    }
+
+    private fun intList(array: JSONArray): List<Int>? {
+        val out = ArrayList<Int>(array.length())
+        for (i in 0 until array.length()) {
+            val value = array.opt(i)
+            if (value !is Number) return null
+            out.add(value.toInt())
+        }
+        return out
     }
 
     /** Map a Room entity back to the domain model. */
@@ -68,14 +186,20 @@ object BankLoader {
         } else {
             null
         }
+        val type = QuestionType.entries.firstOrNull { it.name == e.type.uppercase() }
+            ?: QuestionType.MCQ
         return Question(
             id = e.id,
             category = e.category,
-            difficulty = Difficulty.valueOf(e.difficulty),
-            type = QuestionType.valueOf(e.type),
+            // Stored codes are EASY/MEDIUM/HARD; tolerate an Arabic label or
+            // an unknown legacy value instead of crashing on valueOf.
+            difficulty = Difficulty.entries.firstOrNull { it.name == e.difficulty.uppercase() }
+                ?: Difficulty.fromLabel(e.difficulty),
+            type = type,
             questionText = e.questionText,
             options = options,
-            correctIndex = e.correctIndex,
+            // Rows seeded before v2 stored a dummy 0 for ORDER questions.
+            correctIndex = if (type == QuestionType.ORDER) null else e.correctIndex,
             correctOrder = correctOrder,
             explanation = e.explanation,
             source = e.source,
@@ -121,13 +245,30 @@ object BankLoader {
         return List(array.length()) { array.getString(it) }
     }
 
-    /** Seed the Room bank from assets when it is empty. Returns counts (regular, hifz). */
+    /**
+     * (Re)seed the Room bank from assets: upsert every bundled question and
+     * drop rows that are no longer in the assets, atomically. Called on
+     * first launch and whenever [BANK_VERSION] grows, so additions and
+     * corrections reach existing installs. Returns counts (regular, hifz).
+     */
+    /** Seed only when the bank table is empty (tests / first launch). */
     suspend fun seedIfEmpty(context: Context, db: SibaqDatabase): Pair<Int, Int> {
-        val dao = db.questionDao()
-        if (dao.count() > 0) return 0 to 0
+        if (db.questionDao().count() > 0) return 0 to 0
+        return seedOrUpdate(context, db)
+    }
+
+    suspend fun seedOrUpdate(context: Context, db: SibaqDatabase): Pair<Int, Int> {
         val regular = parseAsset(context.assets.open("questions.json").bufferedReader().readText())
         val hifz = parseAsset(context.assets.open("hifz_questions.json").bufferedReader().readText())
-        dao.insertAll(regular + hifz)
+        val all = regular + hifz
+        require(all.map { it.id }.toSet().size == all.size) {
+            "bank: duplicate ids across questions.json and hifz_questions.json"
+        }
+        val dao = db.questionDao()
+        db.withTransaction {
+            dao.deleteAll()
+            dao.insertAll(all)
+        }
         return regular.size to hifz.size
     }
 }
