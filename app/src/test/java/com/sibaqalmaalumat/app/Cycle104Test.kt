@@ -149,6 +149,8 @@ class Cycle104Test {
 
     @Test fun `legacy plaintext session migrates encrypted and is deleted`() = runBlocking {
         // Simulate a pre-v1.0.4 install: plaintext keys in sibaq_prefs.
+        settings().clearSupabaseSession()
+        assertNull(settings().getSupabaseAccessToken())
         settings().setString("supabase_access_token", "legacy-access-789")
         settings().setString("supabase_refresh_token", "legacy-refresh-789")
         settings().setString("supabase_user_id", "legacy-user")

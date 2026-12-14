@@ -207,7 +207,9 @@ class CycleBDataTest {
                 """{"code":422,"error_code":"anonymous_provider_disabled","msg":"Anonymous sign-ins are disabled"}""",
             )
         }
-        val auth = SupabaseAuth(t, settings())
+        val store = settings()
+        store.clearSupabaseSession()
+        val auth = SupabaseAuth(t, store)
         assertNull(auth.ensureAnonymous())
         assertEquals("anonymous_disabled", auth.lastError)
     }

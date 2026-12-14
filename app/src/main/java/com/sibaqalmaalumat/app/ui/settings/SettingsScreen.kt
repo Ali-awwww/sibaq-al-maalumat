@@ -82,15 +82,15 @@ class SettingsViewModel(
     }
 
     fun setLanguage(value: String, onSaved: () -> Unit = {}) =
-        update({ it.copy(language = value) }, onSaved)
-    fun setTheme(value: String) = update { it.copy(theme = value) }
-    fun setSoundFx(value: Boolean) = update { it.copy(soundFx = value) }
-    fun setMusic(value: Boolean) = update { it.copy(music = value) }
-    fun setHaptics(value: Boolean) = update { it.copy(haptics = value) }
-    fun setKidsMode(value: Boolean) = update { it.copy(kidsMode = value) }
-    fun setNotifications(value: Boolean) = update { it.copy(notifications = value) }
+        updateState({ it.copy(language = value) }, onSaved)
+    fun setTheme(value: String) = updateState({ it.copy(theme = value) })
+    fun setSoundFx(value: Boolean) = updateState({ it.copy(soundFx = value) })
+    fun setMusic(value: Boolean) = updateState({ it.copy(music = value) })
+    fun setHaptics(value: Boolean) = updateState({ it.copy(haptics = value) })
+    fun setKidsMode(value: Boolean) = updateState({ it.copy(kidsMode = value) })
+    fun setNotifications(value: Boolean) = updateState({ it.copy(notifications = value) })
 
-    private fun update(
+    private fun updateState(
         transform: (SettingsUiState) -> SettingsUiState,
         onSaved: () -> Unit = {},
     ) {

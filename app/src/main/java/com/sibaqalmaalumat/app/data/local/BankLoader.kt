@@ -280,9 +280,26 @@ object BankLoader {
      * counts (regular, hifz).
      */
     suspend fun syncBank(context: Context, db: SibaqDatabase): Pair<Int, Int> {
-        val regular = parseAsset(context.assets.open("questions.json").bufferedReader().readText())
-        val hifz = parseAsset(context.assets.open("hifz_questions.json").bufferedReader().readText())
+        val regularBytes = context.assets.open("questions.json").use { it.readBytes() }
+        val hifzBytes = context.assets.open("hifz_questions.json").use { it.readBytes() }
+        // Fingerprint gate (package B): unchanged assets = no rewrite.
+        val fingerprint = sha256Hex(regularBytes + hifzBytes)
+        val marker = java.io.File(context.filesDir, "bank_fingerprint.txt")
+        val stored = try { marker.readText().trim() } catch (_: Exception) { "" }
+        val storedCount = stored.substringAfter(':', "").toIntOrNull()
+        if (stored.substringBefore(':') == fingerprint &&
+            storedCount != null && db.questionDao().count() == storedCount
+        ) {
+            return 0 to 0
+        }
+        val regular = parseAsset(String(regularBytes, Charsets.UTF_8))
+        val hifz = parseAsset(String(hifzBytes, Charsets.UTF_8))
         db.questionDao().replaceAll(regular + hifz)
+        try {
+            marker.writeText("$fingerprint:${regular.size + hifz.size}")
+        } catch (_: Exception) {
+            // Marker is an optimization; without it the next launch re-syncs.
+        }
         return regular.size to hifz.size
     }
 

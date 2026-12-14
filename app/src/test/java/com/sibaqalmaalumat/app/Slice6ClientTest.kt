@@ -135,8 +135,8 @@ class Slice6ClientTest {
     @Test fun `findRandomRooms asks for waiting rooms oldest first`() = runBlocking {
         val transport = FakeTransport()
         val rooms = client(transport).findRandomRooms("user-1", Instant.parse("2026-12-12T00:01:30Z"))
-        assertEquals(1, rooms.size)
-        assertEquals("room-1", rooms[0].id)
+        assertEquals(1, rooms?.size)
+        assertEquals("room-1", rooms?.get(0)?.id)
         val url = transport.requests.single { it.first == "GET" }.second
         assertTrue(url.contains("mode=eq.random"))
         assertTrue(url.contains("status=eq.waiting"))
@@ -181,6 +181,7 @@ class Slice6ClientTest {
     @Test fun `anonymous sign-in returns a user id when enabled`() = runBlocking {
         val transport = FakeTransport(anonymousEnabled = true)
         val settings = settings()
+        settings.clearSupabaseSession()
         val auth = SupabaseAuth(transport, settings)
         assertEquals("user-1", auth.ensureAnonymous())
         assertTrue(transport.requests.any { it.second.contains("/auth/v1/signup") })
@@ -189,6 +190,7 @@ class Slice6ClientTest {
     @Test fun `anonymous sign-in returns null when the provider is disabled`() = runBlocking {
         val transport = FakeTransport(anonymousEnabled = false)
         val settings = settings()
+        settings.clearSupabaseSession()
         val auth = SupabaseAuth(transport, settings)
         assertNull(auth.ensureAnonymous())
     }
