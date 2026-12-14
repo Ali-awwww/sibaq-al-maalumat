@@ -2,7 +2,9 @@ package com.sibaqalmaalumat.app.data.local
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -13,14 +15,22 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
-private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "sibaq_prefs")
+// A corrupted preferences file must reset to defaults, not crash-loop
+// every read (DataStore throws CorruptionException on each access).
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "sibaq_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 /**
  * Session tokens live in their OWN store (v1.0.4): encrypted with a
  * Keystore key and excluded from backup/device-transfer rules, while
  * ordinary settings in sibaq_prefs may still back up.
  */
-private val Context.tokenStore: DataStore<Preferences> by preferencesDataStore(name = "sibaq_tokens")
+private val Context.tokenStore: DataStore<Preferences> by preferencesDataStore(
+    name = "sibaq_tokens",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 /**
  * App settings in DataStore Preferences (SPEC §5.1 keys).
@@ -173,21 +183,34 @@ class SettingsStore(
      * plaintext keys are deleted. Runs before every session read.
      */
     private suspend fun migrateLegacySessionIfNeeded() {
-        if (context.tokenStore.data.first()[SUPABASE_ACCESS_TOKEN] != null) return
         val legacy = context.dataStore.data.first()
-        val access = legacy[SUPABASE_ACCESS_TOKEN] ?: return
-        val refresh = legacy[SUPABASE_REFRESH_TOKEN] ?: return
-        val userId = legacy[SUPABASE_USER_ID] ?: return
-        context.tokenStore.edit {
-            it[SUPABASE_ACCESS_TOKEN] =
-                if (tokenCipher.isEncrypted(access)) access else tokenCipher.encrypt(access)
-            it[SUPABASE_REFRESH_TOKEN] =
-                if (tokenCipher.isEncrypted(refresh)) refresh else tokenCipher.encrypt(refresh)
-            it[SUPABASE_USER_ID] = userId
-            it[SUPABASE_TOKEN_EXPIRES_AT] = legacy[SUPABASE_TOKEN_EXPIRES_AT] ?: 0L
-            it[SUPABASE_IS_ANONYMOUS] = legacy[SUPABASE_IS_ANONYMOUS] ?: false
+        val access = legacy[SUPABASE_ACCESS_TOKEN]
+        val refresh = legacy[SUPABASE_REFRESH_TOKEN]
+        val userId = legacy[SUPABASE_USER_ID]
+        if (access == null && refresh == null && userId == null) return
+        // Plaintext (or partly-plaintext) session keys exist in the
+        // backup-eligible settings store. Whatever happens next, they
+        // must not stay there: the old code returned early when a token
+        // already existed in the token store, and when the legacy set
+        // was incomplete — leaving a plaintext refresh token in
+        // sibaq_prefs (and in cloud backups) forever.
+        try {
+            if (context.tokenStore.data.first()[SUPABASE_ACCESS_TOKEN] == null &&
+                access != null && refresh != null && userId != null
+            ) {
+                context.tokenStore.edit {
+                    it[SUPABASE_ACCESS_TOKEN] =
+                        if (tokenCipher.isEncrypted(access)) access else tokenCipher.encrypt(access)
+                    it[SUPABASE_REFRESH_TOKEN] =
+                        if (tokenCipher.isEncrypted(refresh)) refresh else tokenCipher.encrypt(refresh)
+                    it[SUPABASE_USER_ID] = userId
+                    it[SUPABASE_TOKEN_EXPIRES_AT] = legacy[SUPABASE_TOKEN_EXPIRES_AT] ?: 0L
+                    it[SUPABASE_IS_ANONYMOUS] = legacy[SUPABASE_IS_ANONYMOUS] ?: false
+                }
+            }
+        } finally {
+            clearLegacyPlaintextSession()
         }
-        clearLegacyPlaintextSession()
     }
 
     suspend fun getSupabaseAccessToken(): String? {

@@ -7,8 +7,13 @@ package com.sibaqalmaalumat.app.domain.usecase
  */
 object UpdateCheck {
 
-    /** Current Android version (matches versionName in build.gradle.kts). */
-    const val CURRENT_VERSION = "1.0.7"
+    /**
+     * Current Android version, taken from the build itself. This was a
+     * hand-maintained constant stuck at 1.0.5 while the app shipped
+     * 1.0.7, so the update card offered users their own (or an older)
+     * version as an "update".
+     */
+    val CURRENT_VERSION: String = com.sibaqalmaalumat.app.BuildConfig.VERSION_NAME
 
     /** The showcase repo id for this app (repo-web/update-check.js). */
     const val REPO = "sibaq-al-maalumat"

@@ -285,4 +285,9 @@ object BankLoader {
         db.questionDao().replaceAll(regular + hifz)
         return regular.size to hifz.size
     }
+
+    private fun sha256Hex(bytes: ByteArray): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(bytes)
+            .joinToString("") { "%02x".format(it) }
 }

@@ -114,18 +114,25 @@ class AppContainer(private val context: Context) {
                     settings.setStreakDays(newStreak)
                     settings.setLastOpenedDate(today)
                 }
-                // Best-effort online queues (slice 6): Elo retries + pending
-                // question reports. Never blocks startup; fails silently.
-                try {
-                    online.drainEloQueue()
-                    online.flushPendingReports()
-                } catch (_: Exception) {
-                    // Offline: the queues wait for the next launch.
-                }
             } catch (_: Exception) {
                 // Initialization is best-effort; the app still opens.
             }
+            // Local setup is done: the game (robot/offline included) is
+            // fully playable from here with zero network. Everything
+            // below is best-effort online work and must never delay it —
+            // a guest with no account and no connection loses nothing.
             onReady()
+            // NOTE (Mu'adh brief): the bundled local bank (1030) is the
+            // sole source of truth; Supabase questions (1110) are an
+            // online mirror only and are never merged over the local
+            // bank, and the app never writes the questions table.
+            try {
+                // Online queues: Elo retries + pending question reports.
+                online.drainEloQueue()
+                online.flushPendingReports()
+            } catch (_: Exception) {
+                // Offline: the queues wait for the next launch.
+            }
         }
     }
 }

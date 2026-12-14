@@ -5,6 +5,8 @@ import com.sibaqalmaalumat.app.data.local.SettingsStore
 import com.sibaqalmaalumat.app.data.local.SibaqDatabase
 import com.sibaqalmaalumat.app.data.remote.Match
 import com.sibaqalmaalumat.app.data.remote.Room
+import com.sibaqalmaalumat.app.data.remote.RoomLookup
+import com.sibaqalmaalumat.app.data.remote.parseServerInstant
 import com.sibaqalmaalumat.app.data.remote.SupabaseAuth
 import com.sibaqalmaalumat.app.data.remote.SupabaseClient
 import com.sibaqalmaalumat.app.domain.model.LiveFinishData
@@ -64,9 +66,15 @@ class OnlineRepository(
         }
         client.expireStaleLiveMatches(Instant.now())
         val now = Instant.now()
-        val candidates = client.findRandomRooms(myId, now)
+        // Null = fetch failed. Say so (Offline) instead of falling into
+        // the create path and blaming throttling/connection misleadingly.
+        val candidates = client.findRandomRooms(myId, now) ?: return RandomMatchOutcome.Offline
         val picks = Matchmaking.pickRoomsToTry(
-            candidates.map { Matchmaking.RoomCandidate(it.id, Instant.parse(it.createdAt).toEpochMilli(), it.hostId) },
+            candidates.mapNotNull { room ->
+                parseServerInstant(room.createdAt)?.let {
+                    Matchmaking.RoomCandidate(room.id, it.toEpochMilli(), room.hostId)
+                }
+            },
             now.toEpochMilli(),
             myId,
         )
@@ -136,11 +144,22 @@ class OnlineRepository(
 
     suspend fun joinRoomByCode(code: String): JoinRoomOutcome {
         val myId = ensureUser() ?: return JoinRoomOutcome.Offline
-        val room = client.getRoomByCode(code) ?: return JoinRoomOutcome.NotFound
-        val createdAt = try { Instant.parse(room.createdAt) } catch (_: Exception) { Instant.now() }
+        // Honest outcomes: NotFound only when the server answered "no
+        // such room"; a network/server failure is Offline, never
+        // «لا توجد غرفة بهذا الرمز».
+        val room = when (val lookup = client.getRoomByCodeResult(code)) {
+            is RoomLookup.Found -> lookup.room
+            RoomLookup.NotFound -> return JoinRoomOutcome.NotFound
+            RoomLookup.Failed -> return JoinRoomOutcome.Offline
+        }
+        // An unparsable created_at is not proof of freshness: treat the
+        // room as expired rather than joining a possibly stale room.
+        val createdAt = parseServerInstant(room.createdAt) ?: return JoinRoomOutcome.Expired
         if (RoomRules.isRoomExpired(createdAt, Instant.now())) return JoinRoomOutcome.Expired
-        if (room.status != "waiting") return JoinRoomOutcome.NotFound
-        if (!client.claimRoom(room.id, myId)) return JoinRoomOutcome.NotFound
+        // Already started/finished: the room existed but is over — that
+        // is Expired's message, not "no such room".
+        if (room.status != "waiting") return JoinRoomOutcome.Expired
+        if (!client.claimRoom(room.id, myId)) return JoinRoomOutcome.Expired
         val match = client.createMatch(
             roomId = room.id,
             player1Id = room.hostId,
@@ -206,13 +225,18 @@ class OnlineRepository(
     suspend fun pushProfileTotals() {
         val myId = auth.currentUserId() ?: return
         val profile = profiles.get()
+        // Max-merge with the server row: a fresh/reinstalled device must
+        // not overwrite higher totals earned elsewhere with its local
+        // (smaller) numbers. games_played is not in the leaderboard row
+        // shape, so it pushes local as before.
+        val remote = client.fetchProfile(myId)
         client.upsertProfile(
             userId = myId,
             username = profile.name,
             displayName = profile.name,
-            totalScore = profile.xp,
+            totalScore = maxOf(profile.xp, remote?.totalScore ?: 0),
             gamesPlayed = profile.games,
-            gamesWon = profile.wins,
+            gamesWon = maxOf(profile.wins, remote?.gamesWon ?: 0),
             bestStreak = profile.bestStreak,
         )
     }
