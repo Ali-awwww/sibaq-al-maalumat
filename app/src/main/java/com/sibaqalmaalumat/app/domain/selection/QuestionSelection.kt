@@ -15,6 +15,13 @@ object QuestionSelection {
     /**
      * Training race questions: [count] questions from the bank, optionally
      * restricted to one category and/or kids mode, shuffled with [seed].
+     *
+     * The kids constraint is never dropped while kids questions exist:
+     * when the chosen category cannot fill the race with kids questions,
+     * the rest come from other categories' kids questions — a child must
+     * never be handed a hard, long question because one category ran
+     * short. (The old fallback replaced an empty pool with the whole
+     * bank, kids filter included.)
      */
     fun trainingQuestions(
         bank: List<Question>,
@@ -24,16 +31,27 @@ object QuestionSelection {
         kidsMode: Boolean = false,
         avoidIds: Set<Int> = emptySet(),
     ): List<Question> {
-        var pool = bank
-        if (category != null) pool = pool.filter { it.category == category }
-        if (kidsMode) pool = pool.filter { kidsFilter(it) }
-        if (pool.isEmpty()) pool = bank
+        if (count <= 0 || bank.isEmpty()) return emptyList()
+        var exact = bank
+        if (category != null) exact = exact.filter { it.category == category }
+        if (kidsMode) exact = exact.filter { kidsFilter(it) }
+        val fillers = when {
+            exact.size >= count -> emptyList()
+            kidsMode -> bank.filter { kidsFilter(it) && it !in exact }
+            exact.isEmpty() -> bank
+            else -> emptyList()
+        }
+        if (exact.isEmpty() && fillers.isEmpty()) return emptyList()
         // Near-repeat prevention: recently played questions go last, and are
-        // picked only when the fresh pool cannot fill the race.
-        val shuffled = seededShuffle(pool, Mulberry32(seed))
-        val fresh = shuffled.filter { it.id !in avoidIds }
-        val recent = shuffled.filter { it.id in avoidIds }
-        return (fresh + recent).take(count)
+        // picked only when the fresh pool cannot fill the race. Exact-pool
+        // questions always come before fillers.
+        val rng = Mulberry32(seed)
+        fun ordered(pool: List<Question>): List<Question> {
+            val shuffled = seededShuffle(pool, rng)
+            return shuffled.filter { it.id !in avoidIds } +
+                shuffled.filter { it.id in avoidIds }
+        }
+        return (ordered(exact) + ordered(fillers)).take(count)
     }
 
     /**
@@ -67,6 +85,7 @@ object QuestionSelection {
      * questions (SPEC §4.1) appended at the end.
      */
     fun onlineQuestions(bank: List<Question>, count: Int, roomCode: String): List<Question> {
+        if (count <= 0 || bank.isEmpty()) return emptyList()
         val seed = roomCode.fold(0) { acc, c -> acc * 31 + c.code }
         return seededShuffle(bank, Mulberry32(seed)).take(count + 3)
     }

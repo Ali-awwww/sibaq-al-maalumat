@@ -76,12 +76,13 @@ data class RaceResult(
     /** Plain-language note when the result needs one (e.g. opponent wait expired). */
     val note: String? = null,
 ) {
-    val accuracy: Double get() = if (total == 0) 0.0 else correct.toDouble() / total
+    val accuracy: Double get() =
+        if (total <= 0) 0.0 else (correct.toDouble() / total).coerceIn(0.0, 1.0)
     /** A draw in a live race (equal scores after tiebreaks, SPEC §4.1). */
     val draw: Boolean get() =
         (mode == RaceMode.RANDOM_ONLINE || mode == RaceMode.FRIEND_ROOM) && playerScore == opponentScore
     val averageAnswerTimeMs: Long get() =
-        if (answers.isEmpty()) 0 else answers.sumOf { it.answerTimeMs } / answers.size
+        if (answers.isEmpty()) 0 else answers.sumOf { it.answerTimeMs.coerceAtLeast(0) } / answers.size
 }
 
 /**
@@ -137,5 +138,7 @@ data class RaceState(
         if (tiebreakActive) questionIndex >= questions.size - 1
         else questionIndex >= totalQuestions - 1
     /** Runner progress 0..10 steps (SPEC §4.1: correct/total x 10). */
-    val playerSteps: Int get() = if (totalQuestions == 0) 0 else (answers.count { it.correct } * 10 / totalQuestions)
+    val playerSteps: Int get() =
+        if (totalQuestions <= 0) 0
+        else (answers.count { it.correct } * 10 / totalQuestions).coerceIn(0, 10)
 }

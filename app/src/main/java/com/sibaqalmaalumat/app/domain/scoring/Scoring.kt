@@ -30,13 +30,16 @@ object Scoring {
     fun allyPointsForAnswer(correct: Boolean): Int = if (correct) 3 else 0
 
     /** XP at the end of a race (SPEC §4.1). */
-    fun xpForRace(mode: RaceMode, points: Int, won: Boolean, stars: Int = 0, passed: Boolean = false): Int =
-        when (mode) {
-            RaceMode.CAMPAIGN -> points + if (passed) 30 + stars * 10 else 8
-            RaceMode.HIFZ -> points + if (passed) 25 else 8
-            RaceMode.DAILY -> points + if (won) 15 else 5 // +50 daily bonus is added by the caller on completion
-            else -> points + if (won) 15 else 5
+    fun xpForRace(mode: RaceMode, points: Int, won: Boolean, stars: Int = 0, passed: Boolean = false): Int {
+        val safePoints = points.coerceAtLeast(0)
+        val safeStars = stars.coerceIn(0, 3)
+        return when (mode) {
+            RaceMode.CAMPAIGN -> safePoints + if (passed) 30 + safeStars * 10 else 8
+            RaceMode.HIFZ -> safePoints + if (passed) 25 else 8
+            RaceMode.DAILY -> safePoints + if (won) 15 else 5 // +50 daily bonus is added by the caller on completion
+            else -> safePoints + if (won) 15 else 5
         }
+    }
 
     /** Daily-challenge completion bonus (SPEC §4.8). */
     const val DAILY_BONUS_XP = 50
@@ -61,30 +64,33 @@ object Scoring {
      * Returns 0 when the level was not passed.
      */
     fun campaignStars(correct: Int, total: Int, passThreshold: Double): Int {
-        if (total <= 0) return 0
-        if (correct < ceil(total * passThreshold).toInt()) return 0
+        if (total <= 0 || passThreshold !in 0.0..1.0) return 0
+        val safeCorrect = correct.coerceIn(0, total)
+        if (safeCorrect < ceil(total * passThreshold).toInt()) return 0
         return when {
-            correct == total -> 3
-            correct * 100 / total >= 80 -> 2
+            safeCorrect == total -> 3
+            safeCorrect * 100 / total >= 80 -> 2
             else -> 1
         }
     }
 
     /** Campaign pass rule (SPEC §4.5): correct >= ceil(count x threshold). */
     fun campaignPassed(correct: Int, total: Int, passThreshold: Double): Boolean =
-        total > 0 && correct >= ceil(total * passThreshold).toInt()
+        total > 0 && passThreshold in 0.0..1.0 &&
+            correct.coerceIn(0, total) >= ceil(total * passThreshold).toInt()
 
     /** Hifz pass rule (SPEC §4.6): accuracy >= 60%. */
     fun hifzPassed(correct: Int, total: Int): Boolean =
-        total > 0 && correct * 100 / total >= 60
+        total > 0 && correct.coerceIn(0, total) * 100 / total >= 60
 
     /**
      * Elo update (SPEC §5.2): K=32, E = 1/(1+10^((Ropp-Rme)/400)),
      * R' = round(R + 32*(S-E)), S = 1 win / 0 loss / 0.5 draw.
      */
     fun eloAfterMatch(myRating: Int, oppRating: Int, score: Double): Int {
+        val safeScore = if (score.isFinite()) score.coerceIn(0.0, 1.0) else 0.5
         val expected = 1.0 / (1.0 + 10.0.pow((oppRating - myRating) / 400.0))
-        return (myRating + 32 * (score - expected)).roundToInt()
+        return (myRating + 32 * (safeScore - expected)).roundToInt()
     }
 
     /** Async winner (SPEC §4.11): higher points, tie = lower total time. */
@@ -93,6 +99,6 @@ object Scoring {
         bScore: Int, bTimeMs: Long,
     ): Int = when {
         aScore != bScore -> if (aScore > bScore) 0 else 1
-        else -> if (aTimeMs <= bTimeMs) 0 else 1
+        else -> if (aTimeMs.coerceAtLeast(0) <= bTimeMs.coerceAtLeast(0)) 0 else 1
     }
 }

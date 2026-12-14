@@ -69,20 +69,33 @@ data class Question(
     /** The correct order in English (parallel to [enOptions]); null when untranslated. */
     val enCorrectOrder: List<String>? = null,
 ) {
-    /** True when this question has an English translation. */
-    val hasEnglish: Boolean get() = enQuestion != null
+    /**
+     * True when this question has a complete English translation: a
+     * non-blank question and one non-blank option per Arabic option.
+     * A partial translation (blank text, missing options) counts as
+     * untranslated, so English mode never renders a blank question or
+     * an option list too short for [correctIndex].
+     */
+    val hasEnglish: Boolean get() =
+        !enQuestion.isNullOrBlank() &&
+            enOptions != null && enOptions.size == options.size &&
+            enOptions.all { it.isNotBlank() }
 
     /** The display question in the requested language (SPEC §2.8: untranslated shows Arabic + notice). */
     fun displayQuestion(english: Boolean): String =
-        if (english && enQuestion != null) enQuestion else questionText
+        if (english && hasEnglish) enQuestion!! else questionText
 
     /** The display options in the requested language. */
     fun displayOptions(english: Boolean): List<String> =
-        if (english && enOptions != null) enOptions else options
+        if (english && hasEnglish) enOptions!! else options
 
     /** The correct ORDER sequence in the requested language (Arabic fallback). */
-    fun displayCorrectOrder(english: Boolean): List<String> =
-        if (english && enCorrectOrder != null) enCorrectOrder else correctOrder ?: emptyList()
+    fun displayCorrectOrder(english: Boolean): List<String> {
+        val en = enCorrectOrder
+        return if (english && en != null && correctOrder != null &&
+            en.size == correctOrder.size && en.all { it.isNotBlank() }
+        ) en else correctOrder ?: emptyList()
+    }
 
     /** True when [picked] is the correct ORDER sequence in either language. */
     fun isCorrectOrder(picked: List<String>): Boolean =
@@ -90,5 +103,5 @@ data class Question(
 
     /** The display explanation in the requested language. */
     fun displayExplanation(english: Boolean): String =
-        if (english && enExplanation != null) enExplanation else explanation
+        if (english && !enExplanation.isNullOrBlank()) enExplanation else explanation
 }

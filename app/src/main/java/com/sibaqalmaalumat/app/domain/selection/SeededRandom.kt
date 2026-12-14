@@ -14,7 +14,10 @@ class Mulberry32(seed: Int) {
         var t = state
         t = (t xor (t shr 15)) * (t or 1u)
         t = t xor (t + ((t xor (t shr 7)) * (t or 61u)))
-        return ((t xor (t shr 14)) % 0x1000000u).toDouble() / 16777216.0
+        // Full 32-bit output / 2^32, exactly like the web mulberry32.
+        // Truncating to the low 24 bits (the old code) gave a different
+        // sequence for the same seed, breaking the same-seed promise.
+        return (t xor (t shr 14)).toDouble() / 4294967296.0
     }
 
     /** Next pseudo-random int in [0, bound). */

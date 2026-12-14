@@ -12,12 +12,19 @@ enum class League(val labelAr: String, val promoteAt: Int?) {
     CHAMPION("بطل", null);
 
     companion object {
-        /** League for a season-points total. */
+        /**
+         * League for a season-points total. [promoteAt] is the points
+         * needed to leave a league for the next one (7 thresholds for
+         * 8 leagues): 100 points promotes حديد -> برونز, and 400
+         * promotes أستاذ -> بطل. The old loop assigned the league whose
+         * threshold was met, so everyone sat one league low and بطل
+         * was unreachable.
+         */
         fun forPoints(points: Int): League {
             var current = IRON
-            for (league in entries) {
+            for ((index, league) in entries.withIndex()) {
                 val threshold = league.promoteAt ?: break
-                if (points >= threshold) current = league else break
+                if (points >= threshold) current = entries[index + 1] else break
             }
             return current
         }
@@ -142,7 +149,8 @@ data class Profile(
     val rating: Int = 1200,
 ) {
     /** Answer accuracy 0..1 (0 when nothing answered yet). */
-    val accuracy: Double get() = if (totalAnswered == 0) 0.0 else totalCorrect.toDouble() / totalAnswered
+    val accuracy: Double get() =
+        if (totalAnswered <= 0) 0.0 else (totalCorrect.toDouble() / totalAnswered).coerceIn(0.0, 1.0)
     val avatar: Avatar get() = Avatar.fromId(avatarId)
     val companion: SibaqCompanion get() = SibaqCompanion.fromId(companionId)
     val title: Title get() = Title.forXp(xp)
