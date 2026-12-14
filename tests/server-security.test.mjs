@@ -3,7 +3,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { writeFile, rm } from 'node:fs/promises';
+import { readFile, writeFile, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
@@ -11,9 +11,14 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const port = 20000 + Math.floor(Math.random() * 20000);
 const base = `http://127.0.0.1:${port}`;
 let server;
+let originalEnv = null;
 
 before(async () => {
-  await writeFile(join(repoRoot, '.env'), 'TEST_SECRET=do-not-serve\n');
+  // احفظ .env الأصلي إن وُجد وأعده بعد الاختبار — لا تمسح ملفاً حقيقياً أبداً.
+  try { originalEnv = await readFile(join(repoRoot, '.env')); } catch { originalEnv = null; }
+  if (originalEnv === null) {
+    await writeFile(join(repoRoot, '.env'), 'TEST_SECRET=do-not-serve\n');
+  }
   server = spawn(process.execPath, ['server.mjs'], {
     cwd: repoRoot,
     env: { ...process.env, PORT: String(port) },
@@ -32,7 +37,11 @@ before(async () => {
 
 after(async () => {
   server?.kill();
-  await rm(join(repoRoot, '.env'), { force: true });
+  if (originalEnv !== null) {
+    await writeFile(join(repoRoot, '.env'), originalEnv);
+  } else {
+    await rm(join(repoRoot, '.env'), { force: true });
+  }
 });
 
 async function status(path) {
