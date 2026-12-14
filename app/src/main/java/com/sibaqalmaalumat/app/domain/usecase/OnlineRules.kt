@@ -3,10 +3,27 @@ package com.sibaqalmaalumat.app.domain.usecase
 /**
  * Anti-cheat guards (SPEC §2.2-ب): two cheap server-side checks before Elo
  * is applied. A result is implausible when its duration is below one second
- * per question, above the full question budget, or its score exceeds twice
- * the maximum (double-power cap).
+ * per question, above the longest a real race can take, or its score
+ * exceeds twice the maximum (double-power cap).
+ *
+ * The measured duration is wall-clock from race start to finish, so the
+ * longest legit race is not `questionCount * questionSeconds`: every
+ * answer is followed by 3 s of feedback, up to 3 sudden-death tiebreak
+ * questions can be played, and the bounded opponent wait adds
+ * `questionSeconds + 15` s. The old budget rejected slow-but-honest
+ * players (e.g. answering at 14 s of 15 on 10 questions = 170 s with
+ * feedback, over the old 150 s cap) and silently skipped their Elo.
  */
 object EloGuard {
+
+    /** Feedback shown after each answer (mirrors RaceViewModel.FEEDBACK_MS). */
+    const val FEEDBACK_SECONDS = 3L
+
+    /** Longest legit wall-clock duration for a live race, in seconds. */
+    fun maxDurationSeconds(questionCount: Int, questionSeconds: Int): Long {
+        val questions = questionCount + RoomRules.MAX_TIEBREAK_ROUNDS
+        return questions * (questionSeconds + FEEDBACK_SECONDS) + (questionSeconds + 15L)
+    }
 
     fun isPlausibleResult(
         questionCount: Int,
@@ -16,8 +33,14 @@ object EloGuard {
     ): Boolean {
         if (questionCount <= 0 || questionSeconds <= 0) return false
         if (durationSeconds < questionCount * 1L) return false
-        if (durationSeconds > questionCount.toLong() * questionSeconds) return false
-        if (score > questionCount * 10 * 2) return false
+        if (durationSeconds > maxDurationSeconds(questionCount, questionSeconds)) return false
+        // Twice the regular maximum, and never below what a tiebreak
+        // finish can legitimately reach on a short race.
+        val maxScore = maxOf(
+            questionCount * 10 * 2,
+            (questionCount + RoomRules.MAX_TIEBREAK_ROUNDS) * 10 + 10,
+        )
+        if (score > maxScore) return false
         if (score < 0) return false
         return true
     }
@@ -65,7 +88,11 @@ object EloQueue {
         val inner = trimmed.substring(1, trimmed.length - 1).trim()
         if (inner.isEmpty()) return emptyList()
         return try {
+            // One entry per match, and never a blank id: duplicates would
+            // apply Elo twice, blanks would burn retries on nothing.
             splitObjects(inner).mapNotNull { parseEntry(it) }
+                .filter { it.matchId.isNotBlank() && it.winnerId.isNotBlank() }
+                .distinctBy { it.matchId }
         } catch (_: Exception) {
             emptyList()
         }
@@ -108,7 +135,7 @@ object EloQueue {
     private fun parseEntry(obj: String): Entry? {
         val matchId = stringField(obj, "matchId") ?: return null
         val winnerId = stringField(obj, "winnerId") ?: return null
-        val tries = longField(obj, "tries")?.toInt() ?: 0
+        val tries = (longField(obj, "tries")?.toInt() ?: 0).coerceAtLeast(0)
         val firstAttemptAtMs = longField(obj, "firstAttemptAtMs") ?: 0L
         return Entry(matchId, winnerId, tries, firstAttemptAtMs)
     }

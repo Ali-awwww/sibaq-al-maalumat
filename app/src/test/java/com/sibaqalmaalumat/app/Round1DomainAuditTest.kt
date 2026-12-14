@@ -8,7 +8,25 @@ import com.sibaqalmaalumat.app.domain.model.League
 import com.sibaqalmaalumat.app.domain.scoring.Scoring
 import com.sibaqalmaalumat.app.domain.selection.Mulberry32
 import com.sibaqalmaalumat.app.domain.selection.QuestionSelection
+import com.sibaqalmaalumat.app.domain.usecase.AsyncRules
 import com.sibaqalmaalumat.app.domain.usecase.BotEngine
+import com.sibaqalmaalumat.app.domain.usecase.CampaignRules
+import com.sibaqalmaalumat.app.domain.usecase.DiscoverRules
+import com.sibaqalmaalumat.app.domain.usecase.EloGuard
+import com.sibaqalmaalumat.app.domain.usecase.EloQueue
+import com.sibaqalmaalumat.app.domain.usecase.GhostLink
+import com.sibaqalmaalumat.app.domain.usecase.LiveResultRules
+import com.sibaqalmaalumat.app.domain.usecase.PowerInventory
+import com.sibaqalmaalumat.app.domain.usecase.RoomRules
+import com.sibaqalmaalumat.app.domain.usecase.SeenQuestionsRules
+import com.sibaqalmaalumat.app.domain.usecase.StreakRules
+import com.sibaqalmaalumat.app.domain.usecase.TournamentRules
+import com.sibaqalmaalumat.app.domain.usecase.UpdateCheck
+import com.sibaqalmaalumat.app.domain.usecase.WeeklyLeague
+import com.sibaqalmaalumat.app.domain.model.Power
+import java.time.Instant
+import java.time.LocalDate
+import java.util.Base64
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -148,5 +166,130 @@ class Round1DomainAuditTest {
         assertEquals(0, Scoring.campaignStars(correct = 10, total = 10, passThreshold = 1.5))
         assertEquals(1216, Scoring.eloAfterMatch(1200, 1200, Double.NaN))
         assertEquals(1216, Scoring.eloAfterMatch(1200, 1200, 5.0))
+    }
+
+    // ---- Update check: no self-update loop ----
+
+    @Test fun `current version matches the shipped version and is not offered to itself`() {
+        assertEquals("1.0.7", UpdateCheck.CURRENT_VERSION)
+        assertFalse(UpdateCheck.isUpdateAvailable("1.0.7", UpdateCheck.CURRENT_VERSION))
+        assertTrue(UpdateCheck.isUpdateAvailable("1.0.8", UpdateCheck.CURRENT_VERSION))
+        assertTrue(UpdateCheck.compareVersions("1.0.7-beta", "1.0.5") > 0)
+        assertFalse(
+            UpdateCheck.isTrustedApkUrl(
+                "https://github.com/Ali-awwww/sibaq-al-maalumat/releases/download/v1.0.8%2f..%2fapp.apk",
+            ),
+        )
+    }
+
+    // ---- Live result / Elo guard ----
+
+    @Test fun `expired wait with a tie finishes instead of sudden death`() {
+        assertEquals(
+            LiveResultRules.Decision.FINISH,
+            LiveResultRules.decide(80, 80, 9, 8, 0, spareAvailable = true, waitExpired = true),
+        )
+        // Both answered and tied: sudden death still starts.
+        assertEquals(
+            LiveResultRules.Decision.NEXT_TIEBREAK,
+            LiveResultRules.decide(80, 80, 9, 9, 0, spareAvailable = true, waitExpired = true),
+        )
+    }
+
+    @Test fun `elo guard accepts a slow honest race`() {
+        // 10 questions, answering at 14 s of 15 + 3 s feedback = 170 s.
+        assertTrue(EloGuard.isPlausibleResult(10, 15, score = 80, durationSeconds = 170))
+        assertEquals(264L, EloGuard.maxDurationSeconds(10, 15))
+    }
+
+    @Test fun `elo queue decode dedupes and drops blank ids`() {
+        val json = EloQueue.toJson(
+            listOf(
+                EloQueue.Entry("m1", "w1", 0, 1000L),
+                EloQueue.Entry("m1", "w1", 0, 1000L),
+                EloQueue.Entry("", "w2", 0, 1000L),
+            ),
+        )
+        assertEquals(listOf("m1"), EloQueue.fromJson(json).map { it.matchId })
+    }
+
+    // ---- Async / ghost ----
+
+    @Test fun `cancelled async match is never my turn`() {
+        assertFalse(AsyncRules.isMyTurn(false, "cancelled", expired = false))
+        assertFalse(AsyncRules.isMyTurn(false, "unknown-status", expired = false))
+        assertTrue(AsyncRules.isMyTurn(false, "playing", expired = false))
+    }
+
+    @Test fun `ghost link rejects impossible scores and repeated questions`() {
+        fun link(raw: String): String =
+            Base64.getUrlEncoder().withoutPadding().encodeToString(raw.toByteArray())
+        assertEquals(null, GhostLink.decode(link("v2|m1|أحمد|1,2,3|9999")))
+        assertEquals(null, GhostLink.decode(link("v2|m1|أحمد|1,1,2|20")))
+        assertEquals(null, GhostLink.decode(link("v2|m1|أحمد|1,-2,3|20")))
+        assertEquals(20, GhostLink.decode(link("v2|m1|أحمد|1,2,3|20"))?.ghostScore)
+    }
+
+    // ---- Streak / powers / discover / seen ----
+
+    @Test fun `clock moved back does not re-grant the daily gift`() {
+        val today = LocalDate.of(2026, 12, 14)
+        assertFalse(StreakRules.giftAvailable(today.plusDays(1), today))
+        assertFalse(StreakRules.dailyAvailable(today.plusDays(1), today))
+        assertTrue(StreakRules.giftAvailable(today.minusDays(1), today))
+    }
+
+    @Test fun `power inventory never goes negative`() {
+        val inv = PowerInventory.add(emptyMap(), Power.SKIP, amount = -3)
+        assertEquals(0, PowerInventory.count(inv, Power.SKIP))
+    }
+
+    @Test fun `discover ignores non-positive counts and bad limits`() {
+        assertEquals(
+            listOf("القرآن" to 3),
+            DiscoverRules.topCategories("القرآن=3,الفقه=0,التاريخ=-2", limit = 3),
+        )
+        assertTrue(DiscoverRules.topCategories("القرآن=3", limit = 0).isEmpty())
+        assertEquals("القرآن=3", DiscoverRules.recordPlay("القرآن=3", ""))
+    }
+
+    @Test fun `seen questions decode is distinct and positive`() {
+        assertEquals(listOf(1, 2), SeenQuestionsRules.decode("1,1,-3,2,0"))
+        assertTrue(SeenQuestionsRules.mergeRecent(listOf(1), listOf(2), cap = 0).isEmpty())
+        assertEquals(1, SeenQuestionsRules.newQuestionsCount(listOf(1, 1, 2), listOf(2)))
+    }
+
+    // ---- Campaign / tournament / rooms / week id ----
+
+    @Test fun `campaign level clamps instead of throwing`() {
+        assertEquals(5, CampaignRules.questionCountForLevel(0))
+        assertEquals(10, CampaignRules.questionCountForLevel(51))
+        assertEquals(50, CampaignRules.nextLevel(51))
+        assertEquals(2, CampaignRules.nextLevel(0))
+    }
+
+    @Test fun `finished tournament cannot advance again`() {
+        val lost = TournamentRules.afterRound(TournamentRules.start(), won = false)
+        assertTrue(lost.over)
+        assertEquals(lost, TournamentRules.afterRound(lost, won = true))
+    }
+
+    @Test fun `room codes are ascii and live window boundary matches matchmaking`() {
+        assertFalse(RoomRules.isValidRoomCode("أبج123"))
+        assertTrue(RoomRules.isValidRoomCode("ABC123"))
+        assertFalse(RoomRules.isValidTeacherCode("١٢٣٤٥"))
+        val now = Instant.parse("2026-12-14T10:00:00Z")
+        assertFalse(RoomRules.isLiveRoom(now.minusSeconds(90), now))
+        assertTrue(RoomRules.isLiveRoom(now.minusSeconds(89), now))
+    }
+
+    @Test fun `week id digits do not depend on phone language`() {
+        val previous = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar-EG"))
+            assertEquals("2026-W50", WeeklyLeague.weekIdFor(LocalDate.of(2026, 12, 12)))
+        } finally {
+            java.util.Locale.setDefault(previous)
+        }
     }
 }

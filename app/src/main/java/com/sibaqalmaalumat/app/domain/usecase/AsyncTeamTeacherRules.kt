@@ -23,21 +23,28 @@ object AsyncRules {
 
     /** Highest score wins; a tie goes to the lowest total duration. */
     fun winner(scores: List<PlayerScore>): PlayerScore? =
-        scores.sortedWith(compareByDescending<PlayerScore> { it.score }.thenBy { it.totalDurationMs })
-            .firstOrNull()
+        scores.sortedWith(
+            compareByDescending<PlayerScore> { it.score }
+                .thenBy { it.totalDurationMs.coerceAtLeast(0) },
+        ).firstOrNull()
 
-    /** My turn: I have not submitted, the match is still open, not expired. */
+    /**
+     * My turn: I have not submitted, the match is still open, not expired.
+     * Only waiting/playing are open — a cancelled (or unknown) match must
+     * never raise the «دورك» badge.
+     */
     fun isMyTurn(mySubmitted: Boolean, status: String, expired: Boolean): Boolean =
-        !mySubmitted && status != "finished" && status != "expired" && !expired
+        !mySubmitted && (status == "waiting" || status == "playing") && !expired
 
     /** Cancel: the creator only, and only before any opponent joined. */
-    fun canCancel(isCreator: Boolean, joinedCount: Int): Boolean = isCreator && joinedCount <= 1
+    fun canCancel(isCreator: Boolean, joinedCount: Int): Boolean =
+        isCreator && joinedCount in 0..1
 
     data class Answer(val questionId: Int, val correct: Boolean)
 
     /** Wrong-question rematch keeps only the questions I got wrong (or timed out on). */
     fun wrongQuestionIds(answers: List<Answer>): List<Int> =
-        answers.filter { !it.correct }.map { it.questionId }
+        answers.filter { !it.correct }.map { it.questionId }.distinct()
 }
 
 /**
@@ -91,17 +98,24 @@ object GhostLink {
             val parts = raw.split("|")
             when {
                 parts.size == 5 && parts[0] == "v2" -> {
+                    if (parts[1].isBlank()) return null
                     val qids = parseIds(parts[3]) ?: return null
-                    val score = parts[4].toIntOrNull()?.takeIf { it >= 0 } ?: return null
+                    // A ghost score above twice the maximum (double-power
+                    // cap) is not a recorded round; reject the link
+                    // instead of starting an unwinnable race.
+                    val score = parts[4].toIntOrNull()
+                        ?.takeIf { it in 0..qids.size * 20 } ?: return null
                     Payload(parts[1], parts[2], qids, score)
                 }
                 parts.size in 5..6 && parts[0] == "v1" -> {
                     val qids = parseIds(parts[3]) ?: return null
                     val chosen = parts[4].split(",").filter { it.isNotEmpty() }
                         .map { it.toIntOrNull() }
-                    if (qids.size != chosen.size) return null
+                    if (qids.size != chosen.size || chosen.any { it == null }) return null
                     val correct = if (parts.size == 6) {
-                        parts[5].split(",").filter { it.isNotEmpty() }.map { it == "1" }
+                        val flags = parts[5].split(",").filter { it.isNotEmpty() }
+                        if (flags.any { it != "0" && it != "1" }) return null
+                        flags.map { it == "1" }
                     } else {
                         chosen.map { it != null && it != -1 }
                     }
@@ -123,8 +137,11 @@ object GhostLink {
 
     private fun parseIds(text: String): List<Int>? {
         val ids = text.split(",").filter { it.isNotEmpty() }.map { it.toIntOrNull() }
-        if (ids.isEmpty() || ids.any { it == null }) return null
-        return ids.filterNotNull()
+        // Positive, distinct, and bounded: a crafted link must not repeat
+        // a question, point at a non-existent id, or start a huge race.
+        if (ids.isEmpty() || ids.size > 100 || ids.any { it == null || it <= 0 }) return null
+        val distinct = ids.filterNotNull()
+        return if (distinct.size == distinct.toSet().size) distinct else null
     }
 
     /**
@@ -159,7 +176,7 @@ object TeamRules {
 
     fun allyPointsForAnswer(correct: Boolean): Int = if (correct) 3 else 0
 
-    fun allyPointsForCorrectCount(correctCount: Int): Int = correctCount * 3
+    fun allyPointsForCorrectCount(correctCount: Int): Int = correctCount.coerceAtLeast(0) * 3
 }
 
 /**
@@ -173,7 +190,7 @@ object TeacherRules {
     const val WINDOW_MS = 24L * 60 * 60 * 1000
 
     fun isValidCode(code: String): Boolean =
-        code.length == 5 && code.all { it.isDigit() }
+        code.length == 5 && code.all { it in '0'..'9' }
 
     fun genCode(random: Random = Random.Default): String =
         (10000 + random.nextInt(90000)).toString()

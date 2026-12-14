@@ -13,7 +13,7 @@ object PowerInventory {
     /** Add [amount] of a power, capped at 5. */
     fun add(current: Map<Power, Int>, power: Power, amount: Int = 1): Map<Power, Int> {
         val next = (current[power] ?: 0) + amount
-        return current + (power to next.coerceAtMost(MAX_PER_KIND))
+        return current + (power to next.coerceIn(0, MAX_PER_KIND))
     }
 
     /** Consume one of a power; returns null when none is held. */
@@ -23,7 +23,8 @@ object PowerInventory {
         return current + (power to held - 1)
     }
 
-    fun count(current: Map<Power, Int>, power: Power): Int = current[power] ?: 0
+    fun count(current: Map<Power, Int>, power: Power): Int =
+        (current[power] ?: 0).coerceIn(0, MAX_PER_KIND)
 }
 
 /**
@@ -51,6 +52,8 @@ object WeeklyLeague {
         val fields = java.time.temporal.WeekFields.ISO
         val week = date.get(fields.weekOfWeekBasedYear())
         val year = date.get(fields.weekBasedYear())
-        return "%04d-W%02d".format(year, week)
+        // Locale.ROOT: the week id is a storage key, so its digits must
+        // not change when the phone language changes.
+        return "%04d-W%02d".format(java.util.Locale.ROOT, year, week)
     }
 }

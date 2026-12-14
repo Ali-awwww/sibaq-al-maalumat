@@ -57,7 +57,7 @@ object RoomRules {
 
     /** Is a room still discoverable as live? */
     fun isLiveRoom(createdAt: Instant, now: Instant): Boolean =
-        !createdAt.isAfter(now) && Duration.between(createdAt, now) <= LIVE_ROOM_WINDOW
+        !createdAt.isAfter(now) && Duration.between(createdAt, now) < LIVE_ROOM_WINDOW
 
     /** Is a room expired (older than 10 minutes)? */
     fun isRoomExpired(createdAt: Instant, now: Instant): Boolean =
@@ -73,11 +73,12 @@ object RoomRules {
 
     /** A room code is exactly 6 characters (letters/digits). */
     fun isValidRoomCode(code: String): Boolean =
-        code.length == ROOM_CODE_LENGTH && code.all { it.isLetterOrDigit() }
+        code.length == ROOM_CODE_LENGTH &&
+            code.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' }
 
     /** A teacher code is exactly 5 digits. */
     fun isValidTeacherCode(code: String): Boolean =
-        code.length == TEACHER_CODE_LENGTH && code.all { it.isDigit() }
+        code.length == TEACHER_CODE_LENGTH && code.all { it in '0'..'9' }
 }
 
 /**
@@ -113,8 +114,11 @@ object LiveResultRules {
         spareAvailable: Boolean,
         waitExpired: Boolean,
     ): Decision {
-        if (opponentAnsweredIndex < myAnsweredIndex && !waitExpired) {
-            return Decision.WAIT_FOR_OPPONENT
+        if (opponentAnsweredIndex < myAnsweredIndex) {
+            // Wait expired: finish with the last known score — even when
+            // tied. Going to sudden death while the opponent still owes
+            // a regular answer desyncs both clients.
+            return if (waitExpired) Decision.FINISH else Decision.WAIT_FOR_OPPONENT
         }
         if (playerScore == opponentScore &&
             tiebreakRound < RoomRules.MAX_TIEBREAK_ROUNDS && spareAvailable

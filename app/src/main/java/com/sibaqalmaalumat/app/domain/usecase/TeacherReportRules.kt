@@ -15,7 +15,8 @@ object TeacherReportRules {
         val correct: Int,
         val answered: Int,
     ) {
-        val percent: Int get() = if (answered == 0) 0 else correct * 100 / answered
+        val percent: Int get() =
+            if (answered <= 0) 0 else (correct.coerceIn(0, answered) * 100 / answered)
     }
 
     data class QuestionRate(
@@ -23,7 +24,8 @@ object TeacherReportRules {
         val correct: Int,
         val answered: Int,
     ) {
-        val percent: Int get() = if (answered == 0) 0 else correct * 100 / answered
+        val percent: Int get() =
+            if (answered <= 0) 0 else (correct.coerceIn(0, answered) * 100 / answered)
     }
 
     data class Report(
@@ -39,7 +41,10 @@ object TeacherReportRules {
      * report cannot be inflated by repeated taps.
      */
     fun build(answers: List<Answer>): Report {
-        val deduped = answers.distinctBy { it.name to it.questionId }
+        val deduped = answers
+            .map { it.copy(name = it.name.trim()) }
+            .filter { it.name.isNotEmpty() }
+            .distinctBy { it.name to it.questionId }
         val students = deduped.groupBy { it.name }
             .map { (name, list) ->
                 StudentScore(name, list.count { it.correct }, list.size)

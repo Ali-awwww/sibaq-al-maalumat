@@ -8,7 +8,7 @@ package com.sibaqalmaalumat.app.domain.usecase
 object UpdateCheck {
 
     /** Current Android version (matches versionName in build.gradle.kts). */
-    const val CURRENT_VERSION = "1.0.5"
+    const val CURRENT_VERSION = "1.0.7"
 
     /** The showcase repo id for this app (repo-web/update-check.js). */
     const val REPO = "sibaq-al-maalumat"
@@ -37,7 +37,9 @@ object UpdateCheck {
         // control chars, or dot segments that could wander out of the
         // release-download path.
         if (rest.isEmpty() || !rest.endsWith(".apk", ignoreCase = true)) return false
-        if (rest.any { it.isWhitespace() || it.isISOControl() || it == '\\' || it == '?' || it == '#' }) {
+        // '%' too: an encoded slash/dot-segment (%2f, %2e%2e) must not
+        // wander out of the release-download path after decoding.
+        if (rest.any { it.isWhitespace() || it.isISOControl() || it == '\\' || it == '?' || it == '#' || it == '%' }) {
             return false
         }
         val segments = rest.split('/')
@@ -50,7 +52,8 @@ object UpdateCheck {
     fun compareVersions(a: String, b: String): Int {
         fun parts(v: String): List<Int> =
             v.trim().removePrefix("v").removePrefix("V").split(".")
-                .map { it.toIntOrNull() ?: 0 }
+                // Leading digits per part: "1.0.7-beta" is 1.0.7, not 1.0.0.
+                .map { part -> part.takeWhile { it.isDigit() }.toIntOrNull() ?: 0 }
         val pa = parts(a)
         val pb = parts(b)
         val len = maxOf(pa.size, pb.size)
@@ -87,18 +90,23 @@ object DiscoverRules {
             if (eq <= 0) return@mapNotNull null
             val name = part.substring(0, eq)
             val count = part.substring(eq + 1).toIntOrNull() ?: return@mapNotNull null
+            if (count <= 0) return@mapNotNull null
             name to count
         }.toMap()
     }
 
     /** Most-played categories first (ties keep insertion order). */
     fun topCategories(stored: String?, limit: Int): List<Pair<String, Int>> =
-        decodeCounts(stored).entries
+        if (limit <= 0) emptyList() else decodeCounts(stored).entries
             .sortedByDescending { it.value }
             .take(limit)
             .map { it.key to it.value }
 
     fun recordPlay(stored: String?, category: String): String {
+        // A blank or separator-bearing category would corrupt the format.
+        if (category.isBlank() || category.any { it == ',' || it == '=' }) {
+            return encodeCounts(decodeCounts(stored))
+        }
         val counts = decodeCounts(stored).toMutableMap()
         counts[category] = (counts[category] ?: 0) + 1
         return encodeCounts(counts)

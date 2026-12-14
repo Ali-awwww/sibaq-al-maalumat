@@ -15,17 +15,18 @@ object StreakRules {
         if (lastOpened == null) return 1
         val gap = ChronoUnit.DAYS.between(lastOpened, today)
         return when {
-            gap <= 0 -> currentStreak // same day (or clock moved back): unchanged
-            gap == 1L -> currentStreak + 1
+            gap < 0 -> currentStreak.coerceAtLeast(0) // clock moved back: unchanged
+            gap == 0L -> currentStreak.coerceAtLeast(1) // same day: at least day 1
+            gap == 1L -> currentStreak.coerceAtLeast(0) + 1
             else -> 1 // a day was missed: reset, today counts as day 1
         }
     }
 
     /** True when the daily entry gift has not been claimed yet today. */
     fun giftAvailable(lastGiftDate: LocalDate?, today: LocalDate): Boolean =
-        lastGiftDate != today
+        lastGiftDate == null || lastGiftDate < today
 
     /** True when the daily challenge can still be played today. */
     fun dailyAvailable(lastDailyDate: LocalDate?, today: LocalDate): Boolean =
-        lastDailyDate != today
+        lastDailyDate == null || lastDailyDate < today
 }

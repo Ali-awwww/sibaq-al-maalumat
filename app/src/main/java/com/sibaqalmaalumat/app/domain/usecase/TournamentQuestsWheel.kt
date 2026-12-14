@@ -19,6 +19,7 @@ object TournamentRules {
 
     /** State after a round: advance, or end (champion only after round 3). */
     fun afterRound(state: TournamentState, won: Boolean): TournamentState {
+        if (state.over) return state
         if (!won) return state.copy(over = true, champion = false)
         if (state.round >= ROUND_COUNT) return state.copy(over = true, champion = true)
         val nextRound = state.round + 1
