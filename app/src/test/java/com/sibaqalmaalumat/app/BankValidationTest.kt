@@ -13,9 +13,12 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * Bank validation (slice 0 acceptance): the bundled Room seed must hold
- * 1,030 regular questions + 20 hifz questions, with no duplicate ids,
- * every question sourced, and valid correct indices / orders.
+ * Bank validation: the bundled Room seed must hold 1,030 regular + 20 hifz
+ * questions (the local bank is the sole source of truth; the live Supabase
+ * mirror held 1,110 rows / 1,097 unique texts on 2026-12-14 and is never
+ * merged over the local bank), with no duplicate ids, every question
+ * sourced, and valid correct indices / orders. Update the count when the
+ * bank grows (tools/bank_add.py, see BANK.md).
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -126,6 +129,85 @@ class BankValidationTest {
         assertEquals(5, counts["order-ayat"])
         assertEquals(5, counts["mutashabihat"])
         assertEquals(5, counts["identify-surah"])
+    }
+
+    @Test
+    fun `order questions have no correct index`() {
+        // The bank historically stored a dummy "correct": 0 on ORDER
+        // questions; the domain contract is correctIndex == null (graded
+        // by correctOrder only). BotEngine.wrongOptionIndex relies on it.
+        val all = BankLoader.parseAsset(context.assets.open("questions.json").bufferedReader().readText()) +
+            BankLoader.parseAsset(context.assets.open("hifz_questions.json").bufferedReader().readText())
+        val orders = all.filter { it.type == "ORDER" }
+        assertTrue(orders.isNotEmpty())
+        assertTrue("order entities with a correct index: ${orders.filter { it.correctIndex != null }.map { it.id }}",
+            orders.all { it.correctIndex == null })
+        assertTrue(orders.map { BankLoader.toDomain(it) }.all { it.correctIndex == null })
+    }
+
+    @Test
+    fun `legacy order row with dummy correct index maps to null`() {
+        val legacy = BankLoader.parseAsset(
+            """[{"id":61,"category":"السيرة","difficulty":"سهل","type":"order",
+               "question":"رتّب","options":["أ","ب","ج"],"correct":0,
+               "correctOrder":[0,1,2],"source":"سيرة ابن هشام","explanation":"شرح"}]""",
+        ).single().copy(correctIndex = 0) // as seeded by pre-v2 builds
+        assertEquals(null, BankLoader.toDomain(legacy).correctIndex)
+    }
+
+    @Test
+    fun `parse rejects malformed questions instead of defaulting`() {
+        val base = """{"id":1,"category":"القرآن","difficulty":"سهل","type":"mcq",
+            "question":"س؟","options":["أ","ب","ج","د"],"correct":0,
+            "source":"سورة الفاتحة، الآية 1","explanation":"شرح"}"""
+        fun rejects(json: String, why: String) {
+            try {
+                BankLoader.parseAsset(json)
+                throw AssertionError("expected rejection: $why")
+            } catch (expected: IllegalArgumentException) {
+                // expected
+            }
+        }
+        rejects("[$base,$base]", "duplicate id")
+        rejects("[${base.replace("\"source\":\"سورة الفاتحة، الآية 1\",", "")}]", "missing source")
+        rejects("[${base.replace("\"correct\":0", "\"correct\":4")}]", "correct out of range")
+        rejects("[${base.replace("\"د\"", "\"أ\"")}]", "duplicate option texts")
+        rejects("[${base.replace("سهل", "صعب جداً")}]", "unknown difficulty")
+        rejects("[${base.replace("mcq", "essay")}]", "unknown type")
+        rejects(
+            """[{"id":2,"category":"السيرة","difficulty":"سهل","type":"order",
+               "question":"رتّب","options":["أ","ب","ج"],"correctOrder":[0,1,1],
+               "source":"سيرة ابن هشام","explanation":"شرح"}]""",
+            "correctOrder not a permutation",
+        )
+    }
+
+    @Test
+    fun `seedOrUpdate replaces stale rows atomically`() = kotlinx.coroutines.runBlocking {
+        val db = com.sibaqalmaalumat.app.data.local.SibaqDatabase.inMemory(context)
+        try {
+            val (regular, hifz) = BankLoader.seedOrUpdate(context, db)
+            assertEquals(1030, regular)
+            assertEquals(20, hifz)
+            assertEquals(1050, db.questionDao().count())
+            // Simulate a stale/foreign row from an older bank, then re-seed:
+            // the row must disappear and the count must stay exact.
+            db.questionDao().insertAll(
+                listOf(
+                    BankLoader.parseAsset(
+                        """[{"id":999999,"category":"القرآن","difficulty":"سهل","type":"mcq",
+                           "question":"قديم؟","options":["أ","ب","ج","د"],"correct":0,
+                           "source":"سورة الفاتحة، الآية 1","explanation":"شرح"}]""",
+                    ).single(),
+                ),
+            )
+            assertEquals(1051, db.questionDao().count())
+            BankLoader.seedOrUpdate(context, db)
+            assertEquals(1050, db.questionDao().count())
+            assertEquals(null, db.questionDao().byId(999999))
+        } finally {
+            db.close()
+        }
     }
 
     private fun optionCount(optionsJson: String): Int {

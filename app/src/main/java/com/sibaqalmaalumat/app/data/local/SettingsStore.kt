@@ -246,6 +246,10 @@ class SettingsStore(
     suspend fun setBankSeeded(value: Boolean) { context.dataStore.edit { it[BANK_SEEDED] = value } }
     suspend fun setBankVersion(value: Int) { context.dataStore.edit { it[BANK_VERSION] = value } }
 
+    /** Bundled-bank version last seeded into Room (0 = never / pre-versioning). */
+    suspend fun getBankVersion(): Int = context.dataStore.data.first()[BANK_VERSION] ?: 0
+    suspend fun setBankVersion(value: Int) { context.dataStore.edit { it[BANK_VERSION] = value } }
+
     /** Generic key access for per-item keys (async series/reminders, SPEC §5.1). */
     suspend fun getString(key: String): String? =
         context.dataStore.data.first()[stringPreferencesKey(key)]

@@ -67,15 +67,18 @@ class AppContainer(private val context: Context) {
     fun initialize(onReady: () -> Unit = {}) {
         scope.launch {
             try {
-                // Bank versioning (PUBLISHING.md): a newer bundled bank
-                // replaces the Room bank on first launch after an app
-                // update; legacy installs (no bank_version) resync once.
-                if (settings.getBankVersion() < BankLoader.BANK_VERSION) {
-                    BankLoader.syncBank(context, db)
+                // Seed on first launch and re-seed whenever the bundled
+                // bank version grows, so added/corrected questions reach
+                // existing installs (the old boolean flag froze the bank
+                // at whatever version was installed first). Also re-seed
+                // if the table is empty despite the stored version (e.g.
+                // database cleared but preferences kept).
+                if (settings.getBankVersion() < BankLoader.BANK_VERSION ||
+                    questions.count() == 0
+                ) {
+                    BankLoader.seedOrUpdate(context, db)
+                    questions.invalidateCache()
                     settings.setBankVersion(BankLoader.BANK_VERSION)
-                    settings.setBankSeeded(true)
-                } else if (!settings.isBankSeeded()) {
-                    BankLoader.seedIfEmpty(context, db)
                     settings.setBankSeeded(true)
                 }
                 // Keep the synchronous language mirror in sync.

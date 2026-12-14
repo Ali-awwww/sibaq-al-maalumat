@@ -8,6 +8,7 @@ import com.sibaqalmaalumat.app.domain.model.Achievement
 import com.sibaqalmaalumat.app.domain.model.Profile
 import com.sibaqalmaalumat.app.domain.model.Question
 import com.sibaqalmaalumat.app.domain.model.RaceHistoryEntry
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 
 /**
@@ -16,17 +17,48 @@ import org.json.JSONArray
  */
 class QuestionRepository(private val db: SibaqDatabase) {
 
-    suspend fun regularBank(): List<Question> =
-        db.questionDao().allRegular().map { BankLoader.toDomain(it) }
+    // The bank is immutable between re-seeds, so load it once per process
+    // instead of re-reading + JSON-parsing 1,100+ rows on every race start
+    // (regularBank() has 10+ call sites). An empty result is never cached:
+    // a race started before first-launch seeding finishes must not pin an
+    // empty bank for the whole process.
+    @Volatile
+    private var cachedRegular: List<Question>? = null
 
-    suspend fun hifzBank(): List<Question> =
-        db.questionDao().allHifz().map { BankLoader.toDomain(it) }
+    @Volatile
+    private var cachedHifz: List<Question>? = null
+
+    private val cacheLock = kotlinx.coroutines.sync.Mutex()
+
+    /** Drop the cached bank after a re-seed (bank version grew). */
+    fun invalidateCache() {
+        cachedRegular = null
+        cachedHifz = null
+    }
+
+    suspend fun regularBank(): List<Question> {
+        cachedRegular?.let { return it }
+        return cacheLock.withLock {
+            cachedRegular ?: db.questionDao().allRegular()
+                .map { BankLoader.toDomain(it) }
+                .also { if (it.isNotEmpty()) cachedRegular = it }
+        }
+    }
+
+    suspend fun hifzBank(): List<Question> {
+        cachedHifz?.let { return it }
+        return cacheLock.withLock {
+            cachedHifz ?: db.questionDao().allHifz()
+                .map { BankLoader.toDomain(it) }
+                .also { if (it.isNotEmpty()) cachedHifz = it }
+        }
+    }
 
     suspend fun hifzByType(hifzType: String): List<Question> =
-        db.questionDao().byHifzType(hifzType).map { BankLoader.toDomain(it) }
+        hifzBank().filter { it.hifzType?.id == hifzType }
 
     suspend fun byCategory(category: String): List<Question> =
-        db.questionDao().byCategory(category).map { BankLoader.toDomain(it) }
+        regularBank().filter { it.category == category }
 
     suspend fun count(): Int = db.questionDao().count()
 }
