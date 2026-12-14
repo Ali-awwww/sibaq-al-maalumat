@@ -164,7 +164,7 @@ class Round1DomainAuditTest {
         assertEquals(3, Scoring.campaignStars(correct = 99, total = 10, passThreshold = 0.8))
         assertFalse(Scoring.campaignPassed(correct = 10, total = 10, passThreshold = Double.NaN))
         assertEquals(0, Scoring.campaignStars(correct = 10, total = 10, passThreshold = 1.5))
-        assertEquals(1216, Scoring.eloAfterMatch(1200, 1200, Double.NaN))
+        assertEquals(1200, Scoring.eloAfterMatch(1200, 1200, Double.NaN)) // NaN counts as a draw
         assertEquals(1216, Scoring.eloAfterMatch(1200, 1200, 5.0))
     }
 
