@@ -1,10 +1,9 @@
-# إصدار v1.5.23: بناء APK أندرويد موقّع + حزمة الويب، ونشرهما في Release.
-# يُشغَّل يدوياً؛ يبني الويب (dist) ثم يزامن Capacitor ويبني APK الإصدار
-# موقّعاً بالـ keystore الجديد (من الأسرار)، ويتحقق من سلامة keystore
-# (SHA-256 للملف) ومن بصمة شهادة APK قبل النشر.
-# ملاحظة: لا نستخدم android-actions/setup-android لأنه يحاول تثبيت حزمة
-# «tools» القديمة المحذوفة من مستودع SDK فيفشل؛ نستخدم SDK المثبّت مسبقاً.
-# ملاحظة: مشروع أندرويد (Capacitor) يتطلب JDK 21 (source release 21).
+# نشر التطبيق الأصيل (Kotlin/Compose في app/) — يُشغَّل يدوياً فقط.
+# يقرأ versionName من app/build.gradle.kts، يشغّل اختبارات الوحدة،
+# يبني APK موقّعاً بالمفتاح الجديد (v2)، يتحقق من بصمة الشهادة،
+# ثم ينشئ GitHub Release. التفاصيل والأسرار المطلوبة في PUBLISHING.md.
+# تحذير: لا تعيد استعمال أسرار المفتاح القديم المحروق
+# (ANDROID_KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD).
 name: Release
 on:
   workflow_dispatch:
@@ -15,81 +14,65 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: '24'
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '17'
       - name: تجهيز مكونات Android SDK
         run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           if [ ! -x "$SDKMANAGER" ]; then SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -maxdepth 2 -name sdkmanager -type f | head -n 1); fi
-          echo "Using sdkmanager: $SDKMANAGER"
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
-      - name: بناء الويب ومزامنة Capacitor
+          "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+      - name: قراءة رقم الإصدار من ملف البناء
+        id: version
         run: |
-          npm install
-          npm run lint
-          npm run build
-          npx cap sync android
-      - name: استعادة keystore الإصدار والتحقق من سلامته
+          VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          CODE=$(grep -oP 'versionCode = \K[0-9]+' app/build.gradle.kts)
+          echo "versionName=$VERSION versionCode=$CODE"
+          echo "name=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+      - name: اختبارات الوحدة (فشلها يوقف النشر)
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:testDebugUnitTest --stacktrace
+      - name: استعادة مفتاح التوقيع الجديد
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SIBAQ_KEYSTORE_BASE64_V2: ${{ secrets.SIBAQ_KEYSTORE_BASE64_V2 }}
         run: |
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/sibaq-release.keystore
-          ACTUAL=$(sha256sum android/app/sibaq-release.keystore | cut -d' ' -f1)
-          EXPECTED=33ebe65c72e892f95e5a8fbaffa5dc776befb3664a0342a8b7dc3052960d9b96
-          echo "Keystore SHA-256: $ACTUAL"
-          if [ "$ACTUAL" != "$EXPECTED" ]; then echo "KEYSTORE MISMATCH — the stored base64 does not match the generated keystore"; exit 1; fi
-          echo "Keystore verified: SHA-256 matches the generated keystore"
+          if [ -z "$SIBAQ_KEYSTORE_BASE64_V2" ]; then
+            echo "السر SIBAQ_KEYSTORE_BASE64_V2 غير مضبوط — انظر PUBLISHING.md"
+            exit 1
+          fi
+          echo "$SIBAQ_KEYSTORE_BASE64_V2" | base64 -d > "$RUNNER_TEMP/sibaq-release-v2.jks"
       - name: بناء APK الإصدار الموقّع
         env:
-          KEYSTORE_FILE: ${{ github.workspace }}/android/app/sibaq-release.keystore
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_PATH: ${{ runner.temp }}/sibaq-release-v2.jks
+          STORE_PASSWORD: ${{ secrets.SIBAQ_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SIBAQ_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.SIBAQ_KEY_PASSWORD }}
         run: |
-          cd android
-          chmod +x ./gradlew
-          ./gradlew assembleRelease --stacktrace
+          ./gradlew :app:assembleRelease --stacktrace
           ls -lh app/build/outputs/apk/release/
-      - name: التحقق من توقيع APK وبصمة الشهادة
+      - name: التحقق من بصمة شهادة APK
         run: |
-          APK=android/app/build/outputs/apk/release/app-release.apk
-          echo "===== APK SHA-256 ====="
+          APK=app/build/outputs/apk/release/app-release.apk
           sha256sum "$APK"
-          echo "===== APK cert (keytool -printcert) ====="
-          keytool -printcert -jarfile "$APK"
-          CERT_SHA=$(keytool -printcert -jarfile "$APK" | grep -i "SHA256" | head -n 1 | tr -d ' \t' | cut -d: -f2- | tr 'a-f' 'A-F')
-          EXPECTED_CERT="FC:BA:6D:1F:EC:23:A9:D8:53:BE:64:81:4D:3D:C1:FB:9E:3A:E7:4D:92:38:2F:2B:97:0D:0F:61:C8:04:61:E0"
-          echo "APK cert SHA-256: $CERT_SHA"
-          echo "Expected SHA-256:  $EXPECTED_CERT"
-          if [ "$CERT_SHA" != "$EXPECTED_CERT" ]; then echo "CERT FINGERPRINT MISMATCH — APK is not signed with the new keystore"; exit 1; fi
-          echo "APK signature verified: cert SHA-256 matches the new keystore"
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner -type f | head -n 1)
-          if [ -n "$APKSIGNER" ]; then "$APKSIGNER" verify --print-certs "$APK"; else echo "apksigner not found under build-tools (keytool check above is authoritative)"; fi
-      - name: حزم نسخة الويب وتجهيز المرفقات
-        run: |
-          cd dist
-          zip -r ../sibaq-al-maalumat-web-v1.5.23.zip .
-          cd ..
-          cp android/app/build/outputs/apk/release/app-release.apk sibaq-al-maalumat-v1.5.23.apk
-          ls -lh sibaq-al-maalumat-v1.5.23.apk sibaq-al-maalumat-web-v1.5.23.zip
-      - name: نشر Release v1.5.23
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner -type f | sort | tail -n 1)
+          "$APKSIGNER" verify --print-certs "$APK" | tee certs.txt
+          EXPECTED=1b9c2c44bf35547b0acc0195381827dc99bf55e0b10a7ae97186f37ba1d48f95
+          if ! grep -qi "$EXPECTED" certs.txt; then
+            echo "بصمة الشهادة لا تطابق مفتاح v2 — أوقف النشر"
+            exit 1
+          fi
+          echo "بصمة الشهادة مطابقة لمفتاح v2"
+      - name: نشر Release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.name }}
         run: |
-          cat > release-notes.txt <<'EOF'
-          ما الجديد
-          - حزمة رمضان: 30 سؤالاً موثقاً عن الصيام والقرآن والحديث والسيرة في رمضان.
-          - شارات حالة أوضاع اللعب أصبحت بمعنى واحد واضح: «جاهز» للأوضاع التي تعمل دون إنترنت، و«يحتاج إنترنت» لأوضاع الأونلاين.
-          - تقدّم الحملة والحفظ والفريق يظهر الآن داخل وصف البطاقة بدل الشارة.
-          EOF
-          gh release create v1.5.23 \
-            --title "سباق المعلومات v1.5.23" \
-            --notes-file release-notes.txt \
-            sibaq-al-maalumat-v1.5.23.apk sibaq-al-maalumat-web-v1.5.23.zip
+          cp app/build/outputs/apk/release/app-release.apk "sibaq-al-maalumat-v${VERSION}.apk"
+          gh release create "v${VERSION}" \
+            --title "سباق المعلومات v${VERSION}" \
+            --notes-file RELEASE_NOTES.md \
+            "sibaq-al-maalumat-v${VERSION}.apk"

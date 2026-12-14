@@ -15,6 +15,18 @@ import org.json.JSONObject
  */
 object BankLoader {
 
+    /**
+     * Bundled-bank version (PUBLISHING.md § تحديث بنك الأسئلة).
+     * The bank grows continuously; installed apps only receive a new
+     * bundled bank when this number rises. On any bank edit: bump
+     * BANK_VERSION by 1 and update the two hashes below —
+     * BankVersionTest fails (printing the correct hashes) if the JSON
+     * changed without them.
+     */
+    const val BANK_VERSION = 1
+    const val QUESTIONS_SHA256_16 = "cb1f29cb8e7153ce"
+    const val HIFZ_SHA256_16 = "4110155d9ddfe2ee"
+
     /** Parse one asset file into entities. */
     fun parseAsset(json: String): List<QuestionEntity> {
         val array = JSONArray(json)
@@ -128,6 +140,18 @@ object BankLoader {
         val regular = parseAsset(context.assets.open("questions.json").bufferedReader().readText())
         val hifz = parseAsset(context.assets.open("hifz_questions.json").bufferedReader().readText())
         dao.insertAll(regular + hifz)
+        return regular.size to hifz.size
+    }
+
+    /**
+     * Replace the whole Room bank with the bundled assets (bank update
+     * after an app update). Progress tables are untouched. Returns
+     * counts (regular, hifz).
+     */
+    suspend fun syncBank(context: Context, db: SibaqDatabase): Pair<Int, Int> {
+        val regular = parseAsset(context.assets.open("questions.json").bufferedReader().readText())
+        val hifz = parseAsset(context.assets.open("hifz_questions.json").bufferedReader().readText())
+        db.questionDao().replaceAll(regular + hifz)
         return regular.size to hifz.size
     }
 }
