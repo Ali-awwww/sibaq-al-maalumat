@@ -127,3 +127,14 @@ internal fun JSONObject.toTeacherSession(): TeacherSession = TeacherSession(
     createdAt = optString("created_at", ""),
     expiresAt = optString("expires_at", ""),
 )
+
+/**
+ * Parse a server timestamp, or null when missing/malformed. Repositories
+ * must never Instant.parse() a server string directly: an empty or
+ * drifted `created_at` used to crash matchmaking/join instead of
+ * degrading to an honest failure.
+ */
+fun parseServerInstant(value: String?): java.time.Instant? =
+    value?.takeIf { it.isNotBlank() }?.let {
+        try { java.time.Instant.parse(it) } catch (_: Exception) { null }
+    }

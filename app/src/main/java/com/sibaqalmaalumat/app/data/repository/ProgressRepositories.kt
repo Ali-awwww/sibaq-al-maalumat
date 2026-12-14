@@ -39,11 +39,23 @@ class DailyRepository(
     private val remote: RemoteDailyStore = NoRemoteDailyStore,
 ) {
 
-    /** Can the player still play the daily challenge today? */
+    /**
+     * Can the player still play the daily challenge today?
+     * The server check is time-boxed: offline play (Ali: robot/offline
+     * first-class) must never stall the home screen or the daily race
+     * behind a 30 s socket timeout — unknown means the local key decides.
+     */
     suspend fun canPlayToday(date: String): Boolean {
         val local = db.dailyDao().byDate(date)
         if (local?.completed == true) return false
-        return when (remote.hasCompletedToday(date)) {
+        val remoteDone = try {
+            kotlinx.coroutines.withTimeoutOrNull(REMOTE_TIMEOUT_MS) {
+                remote.hasCompletedToday(date)
+            }
+        } catch (_: Exception) {
+            null
+        }
+        return when (remoteDone) {
             true -> {
                 markLocalCompleted(date)
                 false
@@ -59,8 +71,20 @@ class DailyRepository(
     suspend fun completeIfFirst(date: String, score: Int = 0, correct: Int = 0, durationSeconds: Long = 0): Boolean {
         if (!canPlayToday(date)) return false
         markLocalCompleted(date)
-        remote.recordCompletion(date, score, correct, durationSeconds) // best effort; local key is the fallback
+        // Best effort, time-boxed; the local key is the fallback and the
+        // guest's progress is already saved before any network is touched.
+        try {
+            kotlinx.coroutines.withTimeoutOrNull(REMOTE_TIMEOUT_MS) {
+                remote.recordCompletion(date, score, correct, durationSeconds)
+            }
+        } catch (_: Exception) {
+            // Kept local-only; a later online launch cannot replay today.
+        }
         return true
+    }
+
+    private companion object {
+        const val REMOTE_TIMEOUT_MS = 2_500L
     }
 
     private suspend fun markLocalCompleted(date: String) {

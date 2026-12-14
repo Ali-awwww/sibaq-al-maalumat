@@ -8,6 +8,7 @@ import com.sibaqalmaalumat.app.data.remote.ResultRow
 import com.sibaqalmaalumat.app.data.remote.Room
 import com.sibaqalmaalumat.app.data.remote.SupabaseAuth
 import com.sibaqalmaalumat.app.data.remote.SupabaseClient
+import com.sibaqalmaalumat.app.data.remote.parseServerInstant
 import com.sibaqalmaalumat.app.domain.model.Question
 import com.sibaqalmaalumat.app.domain.selection.QuestionSelection
 import com.sibaqalmaalumat.app.domain.usecase.AsyncRules
@@ -56,7 +57,14 @@ class AsyncRepository(
             questionIds = questionIds,
             expiresAt = expiresAt,
         )
-        cacheRoom(room, match?.id, myScore = 0, mySubmitted = false)
+        // No match row = nothing to submit against later. Fail honestly
+        // now instead of letting the player finish a turn whose result
+        // can never be recorded.
+        if (match == null) {
+            client.closeRoom(room.id)
+            return null
+        }
+        cacheRoom(room, match.id, myScore = 0, mySubmitted = false)
         return room to match
     }
 
@@ -65,7 +73,8 @@ class AsyncRepository(
         val myId = auth.ensureAnonymous() ?: return null
         val room = client.getRoomByCode(code) ?: return null
         if (room.mode != "async" || room.status != "waiting") return null
-        if (AsyncRules.isExpired(Instant.parse(room.createdAt).toEpochMilli(), System.currentTimeMillis())) return null
+        val createdAtMs = parseServerInstant(room.createdAt)?.toEpochMilli() ?: return null
+        if (AsyncRules.isExpired(createdAtMs, System.currentTimeMillis())) return null
         val existing = client.listMatchesForRoom(room.id)
         if (existing.size >= room.maxPlayers) return null
         val mine = existing.firstOrNull { it.player1Id == myId }
@@ -78,8 +87,8 @@ class AsyncRepository(
             matchType = "async",
             questionIds = existing.firstOrNull()?.questionIds ?: emptyList(),
             expiresAt = expiresAt,
-        )
-        cacheRoom(room, match?.id, myScore = 0, mySubmitted = false)
+        ) ?: return null // no match row: a played turn could never be submitted
+        cacheRoom(room, match.id, myScore = 0, mySubmitted = false)
         return room to match
     }
 
@@ -136,9 +145,15 @@ class AsyncRepository(
         val now = System.currentTimeMillis()
         return client.listMyMatches(myId, "async").filter { m ->
             val submitted = m.status == "finished"
-            val expired = m.expiresAt?.let {
-                runCatching { AsyncRules.isExpired(Instant.parse(m.createdAt).toEpochMilli(), now) }.getOrDefault(false)
-            } ?: false
+            // Prefer the row's own expires_at; fall back to created+48h.
+            val expiresMs = parseServerInstant(m.expiresAt)?.toEpochMilli()
+            val expired = if (expiresMs != null) {
+                now > expiresMs
+            } else {
+                parseServerInstant(m.createdAt)?.let {
+                    AsyncRules.isExpired(it.toEpochMilli(), now)
+                } ?: false
+            }
             AsyncRules.isMyTurn(submitted, m.status, expired)
         }
     }
@@ -189,7 +204,10 @@ class AsyncRepository(
         val match = client.createMatch(
             roomId = room.id, player1Id = myId, player2Id = opponentMatch.player1Id,
             matchType = "async", questionIds = wrongQuestionIds, expiresAt = expiresAt,
-        )
+        ) ?: run {
+            client.closeRoom(room.id)
+            return null
+        }
         return room to match
     }
 

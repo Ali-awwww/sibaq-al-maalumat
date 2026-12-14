@@ -1,15 +1,26 @@
 package com.sibaqalmaalumat.app.data.local
 
 import android.content.Context
+import org.json.JSONObject
 
 /**
- * First-run migration from the web app's `ilmrace-*` keys (SPEC §5.1).
+ * First-run migration from the web app's legacy keys (SPEC §5.1).
  *
  * The web app ran in a Capacitor WebView, so its localStorage does not
  * transfer automatically to the native app. This reads what is reachable:
  * the legacy SharedPreferences file the Capacitor WebView used, when it
  * exists on the device (same app id family). When nothing is reachable the
  * player starts a fresh profile and the migration is recorded as skipped.
+ *
+ * Two shapes are understood, because the old reader understood neither
+ * of the real ones and migration therefore never fired:
+ * 1. The web profile blob: `sibaq-profile-v1` (older: `ilmrace-profile-v1`)
+ *    holding the JSON profile the web app actually wrote
+ *    (xp/games/wins/bestStreak/name), plus `sibaq-campaign-v1` /
+ *    `ilmrace-campaign-v1` for the unlocked level.
+ * 2. Flat `ilmrace-*` keys whose values may be Numbers OR numeric
+ *    Strings (SharedPreferences/localStorage bridges store strings;
+ *    casting only to Number silently read every value as 0).
  */
 object LegacyMigration {
 
@@ -25,37 +36,85 @@ object LegacyMigration {
 
     private const val LEGACY_PREFS = "CapacitorStorage"
 
+    /** Keys this migration owns; [clearLegacy] removes only these. */
+    private val OWNED_KEYS = listOf(
+        "sibaq-profile-v1", "ilmrace-profile-v1",
+        "sibaq-campaign-v1", "ilmrace-campaign-v1",
+        "ilmrace-xp", "ilmrace-games", "ilmrace-wins",
+        "ilmrace-best-streak", "ilmrace-unlocked-level", "ilmrace-name",
+    )
+
     /** Read legacy keys if the old prefs file exists; returns a fresh profile otherwise. */
     fun readLegacy(context: Context): Result {
         return try {
             val prefs = context.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
-            val all = prefs.all
-            if (all.isEmpty()) return Result(migrated = false)
-            val xp = (all["ilmrace-xp"] as? Number)?.toInt() ?: 0
-            val games = (all["ilmrace-games"] as? Number)?.toInt() ?: 0
-            val wins = (all["ilmrace-wins"] as? Number)?.toInt() ?: 0
-            val bestStreak = (all["ilmrace-best-streak"] as? Number)?.toInt() ?: 0
-            val unlockedLevel = (all["ilmrace-unlocked-level"] as? Number)?.toInt() ?: 1
-            val name = all["ilmrace-name"] as? String
-            if (xp == 0 && games == 0 && name == null) return Result(migrated = false)
-            Result(
-                migrated = true,
-                xp = xp,
-                games = games,
-                wins = wins,
-                bestStreak = bestStreak,
-                unlockedLevel = unlockedLevel.coerceIn(1, 50),
-                name = name,
-            )
+            parseLegacy(prefs.all)
         } catch (_: Exception) {
             Result(migrated = false)
         }
     }
 
-    /** Delete the legacy keys after a successful migration. */
+    /** Pure parse of the legacy map (unit-testable without Android prefs). */
+    fun parseLegacy(all: Map<String, *>): Result {
+        if (all.isEmpty()) return Result(migrated = false)
+
+        // Shape 1: the web profile JSON blob (what app.js actually wrote).
+        val profileJson = (all["sibaq-profile-v1"] as? String)
+            ?: (all["ilmrace-profile-v1"] as? String)
+        val profile = profileJson?.let {
+            try { JSONObject(it) } catch (_: Exception) { null }
+        }
+        val campaignJson = (all["sibaq-campaign-v1"] as? String)
+            ?: (all["ilmrace-campaign-v1"] as? String)
+        val campaignLevel = campaignJson?.let {
+            try { JSONObject(it).optInt("unlockedLevel", 1) } catch (_: Exception) { null }
+        }
+
+        // Shape 2: flat keys, Number or numeric String.
+        fun intOf(key: String, jsonKey: String): Int {
+            val flat = when (val v = all[key]) {
+                is Number -> v.toInt()
+                is String -> v.trim().toIntOrNull() ?: v.trim().toDoubleOrNull()?.toInt()
+                else -> null
+            }
+            val fromJson = profile?.let { if (it.has(jsonKey)) it.optInt(jsonKey, 0) else null }
+            return maxOf(flat ?: 0, fromJson ?: 0).coerceAtLeast(0)
+        }
+
+        val xp = intOf("ilmrace-xp", "xp")
+        val games = intOf("ilmrace-games", "games")
+        val rawWins = intOf("ilmrace-wins", "wins")
+        val wins = if (games > 0) rawWins.coerceAtMost(games) else rawWins
+        val bestStreak = intOf("ilmrace-best-streak", "bestStreak")
+        val unlockedLevel = maxOf(
+            intOf("ilmrace-unlocked-level", "unlockedLevel"),
+            campaignLevel ?: 1,
+        ).coerceIn(1, 50)
+        val name = ((all["ilmrace-name"] as? String) ?: profile?.optString("name"))
+            ?.trim()?.takeIf { it.isNotEmpty() }?.take(40)
+
+        if (xp == 0 && games == 0 && name == null) return Result(migrated = false)
+        return Result(
+            migrated = true,
+            xp = xp,
+            games = games,
+            wins = wins,
+            bestStreak = bestStreak,
+            unlockedLevel = unlockedLevel,
+            name = name,
+        )
+    }
+
+    /**
+     * Delete only this migration's keys after a successful migration.
+     * The old clear() wiped the whole CapacitorStorage file, including
+     * keys this app does not own.
+     */
     fun clearLegacy(context: Context) {
         try {
-            context.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+            val editor = context.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE).edit()
+            OWNED_KEYS.forEach { editor.remove(it) }
+            editor.apply()
         } catch (_: Exception) {
             // Best effort only; a leftover legacy file is harmless.
         }

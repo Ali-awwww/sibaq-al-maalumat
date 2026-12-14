@@ -125,6 +125,10 @@ interface QuestionDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(questions: List<QuestionEntity>)
+
+    /** Remove rows whose ids left the bundled bank (asset sync). */
+    @Query("DELETE FROM questions WHERE id NOT IN (:ids)")
+    suspend fun deleteNotIn(ids: List<Int>)
 }
 
 @Dao

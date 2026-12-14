@@ -5,6 +5,7 @@ import com.sibaqalmaalumat.app.data.local.TeacherSessionEntity
 import com.sibaqalmaalumat.app.data.remote.SupabaseAuth
 import com.sibaqalmaalumat.app.data.remote.SupabaseClient
 import com.sibaqalmaalumat.app.data.remote.TeacherSession
+import com.sibaqalmaalumat.app.data.remote.parseServerInstant
 import com.sibaqalmaalumat.app.domain.model.Question
 import com.sibaqalmaalumat.app.domain.usecase.TeacherRules
 import org.json.JSONArray
@@ -28,13 +29,39 @@ class TeacherRepository(
     private val db: SibaqDatabase,
 ) {
 
+    /**
+     * Whether the last [createSession] actually reached the server.
+     * False = local-only session (students on other devices cannot join
+     * yet); the UI must say so instead of «الجلسة جاهزة» unconditionally.
+     */
+    @Volatile
+    var lastCreateRemoteOk: Boolean = false
+        private set
+
     /** Create a session; returns the code, or null when it could not be created. */
     suspend fun createSession(): String? {
-        val code = TeacherRules.genCode()
         val now = System.currentTimeMillis()
         val expiresAt = Instant.ofEpochMilli(now + TeacherRules.WINDOW_MS).toString()
         val myId = auth.ensureAnonymous()
-        val remoteOk = if (myId != null) client.createTeacherSession(code, myId, expiresAt) else false
+        var code = SupabaseClient.genTeacherCode()
+        var remoteOk = false
+        if (myId != null) {
+            // A 5-digit code collides far more often than a room code;
+            // retry with a fresh code on collision instead of silently
+            // shadowing another teacher's live session.
+            for (attempt in 1..4) {
+                when (client.createTeacherSessionResult(code, myId, expiresAt)) {
+                    SupabaseClient.TeacherCreateResult.CREATED -> {
+                        remoteOk = true
+                        break
+                    }
+                    SupabaseClient.TeacherCreateResult.CODE_TAKEN ->
+                        code = SupabaseClient.genTeacherCode()
+                    SupabaseClient.TeacherCreateResult.FAILED -> break
+                }
+            }
+        }
+        lastCreateRemoteOk = remoteOk
         db.teacherSessionDao().upsert(
             TeacherSessionEntity(
                 code = code, role = "host", status = "active",
@@ -42,7 +69,7 @@ class TeacherRepository(
             ),
         )
         // Remote failure is not fatal: the session still runs locally
-        // (same-device only) and the UI says so.
+        // (same-device only) and [lastCreateRemoteOk] tells the UI so.
         return code
     }
 
@@ -76,7 +103,8 @@ class TeacherRepository(
         if (!TeacherRules.isValidCode(code)) return false
         val session = pollSession(code) ?: return false
         if (session.status != "active") return false
-        if (TeacherRules.isExpired(Instant.parse(session.createdAt).toEpochMilli(), System.currentTimeMillis())) return false
+        val createdAtMs = parseServerInstant(session.createdAt)?.toEpochMilli() ?: return false
+        if (TeacherRules.isExpired(createdAtMs, System.currentTimeMillis())) return false
         val now = System.currentTimeMillis()
         db.teacherSessionDao().upsert(
             TeacherSessionEntity(

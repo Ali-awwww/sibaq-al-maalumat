@@ -121,13 +121,57 @@ object BankLoader {
         return List(array.length()) { array.getString(it) }
     }
 
-    /** Seed the Room bank from assets when it is empty. Returns counts (regular, hifz). */
-    suspend fun seedIfEmpty(context: Context, db: SibaqDatabase): Pair<Int, Int> {
+    /**
+     * Seed the Room bank from assets when it is empty. Returns counts
+     * (regular, hifz). Kept for compatibility; startup uses [syncBank].
+     */
+    suspend fun seedIfEmpty(context: Context, db: SibaqDatabase): Pair<Int, Int> =
+        syncBank(context, db)
+
+    private const val BANK_FINGERPRINT_FILE = "bank_fingerprint.txt"
+
+
+    /**
+     * Keep the Room bank identical to the bundled assets.
+     *
+     * The old seed-once logic (plus the BANK_SEEDED flag) meant question
+     * fixes/additions shipped in an app update NEVER reached existing
+     * installs: the first-seeded bank lived forever. Now the asset bytes
+     * are fingerprinted (SHA-256 + row count, stored in a small file);
+     * when the fingerprint or the row count differs, the bank is
+     * re-parsed, upserted, and rows that left the bank are deleted.
+     * Unchanged bank = one asset read + hash, no parse, no DB writes.
+     * Returns counts actually written (0 to 0 when already in sync).
+     */
+    suspend fun syncBank(context: Context, db: SibaqDatabase): Pair<Int, Int> {
+        val regularBytes = context.assets.open("questions.json").use { it.readBytes() }
+        val hifzBytes = context.assets.open("hifz_questions.json").use { it.readBytes() }
+        val fingerprint = sha256Hex(regularBytes + hifzBytes)
+        val marker = java.io.File(context.filesDir, BANK_FINGERPRINT_FILE)
+        val stored = try { marker.readText().trim() } catch (_: Exception) { "" }
         val dao = db.questionDao()
-        if (dao.count() > 0) return 0 to 0
-        val regular = parseAsset(context.assets.open("questions.json").bufferedReader().readText())
-        val hifz = parseAsset(context.assets.open("hifz_questions.json").bufferedReader().readText())
-        dao.insertAll(regular + hifz)
+        val storedCount = stored.substringAfter(':', "").toIntOrNull()
+        if (stored.substringBefore(':') == fingerprint &&
+            storedCount != null && dao.count() == storedCount
+        ) {
+            return 0 to 0
+        }
+        val regular = parseAsset(String(regularBytes, Charsets.UTF_8))
+        val hifz = parseAsset(String(hifzBytes, Charsets.UTF_8))
+        val all = regular + hifz
+        dao.insertAll(all)
+        dao.deleteNotIn(all.map { it.id })
+        try {
+            marker.writeText("$fingerprint:${all.size}")
+        } catch (_: Exception) {
+            // Marker is an optimization; without it the next launch
+            // simply re-syncs (idempotent upsert).
+        }
         return regular.size to hifz.size
     }
+
+    private fun sha256Hex(bytes: ByteArray): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(bytes)
+            .joinToString("") { "%02x".format(it) }
 }

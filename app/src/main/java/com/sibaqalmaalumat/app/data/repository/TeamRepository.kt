@@ -46,7 +46,9 @@ class TeamRepository(
     fun allyPoints(correctCount: Int): Int = TeamRules.allyPointsForCorrectCount(correctCount)
 
     private fun genTeamCode(): String {
+        // Join credential: SecureRandom, not the predictable kotlin.random.
         val chars = ('A'..'Z') + ('0'..'9')
-        return (1..6).map { chars.random() }.joinToString("")
+        val random = java.security.SecureRandom()
+        return (1..6).map { chars[random.nextInt(chars.size)] }.joinToString("")
     }
 }

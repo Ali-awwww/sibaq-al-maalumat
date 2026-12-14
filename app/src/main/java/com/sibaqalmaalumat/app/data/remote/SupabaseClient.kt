@@ -3,6 +3,7 @@ package com.sibaqalmaalumat.app.data.remote
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.security.SecureRandom
 import java.time.Instant
 
 /**
@@ -43,30 +44,47 @@ class SupabaseClient(
     )
 
     private suspend fun get(path: String): HttpResponse =
-        transport.request("GET", restBase + path, headers(), null)
+        transport.requestAsync("GET", restBase + path, headers(), null)
 
     private suspend fun post(path: String, body: JSONObject, prefer: String? = null): HttpResponse {
         val h = headers().toMutableMap()
         if (prefer != null) h["Prefer"] = prefer
-        return transport.request("POST", restBase + path, h, body.toString())
+        return transport.requestAsync("POST", restBase + path, h, body.toString())
     }
 
     private suspend fun patch(path: String, body: JSONObject, prefer: String? = null): HttpResponse {
         val h = headers().toMutableMap()
         if (prefer != null) h["Prefer"] = prefer
-        return transport.request("PATCH", restBase + path, h, body.toString())
+        return transport.requestAsync("PATCH", restBase + path, h, body.toString())
     }
 
     private fun parseRows(body: String): List<JSONObject> = try {
         val array = JSONArray(body)
-        List(array.length()) { array.getJSONObject(it) }
+        // Skip non-object elements; one malformed row must not void the rest.
+        List(array.length()) { array.optJSONObject(it) }.filterNotNull()
     } catch (_: Exception) {
         emptyList()
     }
 
+    /**
+     * Map rows defensively: the row decoders use getString() for required
+     * columns, so one row missing a column (schema drift, partial select)
+     * used to throw out of this client and crash the caller, breaking the
+     * "null/false on any failure, never throw" contract above.
+     */
+    private fun <T> List<JSONObject>.mapRows(mapper: (JSONObject) -> T): List<T> =
+        mapNotNull { row -> try { mapper(row) } catch (_: Exception) { null } }
+
+    private fun <T> JSONObject?.mapRow(mapper: (JSONObject) -> T): T? =
+        this?.let { row -> try { mapper(row) } catch (_: Exception) { null } }
+
     private fun parseRow(body: String): JSONObject? = parseRows(body).firstOrNull()
 
     private fun enc(value: String): String = URLEncoder.encode(value, Charsets.UTF_8)
+
+    /** Caller-supplied JSON must fail as a value, not throw (never-throw contract). */
+    private fun parseJsonArrayOrNull(json: String): JSONArray? =
+        try { JSONArray(json) } catch (_: Exception) { null }
 
     // ---- rooms (SPEC §4.9, §4.10) ----
 
@@ -81,30 +99,40 @@ class SupabaseClient(
         questionLang: String = "ar",
         dailyChallengeDate: String? = null,
     ): Room? {
-        val body = JSONObject()
-            .put("code", genRoomCode())
-            .put("host_id", hostId)
-            .put("status", "waiting")
-            .put("mode", mode)
-            .put("max_players", maxPlayers)
-            .put("question_count", questionCount)
-            .put("question_seconds", questionSeconds)
-            .put("question_lang", questionLang)
-        if (matchSeconds != null) body.put("match_seconds", matchSeconds)
-        if (dailyChallengeDate != null) body.put("daily_challenge_date", dailyChallengeDate)
-        val response = post("/rooms", body, prefer = "return=representation")
-        if (response.status !in 200..299) return null
-        return parseRow(response.body)?.toRoom()
+        // The 6-char code is unique server-side; a collision (409) is
+        // retryable with a fresh code instead of failing the whole flow.
+        repeat(3) {
+            val body = JSONObject()
+                .put("code", genRoomCode())
+                .put("host_id", hostId)
+                .put("status", "waiting")
+                .put("mode", mode)
+                .put("max_players", maxPlayers)
+                .put("question_count", questionCount)
+                .put("question_seconds", questionSeconds)
+                .put("question_lang", questionLang)
+            if (matchSeconds != null) body.put("match_seconds", matchSeconds)
+            if (dailyChallengeDate != null) body.put("daily_challenge_date", dailyChallengeDate)
+            val response = post("/rooms", body, prefer = "return=representation")
+            if (response.status in 200..299) return parseRow(response.body).mapRow { it.toRoom() }
+            if (response.status != 409) return null
+        }
+        return null
     }
 
-    /** Random-match candidates: mode=random, waiting, host != me, fresh (90 s), oldest first. */
-    suspend fun findRandomRooms(myId: String, now: Instant): List<Room> {
+    /**
+     * Random-match candidates: mode=random, waiting, host != me, fresh
+     * (90 s), oldest first. Null = the fetch failed (offline/server);
+     * an empty list = genuinely nobody waiting. Conflating the two made
+     * the UI create a room (or claim throttling) while offline.
+     */
+    suspend fun findRandomRooms(myId: String, now: Instant): List<Room>? {
         val freshSince = now.minusSeconds(90).toString()
         val path = "/rooms?mode=eq.random&status=eq.waiting&host_id=neq.${enc(myId)}" +
             "&created_at=gt.${enc(freshSince)}&order=created_at.asc&limit=3"
         val response = get(path)
-        if (response.status !in 200..299) return emptyList()
-        return parseRows(response.body).map { it.toRoom() }
+        if (response.status !in 200..299) return null
+        return parseRows(response.body).mapRows { it.toRoom() }
     }
 
     /** Atomic claim (SPEC §4.9 step 3): only the winner of the race gets the room. */
@@ -129,17 +157,30 @@ class SupabaseClient(
         return response.status in 200..299
     }
 
-    suspend fun getRoomByCode(code: String): Room? {
+    suspend fun getRoomByCode(code: String): Room? =
+        (getRoomByCodeResult(code) as? RoomLookup.Found)?.room
+
+    /**
+     * Room-by-code with an honest failure channel: [RoomLookup.NotFound]
+     * only when the server answered and no such room exists;
+     * [RoomLookup.Failed] when the answer is unknown (offline, 5xx,
+     * malformed row). The UI must never say «لا توجد غرفة بهذا الرمز»
+     * for a network failure.
+     */
+    suspend fun getRoomByCodeResult(code: String): RoomLookup {
         val response = get("/rooms?code=eq.${enc(code)}&limit=1")
-        if (response.status !in 200..299) return null
-        return parseRow(response.body)?.toRoom()
+        if (response.status !in 200..299) return RoomLookup.Failed
+        val rows = parseRows(response.body)
+        if (rows.isEmpty()) return RoomLookup.NotFound
+        val room = rows.first().let { row -> try { row.toRoom() } catch (_: Exception) { null } }
+        return if (room != null) RoomLookup.Found(room) else RoomLookup.Failed
     }
 
     /** A room by id (used for rejoin). */
     suspend fun getRoom(roomId: String): Room? {
         val response = get("/rooms?id=eq.${enc(roomId)}&limit=1")
         if (response.status !in 200..299) return null
-        return parseRow(response.body)?.toRoom()
+        return parseRow(response.body).mapRow { it.toRoom() }
     }
 
     /** Live-room browser (SPEC §2.4-7): public waiting/playing rooms, fresh (10 min). */
@@ -149,7 +190,7 @@ class SupabaseClient(
             "&order=created_at.desc&limit=20"
         val response = get(path)
         if (response.status !in 200..299) return emptyList()
-        return parseRows(response.body).map { it.toRoom() }
+        return parseRows(response.body).mapRows { it.toRoom() }
     }
 
     // ---- matches ----
@@ -174,27 +215,27 @@ class SupabaseClient(
         if (challengeDate != null) body.put("challenge_date", challengeDate)
         val response = post("/matches", body, prefer = "return=representation")
         if (response.status !in 200..299) return null
-        return parseRow(response.body)?.toMatch()
+        return parseRow(response.body).mapRow { it.toMatch() }
     }
 
     suspend fun getMatch(matchId: String): Match? {
         val response = get("/matches?id=eq.${enc(matchId)}&limit=1")
         if (response.status !in 200..299) return null
-        return parseRow(response.body)?.toMatch()
+        return parseRow(response.body).mapRow { it.toMatch() }
     }
 
     /** The live match for a room (used while waiting for a friend to join). */
     suspend fun getMatchForRoom(roomId: String): Match? {
         val response = get("/matches?room_id=eq.${enc(roomId)}&order=created_at.desc&limit=1")
         if (response.status !in 200..299) return null
-        return parseRow(response.body)?.toMatch()
+        return parseRow(response.body).mapRow { it.toMatch() }
     }
 
     /** All match rows of a room — async group matches have one row per player. */
     suspend fun listMatchesForRoom(roomId: String): List<Match> {
         val response = get("/matches?room_id=eq.${enc(roomId)}&order=created_at.asc&limit=8")
         if (response.status !in 200..299) return emptyList()
-        return parseRows(response.body).map { it.toMatch() }
+        return parseRows(response.body).mapRows { it.toMatch() }
     }
 
     /** My matches of a type, newest first (SPEC §4.11: «مبارياتي», 20 per page). */
@@ -204,14 +245,14 @@ class SupabaseClient(
                 "&match_type=eq.${enc(matchType)}&order=created_at.desc&limit=$limit",
         )
         if (response.status !in 200..299) return emptyList()
-        return parseRows(response.body).map { it.toMatch() }
+        return parseRows(response.body).mapRows { it.toMatch() }
     }
 
     /** Result rows of one match — the async compare screen reads these. */
     suspend fun listResultsForMatch(matchId: String): List<ResultRow> {
         val response = get("/results?match_id=eq.${enc(matchId)}&order=created_at.asc&limit=8")
         if (response.status !in 200..299) return emptyList()
-        return parseRows(response.body).map { it.toResultRow() }
+        return parseRows(response.body).mapRows { it.toResultRow() }
     }
 
     /** Push my score + question index after each answer (SPEC §4.9 step 6). */
@@ -263,7 +304,7 @@ class SupabaseClient(
             .put("wrong_answers", wrong)
             .put("best_streak", bestStreak)
             .put("duration_seconds", durationSeconds)
-            .put("answers", JSONArray(answersJson))
+            .put("answers", parseJsonArrayOrNull(answersJson) ?: return false)
         val response = post("/results", body)
         return response.status in 200..299
     }
@@ -322,6 +363,22 @@ class SupabaseClient(
         }
     }
 
+    /** My stored profile totals, or null when absent/unreachable. */
+    suspend fun fetchProfile(userId: String): LeaderboardRow? {
+        val response = get("/profiles?id=eq.${enc(userId)}&limit=1")
+        if (response.status !in 200..299) return null
+        return parseRow(response.body).mapRow { row ->
+            LeaderboardRow(
+                playerId = row.optString("id", userId),
+                username = row.optString("username", ""),
+                displayName = row.optString("display_name", ""),
+                totalScore = row.optInt("total_score", 0),
+                gamesWon = row.optInt("games_won", 0),
+                rating = row.optInt("rating", 1200),
+            )
+        }
+    }
+
     // ---- question reports ----
 
     suspend fun insertQuestionReport(
@@ -362,6 +419,7 @@ class SupabaseClient(
         correct: Int,
         durationSeconds: Long,
     ): Boolean {
+        val safeCorrect = correct.coerceIn(0, 5)
         val room = createRoom(
             mode = "daily",
             hostId = userId,
@@ -383,9 +441,9 @@ class SupabaseClient(
             matchId = match.id,
             playerId = userId,
             score = score,
-            correct = correct,
-            wrong = 5 - correct,
-            bestStreak = correct,
+            correct = safeCorrect,
+            wrong = 5 - safeCorrect,
+            bestStreak = safeCorrect,
             durationSeconds = durationSeconds,
             answersJson = "[]",
         )
@@ -394,7 +452,17 @@ class SupabaseClient(
 
     // ---- teacher sessions (SPEC §2.2-د) ----
 
-    suspend fun createTeacherSession(code: String, hostId: String, expiresAt: String): Boolean {
+    /** Teacher-session insert outcome: a code collision is retryable, other failures are not. */
+    enum class TeacherCreateResult { CREATED, CODE_TAKEN, FAILED }
+
+    suspend fun createTeacherSession(code: String, hostId: String, expiresAt: String): Boolean =
+        createTeacherSessionResult(code, hostId, expiresAt) == TeacherCreateResult.CREATED
+
+    suspend fun createTeacherSessionResult(
+        code: String,
+        hostId: String,
+        expiresAt: String,
+    ): TeacherCreateResult {
         val body = JSONObject()
             .put("code", code)
             .put("host_id", hostId)
@@ -402,13 +470,17 @@ class SupabaseClient(
             .put("answers", JSONArray())
             .put("expires_at", expiresAt)
         val response = post("/teacher_sessions", body)
-        return response.status in 200..299
+        return when {
+            response.status in 200..299 -> TeacherCreateResult.CREATED
+            response.status == 409 -> TeacherCreateResult.CODE_TAKEN
+            else -> TeacherCreateResult.FAILED
+        }
     }
 
     suspend fun getTeacherSession(code: String): TeacherSession? {
         val response = get("/teacher_sessions?code=eq.${enc(code)}&limit=1")
         if (response.status !in 200..299) return null
-        return parseRow(response.body)?.toTeacherSession()
+        return parseRow(response.body).mapRow { it.toTeacherSession() }
     }
 
     suspend fun updateTeacherSession(
@@ -416,7 +488,7 @@ class SupabaseClient(
         currentQuestionId: Int?,
         answersJson: String,
     ): Boolean {
-        val body = JSONObject().put("answers", JSONArray(answersJson))
+        val body = JSONObject().put("answers", parseJsonArrayOrNull(answersJson) ?: return false)
         if (currentQuestionId != null) body.put("current_question_id", currentQuestionId)
         val response = patch("/teacher_sessions?code=eq.${enc(code)}", body)
         return response.status in 200..299
@@ -430,13 +502,25 @@ class SupabaseClient(
 
     companion object {
         private val CODE_CHARS = ('A'..'Z') + ('0'..'9')
+        private val secureRandom = SecureRandom()
 
-        /** 6-character room code (SPEC §4, MAP §1.4). */
+        /**
+         * 6-character room code (SPEC §4, MAP §1.4). The code is the only
+         * credential for joining a friend room, so it comes from
+         * SecureRandom — kotlin.random is a predictable PRNG.
+         */
         fun genRoomCode(): String =
-            (1..6).map { CODE_CHARS.random() }.joinToString("")
+            (1..6).map { CODE_CHARS[secureRandom.nextInt(CODE_CHARS.size)] }.joinToString("")
 
-        /** 5-digit teacher session code (SPEC §3.6). */
+        /** 5-digit teacher session code (SPEC §3.6), SecureRandom for the same reason. */
         fun genTeacherCode(): String =
-            (1..5).map { ('0'..'9').random() }.joinToString("")
+            (1..5).map { '0' + secureRandom.nextInt(10) }.joinToString("")
     }
+}
+
+/** Honest room-by-code outcome (see [SupabaseClient.getRoomByCodeResult]). */
+sealed interface RoomLookup {
+    data class Found(val room: Room) : RoomLookup
+    data object NotFound : RoomLookup
+    data object Failed : RoomLookup
 }

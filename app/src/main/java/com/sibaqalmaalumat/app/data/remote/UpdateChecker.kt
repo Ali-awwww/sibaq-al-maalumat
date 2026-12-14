@@ -22,7 +22,7 @@ class UpdateChecker(private val transport: HttpTransport) {
 
     suspend fun fetchLatest(): LatestInfo? {
         return try {
-            val response = transport.request("GET", UpdateCheck.API_URL, emptyMap(), null)
+            val response = transport.requestAsync("GET", UpdateCheck.API_URL, emptyMap(), null)
             if (response.status !in 200..299) return null
             parseLatest(response.body)
         } catch (_: Exception) {
@@ -52,14 +52,17 @@ class UpdateChecker(private val transport: HttpTransport) {
     }
 
     private fun collectItems(root: JSONObject): List<JSONObject>? {
-        // `latest` as an array.
-        root.optJSONArray("latest")?.let { return jsonArrayToList(it) }
-        // `latest` as a single object.
-        root.optJSONObject("latest")?.let { return listOf(it) }
-        // `apps` array (older shape).
-        root.optJSONArray("apps")?.let { return jsonArrayToList(it) }
-        // The whole body is an array.
-        return null
+        // Live shape (verified 2026-12-14): `latest` is a SINGLE object —
+        // the most recently released app overall — and `apps` is the full
+        // list. The old first-match-wins collection returned [latest] and
+        // never looked at `apps`, so this app was found only when it
+        // happened to be the newest release of all apps. Collect every
+        // candidate from every known shape and let the repo match decide.
+        val items = mutableListOf<JSONObject>()
+        root.optJSONArray("latest")?.let { items += jsonArrayToList(it) }
+        root.optJSONObject("latest")?.let { items += it }
+        root.optJSONArray("apps")?.let { items += jsonArrayToList(it) }
+        return items.ifEmpty { null }
     }
 
     private fun jsonArrayToList(array: JSONArray): List<JSONObject> =

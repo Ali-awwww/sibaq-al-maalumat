@@ -1,6 +1,7 @@
 package com.sibaqalmaalumat.app.data.remote
 
-import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -9,7 +10,23 @@ data class HttpResponse(val status: Int, val body: String)
 
 /** Minimal HTTP transport so the Supabase client stays unit-testable. */
 interface HttpTransport {
+    /** Blocking round-trip. Callers must use [requestAsync], never this directly. */
     fun request(method: String, url: String, headers: Map<String, String>, body: String?): HttpResponse
+
+    /**
+     * The only entry point data-layer code may use: the blocking socket
+     * work runs on [Dispatchers.IO]. Repository/ViewModel callers live on
+     * the main dispatcher, where a direct socket call throws
+     * NetworkOnMainThreadException on a real device (and would freeze the
+     * UI for up to the 30 s timeout where it did not throw) — so every
+     * online feature and the update check silently failed from the UI.
+     */
+    suspend fun requestAsync(
+        method: String,
+        url: String,
+        headers: Map<String, String>,
+        body: String?,
+    ): HttpResponse = withContext(Dispatchers.IO) { request(method, url, headers, body) }
 }
 
 /** HttpURLConnection transport (stdlib only — no Ktor/supabase-kt dependency). */
@@ -27,13 +44,38 @@ class UrlConnectionTransport : HttpTransport {
             }
             val status = conn.responseCode
             val stream = if (status < HttpURLConnection.HTTP_BAD_REQUEST) conn.inputStream else conn.errorStream
-            val text = stream?.bufferedReader(Charsets.UTF_8)?.readText() ?: ""
-            HttpResponse(status, text)
-        } catch (e: IOException) {
+            // Bounded read: a hostile/broken endpoint must not OOM the app
+            // with an unbounded body. Every real payload here is far
+            // below the cap (rooms/matches/leaderboard/update list).
+            val bytes = stream?.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                var total = 0
+                while (total <= MAX_BODY_BYTES) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    total += read
+                    out.write(buffer, 0, read)
+                }
+                out.toByteArray()
+            } ?: ByteArray(0)
+            if (bytes.size > MAX_BODY_BYTES) {
+                HttpResponse(0, "response too large")
+            } else {
+                HttpResponse(status, String(bytes, Charsets.UTF_8))
+            }
+        } catch (e: Exception) {
+            // IOException (offline/timeout/TLS) and any runtime failure of
+            // the socket layer alike: the data layer's contract is a
+            // failure value (status 0), never a throw into the UI.
             HttpResponse(0, e.message ?: "network error")
         } finally {
             conn.disconnect()
         }
+    }
+
+    private companion object {
+        const val MAX_BODY_BYTES = 4 * 1024 * 1024
     }
 }
 

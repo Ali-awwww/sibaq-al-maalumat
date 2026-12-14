@@ -1,6 +1,8 @@
 package com.sibaqalmaalumat.app.data.remote
 
 import com.sibaqalmaalumat.app.data.local.SettingsStore
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.security.MessageDigest
@@ -34,7 +36,16 @@ class SupabaseAuth(
     private val nowMs: () -> Long = { System.currentTimeMillis() },
 ) {
 
+    @Volatile
     private var cached: AuthSession? = null
+
+    /**
+     * Serializes session mutation. Refresh tokens rotate: two parallel
+     * refreshes with the same token (poll + push + startup queues all
+     * call in) make one of them fail against GoTrue, and two parallel
+     * anonymous sign-ups create two identities, orphaning the first.
+     */
+    private val sessionMutex = Mutex()
 
     /** Load the stored session, if any. */
     suspend fun loadSession(): AuthSession? {
@@ -76,12 +87,25 @@ class SupabaseAuth(
     var lastError: String? = null
         private set
 
-    suspend fun ensureAnonymous(): String? {
+    suspend fun ensureAnonymous(): String? = sessionMutex.withLock {
         loadSession()?.let { session ->
             if (!session.isExpired) return session.userId
-            if (refresh()) return cached?.userId
+            when (refreshLocked()) {
+                RefreshOutcome.OK -> return cached?.userId
+                // Transient failure (offline / 5xx): the stored identity
+                // is probably still valid. Creating a NEW anonymous user
+                // here would orphan the old profile/matches/Elo, so fail
+                // honestly as "offline" and keep the session for retry.
+                RefreshOutcome.TRANSIENT -> {
+                    lastError = "network"
+                    return null
+                }
+                // Definitive rejection (revoked/rotated-away token): the
+                // session is dead; refreshLocked already cleared it.
+                RefreshOutcome.DEAD -> Unit
+            }
         }
-        val response = transport.request(
+        val response = transport.requestAsync(
             method = "POST",
             url = "${SupabaseConfig.URL}/auth/v1/signup",
             headers = mapOf(
@@ -91,21 +115,38 @@ class SupabaseAuth(
             body = "{}",
         )
         if (response.status !in 200..299) {
-            lastError = parseError(response.body)
+            // Verified live 2026-12-14: this project currently has
+            // anonymous sign-ins DISABLED (422 anonymous_provider_disabled),
+            // so every guest-online flow fails here despite a working
+            // connection. Surface a distinct code so the UI can say
+            // "service unavailable" instead of the dishonest
+            // «تحتاج إنترنت». Enabling the provider is a dashboard toggle
+            // for Ali; no client code can substitute for it.
+            lastError = if (response.body.contains("anonymous_provider_disabled")) {
+                "anonymous_disabled"
+            } else {
+                parseError(response.status, response.body)
+            }
             return null
         }
         val session = parseSession(response.body) ?: run {
             lastError = "unparsable auth response"
             return null
         }
+        lastError = null
         saveSession(session)
-        return session.userId
+        session.userId
     }
 
     /** Refresh the stored session's access token. */
-    suspend fun refresh(): Boolean {
-        val session = cached ?: loadSession() ?: return false
-        val response = transport.request(
+    suspend fun refresh(): Boolean = sessionMutex.withLock { refreshLocked() == RefreshOutcome.OK }
+
+    private enum class RefreshOutcome { OK, TRANSIENT, DEAD }
+
+    /** Caller must hold [sessionMutex]. */
+    private suspend fun refreshLocked(): RefreshOutcome {
+        val session = cached ?: loadSession() ?: return RefreshOutcome.DEAD
+        val response = transport.requestAsync(
             method = "POST",
             url = "${SupabaseConfig.URL}/auth/v1/token?grant_type=refresh_token",
             headers = mapOf(
@@ -114,10 +155,24 @@ class SupabaseAuth(
             ),
             body = JSONObject().put("refresh_token", session.refreshToken).toString(),
         )
-        if (response.status !in 200..299) return false
-        val next = parseSession(response.body) ?: return false
+        if (response.status !in 200..299) {
+            // 0 = transport failure, 408/429/5xx = server-side trouble:
+            // keep the session, it may work on the next attempt.
+            // 400/401/403/422 = the refresh token itself is rejected:
+            // keeping it would loop forever, so clear it.
+            return if (response.status == 0 || response.status == 408 ||
+                response.status == 429 || response.status >= 500
+            ) {
+                RefreshOutcome.TRANSIENT
+            } else {
+                cached = null
+                settings.clearSupabaseSession()
+                RefreshOutcome.DEAD
+            }
+        }
+        val next = parseSession(response.body) ?: return RefreshOutcome.TRANSIENT
         saveSession(next)
-        return true
+        return RefreshOutcome.OK
     }
 
         /**
@@ -144,7 +199,9 @@ class SupabaseAuth(
      *    the user the session belongs to (id stored from the server,
      *    never trusted from the link; JWT `sub` must match when present).
      */
-    suspend fun handleAuthCallback(uri: String): Boolean {
+    suspend fun handleAuthCallback(uri: String): Boolean = sessionMutex.withLock { handleAuthCallbackLocked(uri) }
+
+    private suspend fun handleAuthCallbackLocked(uri: String): Boolean {
         val pending = settings.getPendingOAuth()
         settings.clearPendingOAuth() // one-time: consumed on any callback
         if (pending == null) return false
@@ -167,8 +224,8 @@ class SupabaseAuth(
     }
 
     /** Validate an access token against GoTrue; returns (id, isAnonymous). */
-    private fun fetchUser(accessToken: String): Pair<String, Boolean>? {
-        val response = transport.request(
+    private suspend fun fetchUser(accessToken: String): Pair<String, Boolean>? {
+        val response = transport.requestAsync(
             method = "GET",
             url = "${SupabaseConfig.URL}/auth/v1/user",
             headers = mapOf(
@@ -188,9 +245,11 @@ class SupabaseAuth(
     }
 
     suspend fun signOut() {
-        cached = null
-        settings.clearPendingOAuth()
-        settings.clearSupabaseSession()
+        sessionMutex.withLock {
+            cached = null
+            settings.clearPendingOAuth()
+            settings.clearSupabaseSession()
+        }
     }
 
     private suspend fun saveSession(session: AuthSession) {
@@ -211,7 +270,10 @@ class SupabaseAuth(
         val user = json.getJSONObject("user")
         val userId = user.getString("id")
         val isAnonymous = user.optBoolean("is_anonymous", false)
-        val expiresIn = json.optLong("expires_in", 3600L)
+        require(access.isNotBlank() && refresh.isNotBlank() && userId.isNotBlank())
+        // Clamp: a missing/zero expires_in must not make the session born
+        // expired (refresh loop), nor a huge value overflow the expiry.
+        val expiresIn = json.optLong("expires_in", 3600L).coerceIn(60L, 7L * 24 * 3600)
         AuthSession(
             accessToken = access,
             refreshToken = refresh,
@@ -223,11 +285,18 @@ class SupabaseAuth(
         null
     }
 
-    private fun parseError(body: String): String = try {
-        val json = JSONObject(body)
-        json.optString("msg", json.optString("message", body))
-    } catch (_: Exception) {
-        body
+    /**
+     * Short, safe failure label. The raw server body is never stored or
+     * shown: it is untrusted text and can be arbitrarily long.
+     */
+    private fun parseError(status: Int, body: String): String {
+        val msg = try {
+            val json = JSONObject(body)
+            json.optString("msg", json.optString("message", ""))
+        } catch (_: Exception) {
+            ""
+        }.trim()
+        return if (msg.isEmpty()) "auth failed (HTTP $status)" else msg.take(200)
     }
 
     companion object {
