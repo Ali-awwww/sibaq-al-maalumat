@@ -7,7 +7,8 @@
     "start": "node server.mjs",
     "build": "node build.mjs",
     "lint": "node --check server.mjs && node --check build.mjs && node --check app.js && node --check questions.js && node --check config.js && node --check update-check.js",
-    "cap:sync": "npx cap sync"
+    "cap:sync": "npx cap sync",
+    "test": "node --test tests/"
   },
   "dependencies": {
     "@capacitor/android": "^7.0.0",

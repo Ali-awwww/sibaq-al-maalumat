@@ -112,7 +112,7 @@ node build.mjs    # ينتج مجلد dist/
 - `questions.js` — بنك الأسئلة الموسّع
 - `config.js` — إعدادات الربط (Supabase وGoogle)
 - `build.mjs` — بناء نسخة `dist/` الثابتة
-- `server.mjs` — خادم تطوير محلي
+- `server.mjs` — خادم تطوير محلي آمن: يخدم `dist/` فقط ويربط `127.0.0.1` افتراضياً (تجاوز صريح بـ `HOST`)
 
 ---
 
