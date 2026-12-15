@@ -31,22 +31,25 @@ class RulesTest {
         assertEquals(4, CampaignRules.neededToPass(11)) // ceil(6*0.65)=4
     }
 
-    @Test fun `chapter 3 is medium 7 questions 70 percent`() {
+    // Round 2: chapters 3-5 are medium/hard under the difficulty timer
+    // (10 s / 5 s instead of a fixed 15 s), so each needs one fewer
+    // correct answer to pass than the original 0.70 / 0.75 / 0.80.
+    @Test fun `chapter 3 is medium 7 questions 57 percent`() {
         assertEquals(7, CampaignRules.questionCountForLevel(21))
-        assertEquals(0.70, CampaignRules.passThresholdForLevel(30), 0.0)
-        assertEquals(5, CampaignRules.neededToPass(21)) // ceil(7*0.70)=5
+        assertEquals(0.57, CampaignRules.passThresholdForLevel(30), 0.0)
+        assertEquals(4, CampaignRules.neededToPass(21)) // ceil(7*0.57)=4, was 5
     }
 
-    @Test fun `chapter 4 is 8 questions 75 percent`() {
+    @Test fun `chapter 4 is 8 questions 62_5 percent`() {
         assertEquals(8, CampaignRules.questionCountForLevel(31))
-        assertEquals(0.75, CampaignRules.passThresholdForLevel(40), 0.0)
-        assertEquals(6, CampaignRules.neededToPass(31))
+        assertEquals(0.625, CampaignRules.passThresholdForLevel(40), 0.0)
+        assertEquals(5, CampaignRules.neededToPass(31)) // was 6
     }
 
-    @Test fun `chapter 5 is hard 10 questions 80 percent`() {
+    @Test fun `chapter 5 is hard 10 questions 70 percent`() {
         assertEquals(10, CampaignRules.questionCountForLevel(41))
-        assertEquals(0.80, CampaignRules.passThresholdForLevel(50), 0.0)
-        assertEquals(8, CampaignRules.neededToPass(50))
+        assertEquals(0.70, CampaignRules.passThresholdForLevel(50), 0.0)
+        assertEquals(7, CampaignRules.neededToPass(50)) // was 8
     }
 
     @Test fun `level seed is level times 977 plus 131`() {
@@ -60,8 +63,9 @@ class RulesTest {
         assertEquals(1, CampaignRules.stars(3, 1)) // pass at 60%
         assertEquals(0, CampaignRules.stars(2, 1))
         assertEquals(3, CampaignRules.stars(10, 50))
-        assertEquals(2, CampaignRules.stars(8, 50))
-        assertEquals(0, CampaignRules.stars(7, 50))
+        assertEquals(2, CampaignRules.stars(8, 50)) // 8/10 = 80%
+        assertEquals(1, CampaignRules.stars(7, 50)) // pass at the calibrated 70%
+        assertEquals(0, CampaignRules.stars(6, 50))
     }
 
     @Test fun `next level caps at 50`() {
