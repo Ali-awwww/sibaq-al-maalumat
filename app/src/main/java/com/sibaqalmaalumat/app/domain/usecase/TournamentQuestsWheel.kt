@@ -15,7 +15,18 @@ object TournamentRules {
 
     fun roundOpponents(): List<Bot> = listOf(Bot.SIRAJ, Bot.HAFIZ, Bot.QARI)
 
-    fun start(): TournamentState = TournamentState(round = 1, opponent = Bot.SIRAJ)
+    /**
+     * A fresh tournament at the round length the player picked
+     * (5/10/15/20, default the historical 10). The length is locked
+     * for all 3 rounds — [afterRound] carries it — so the champion
+     * bonus always matches the tournament actually played.
+     */
+    fun start(questionCount: Int = MatchLength.DEFAULT): TournamentState =
+        TournamentState(
+            round = 1,
+            opponent = Bot.SIRAJ,
+            questionCount = MatchLength.sanitize(questionCount),
+        )
 
     /** State after a round: advance, or end (champion only after round 3). */
     fun afterRound(state: TournamentState, won: Boolean): TournamentState {
@@ -31,6 +42,10 @@ object TournamentRules {
         val opponent: Bot,
         val over: Boolean = false,
         val champion: Boolean = false,
+        /** Questions per round, picked before round 1 and locked. */
+        val questionCount: Int = MatchLength.DEFAULT,
+        /** True once round 1 has been started at [questionCount]. */
+        val started: Boolean = false,
     )
 }
 
