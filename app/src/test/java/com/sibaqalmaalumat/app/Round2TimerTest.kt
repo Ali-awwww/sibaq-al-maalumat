@@ -160,16 +160,18 @@ class Round2TimerTest {
         assertEquals(2500L, QuestionTimer.ghostDelayMs(QuestionTimer.secondsFor(Difficulty.HARD)))
     }
 
-    // ---- Elo guard cap (online room timer, unchanged) ----
+    // ---- Elo guard cap (online room timer + one extra-time grant) ----
 
-    @Test fun `elo guard cap unchanged for every room timer`() {
-        // Online/friend rooms keep the agreed timer, so the longest
-        // legit race — and the anti-cheat cap — do not move at all.
-        assertEquals(264L, EloGuard.maxDurationSeconds(10, 15))
-        assertEquals(194L, EloGuard.maxDurationSeconds(10, 10))
-        assertEquals(334L, EloGuard.maxDurationSeconds(10, 20))
-        assertEquals(474L, EloGuard.maxDurationSeconds(10, 30))
-        assertTrue(EloGuard.isPlausibleResult(10, 15, score = 80, durationSeconds = 264))
-        assertFalse(EloGuard.isPlausibleResult(10, 15, score = 80, durationSeconds = 265))
+    @Test fun `elo guard cap is the room timer cap plus one extra-time grant`() {
+        // Online/friend rooms keep the agreed timer (the difficulty
+        // timer never moves it); package D added exactly one extra-time
+        // grant (half the room window, rounded up) to the longest legit
+        // race, so the cap is the old cap + that grant and nothing more.
+        assertEquals(264L + 8, EloGuard.maxDurationSeconds(10, 15))
+        assertEquals(194L + 5, EloGuard.maxDurationSeconds(10, 10))
+        assertEquals(334L + 10, EloGuard.maxDurationSeconds(10, 20))
+        assertEquals(474L + 15, EloGuard.maxDurationSeconds(10, 30))
+        assertTrue(EloGuard.isPlausibleResult(10, 15, score = 80, durationSeconds = 272))
+        assertFalse(EloGuard.isPlausibleResult(10, 15, score = 80, durationSeconds = 273))
     }
 }
