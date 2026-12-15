@@ -33,7 +33,10 @@ object QuestionSelection {
     ): List<Question> {
         if (count <= 0 || bank.isEmpty()) return emptyList()
         var exact = bank
-        if (category != null) exact = exact.filter { it.category == category }
+        // Blank means «الكل» (the navigation default), never a filter
+        // that matches nothing and silently falls back to the bank.
+        val wanted = category?.takeIf { it.isNotBlank() }
+        if (wanted != null) exact = exact.filter { it.category == wanted }
         if (kidsMode) exact = exact.filter { kidsFilter(it) }
         val fillers = when {
             exact.size >= count -> emptyList()
@@ -65,15 +68,24 @@ object QuestionSelection {
     }
 
     /**
-     * Time-trial / survival stream: the whole bank shuffled with [seed],
-     * no repeats, unbounded (SPEC §4.4).
+     * Time-trial / survival stream: the bank shuffled with [seed], no
+     * repeats, unbounded (SPEC §4.4). A chosen [category] restricts the
+     * stream to that category (round 2); blank/unknown-pool falls back
+     * to the whole bank so the stream is never empty.
      */
     fun shuffledStream(
         bank: List<Question>,
         seed: Int,
         avoidIds: Set<Int> = emptySet(),
+        category: String? = null,
     ): List<Question> {
-        val shuffled = seededShuffle(bank, Mulberry32(seed))
+        val wanted = category?.takeIf { it.isNotBlank() }
+        val pool = if (wanted == null) {
+            bank
+        } else {
+            bank.filter { it.category == wanted }.ifEmpty { bank }
+        }
+        val shuffled = seededShuffle(pool, Mulberry32(seed))
         // Recently played questions wait at the end of the stream.
         return shuffled.filter { it.id !in avoidIds } +
             shuffled.filter { it.id in avoidIds }

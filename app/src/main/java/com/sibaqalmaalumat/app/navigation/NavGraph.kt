@@ -40,6 +40,7 @@ import com.sibaqalmaalumat.app.domain.model.Achievement
 import com.sibaqalmaalumat.app.domain.model.Bot
 import com.sibaqalmaalumat.app.domain.model.HifzType
 import com.sibaqalmaalumat.app.domain.model.LiveSession
+import com.sibaqalmaalumat.app.domain.model.QuestionCategories
 import com.sibaqalmaalumat.app.domain.model.RaceMode
 import com.sibaqalmaalumat.app.domain.scoring.Scoring
 import com.sibaqalmaalumat.app.ui.async.AsyncCompareScreen
@@ -143,6 +144,21 @@ fun SibaqNavGraph(
             container.db,
         )
     }
+    // Player-chosen question category (round 2): "" = «الكل». Loaded once
+    // from settings, persisted on every change, and passed to every mode
+    // that accepts a category (training/survival/time-trial/tournament).
+    // Daily/campaign/hifz and shared online sets stay fixed by design.
+    var selectedCategory by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        selectedCategory = QuestionCategories.normalize(
+            container.settings.selectedCategory.first(),
+        ) ?: ""
+    }
+    val onCategoryChange: (String) -> Unit = { chosen ->
+        val normalized = QuestionCategories.normalize(chosen) ?: ""
+        selectedCategory = normalized
+        scope.launch { container.settings.setSelectedCategory(normalized) }
+    }
     var team by remember { mutableStateOf<com.sibaqalmaalumat.app.data.local.TeamEntity?>(null) }
     LaunchedEffect(Unit) { team = container.teams.myTeam() }
     // Which online sheet is open ("random" / "friend" / "live"), null = none.
@@ -184,7 +200,7 @@ fun SibaqNavGraph(
                             restoreState = true
                         }
                     },
-                    onPlay = { navController.navigate(Route.Race.build(RaceMode.TRAINING.id)) },
+                    onPlay = { navController.navigate(Route.Race.build(RaceMode.TRAINING.id, category = selectedCategory)) },
                 )
             }
         },
@@ -227,17 +243,19 @@ fun SibaqNavGraph(
                             navController.navigate(
                                 Route.Race.build(
                                     RaceMode.TRAINING.id,
+                                    category = selectedCategory,
                                     opponent = bot.name.lowercase(),
                                 ),
                             )
                         },
                         onMode = { mode ->
                             when (mode) {
-                                RaceMode.TIME_TRIAL_60 -> navController.navigate(Route.Race.build(RaceMode.TIME_TRIAL_60.id))
-                                RaceMode.TIME_TRIAL_120 -> navController.navigate(Route.Race.build(RaceMode.TIME_TRIAL_120.id))
+                                RaceMode.TIME_TRIAL_60 -> navController.navigate(Route.Race.build(RaceMode.TIME_TRIAL_60.id, category = selectedCategory))
+                                RaceMode.TIME_TRIAL_120 -> navController.navigate(Route.Race.build(RaceMode.TIME_TRIAL_120.id, category = selectedCategory))
+                                // Daily is the same 5 for everyone: no category.
                                 RaceMode.DAILY -> navController.navigate(Route.Race.build(RaceMode.DAILY.id))
                                 RaceMode.TOURNAMENT -> navController.navigate(Route.Tournament.path)
-                                else -> navController.navigate(Route.Race.build(mode.id))
+                                else -> navController.navigate(Route.Race.build(mode.id, category = selectedCategory))
                             }
                         },
                         onOpenProfile = { navController.navigate(Route.Profile.path) },
@@ -267,6 +285,8 @@ fun SibaqNavGraph(
                         onDismissUpdate = { vm.dismissUpdateToday() },
                         rejoinable = rejoinable,
                         onRejoin = { onlineVm.rejoinMatch(onRaceReady) },
+                        selectedCategory = selectedCategory,
+                        onCategoryChange = onCategoryChange,
                     )
                 }
                 composable(
@@ -375,9 +395,17 @@ fun SibaqNavGraph(
                                     )
                                     RaceMode.TOURNAMENT -> Route.Race.build(
                                         RaceMode.TOURNAMENT.id,
+                                        category = selectedCategory,
                                         opponent = tournamentVm.state.value.opponent.name.lowercase(),
                                     )
-                                    else -> Route.Race.build(result.mode.id)
+                                    // Daily/campaign/hifz are fixed by design;
+                                    // free-pick modes rematch in the chosen category.
+                                    RaceMode.DAILY, RaceMode.HIFZ ->
+                                        Route.Race.build(result.mode.id)
+                                    else -> Route.Race.build(
+                                        result.mode.id,
+                                        category = selectedCategory,
+                                    )
                                 }
                                 navController.navigate(raceRoute) {
                                     popUpTo(Route.Home.path)
@@ -413,6 +441,7 @@ fun SibaqNavGraph(
                                     navController.navigate(
                                         Route.Race.build(
                                             RaceMode.TOURNAMENT.id,
+                                            category = selectedCategory,
                                             opponent = tournamentState.opponent.name.lowercase(),
                                         ),
                                     ) {
@@ -480,10 +509,13 @@ fun SibaqNavGraph(
                 composable(Route.Tournament.path) {
                     TournamentScreen(
                         viewModel = tournamentVm,
+                        selectedCategory = selectedCategory,
+                        onCategoryChange = onCategoryChange,
                         onPlayRound = { bot ->
                             navController.navigate(
                                 Route.Race.build(
                                     RaceMode.TOURNAMENT.id,
+                                    category = selectedCategory,
                                     opponent = bot.name.lowercase(),
                                 ),
                             )
@@ -628,7 +660,12 @@ fun SibaqNavGraph(
                             online = container.online,
                             onBack = { navController.popBackStack() },
                             onStartMyRace = {
-                                navController.navigate(Route.Race.build(RaceMode.TRAINING.id)) {
+                                navController.navigate(
+                                    Route.Race.build(
+                                        RaceMode.TRAINING.id,
+                                        category = selectedCategory,
+                                    ),
+                                ) {
                                     popUpTo(Route.Home.path)
                                 }
                             },
@@ -670,7 +707,12 @@ fun SibaqNavGraph(
                     onRaceReady = onRaceReady,
                     onBotRace = {
                         onlineSheet = null
-                        navController.navigate(Route.Race.build(RaceMode.TRAINING.id))
+                        navController.navigate(
+                            Route.Race.build(
+                                RaceMode.TRAINING.id,
+                                category = selectedCategory,
+                            ),
+                        )
                     },
                     onDismiss = { onlineSheet = null },
                 )
