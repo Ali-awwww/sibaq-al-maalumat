@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.sibaqalmaalumat.app.domain.model.Bot
 import com.sibaqalmaalumat.app.domain.usecase.TournamentRules
+import com.sibaqalmaalumat.app.ui.components.CategoryPicker
 import com.sibaqalmaalumat.app.ui.theme.SibaqColors
 
 /**
@@ -37,6 +38,9 @@ fun TournamentScreen(
     onPlayRound: (Bot) -> Unit,
     onBack: () -> Unit,
     onHome: () -> Unit,
+    // Player-chosen question category (round 2); "" = «الكل».
+    selectedCategory: String = "",
+    onCategoryChange: (String) -> Unit = {},
 ) {
     val state by viewModel.state.collectAsState()
     Column(
@@ -53,6 +57,14 @@ fun TournamentScreen(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (!state.over) {
+            Spacer(modifier = Modifier.height(16.dp))
+            CategoryPicker(
+                selectedCategory = selectedCategory,
+                onCategoryChange = onCategoryChange,
+                note = "تسري على جولات البطولة",
+            )
+        }
         Spacer(modifier = Modifier.height(16.dp))
 
         TournamentRules.roundOpponents().forEachIndexed { index, bot ->

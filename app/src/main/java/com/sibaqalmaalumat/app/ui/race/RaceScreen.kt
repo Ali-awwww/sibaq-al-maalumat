@@ -82,7 +82,7 @@ fun RaceScreen(
     val pickedOrder by viewModel.pickedOrder.collectAsState()
     val reportedIds by viewModel.reportedQuestionIds.collectAsState()
 
-    LaunchedEffect(mode, level) {
+    LaunchedEffect(mode, level, category) {
         // Start only when there is no live race (first entry, or a rematch
         // after a finished race). A pre-started race (e.g. screenshot tests)
         // is kept as-is.

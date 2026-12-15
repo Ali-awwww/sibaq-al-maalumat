@@ -44,6 +44,28 @@ enum class HifzType(val id: String, val labelAr: String) {
 }
 
 /**
+ * The six question categories of the local bank (round 2, Ali's decision:
+ * the player chooses the category). Names match the bank's `category`
+ * values exactly; "" (or anything unknown) means «الكل» — no filter, the
+ * pre-picker behaviour.
+ */
+object QuestionCategories {
+    const val ALL_LABEL = "الكل"
+
+    val ALL: List<String> = listOf(
+        "القرآن",
+        "الحديث",
+        "الفقه",
+        "السيرة",
+        "العقيدة",
+        "التاريخ",
+    )
+
+    /** A known category name, or null for «الكل» / blank / unknown input. */
+    fun normalize(raw: String?): String? = raw?.trim()?.takeIf { it in ALL }
+}
+
+/**
  * A single bank question. The local Room bank (SPEC §5.1) is the single
  * source of truth; Supabase `questions` is a mirror only.
  */

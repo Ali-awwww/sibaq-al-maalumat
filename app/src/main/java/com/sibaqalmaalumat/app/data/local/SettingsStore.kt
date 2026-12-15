@@ -49,7 +49,7 @@ class SettingsStore(
     // while the Application's async initialize() writer raced the
     // tests on the same shared files. Tests inject DataStores backed
     // by their own temp files; production keeps the delegates.
-    private val settingsDataStore: DataStore<Preferences> = context.dataStore,
+    private val settingsDataStore: DataStore<Preferences> = settingsDataStore,
     private val tokenDataStore: DataStore<Preferences> = context.tokenStore,
 ) {
 
@@ -74,6 +74,7 @@ class SettingsStore(
         val UPDATE_LATEST_NOTES = stringPreferencesKey("update_latest_notes")
         val LAST_WHEEL_DATE = stringPreferencesKey("last_wheel_date")
         val CATEGORY_PLAY_COUNTS = stringPreferencesKey("category_play_counts")
+        val SELECTED_CATEGORY = stringPreferencesKey("selected_category")
         val SUPABASE_ACCESS_TOKEN = stringPreferencesKey("supabase_access_token")
         val SUPABASE_REFRESH_TOKEN = stringPreferencesKey("supabase_refresh_token")
         val SUPABASE_USER_ID = stringPreferencesKey("supabase_user_id")
@@ -122,6 +123,10 @@ class SettingsStore(
     val unlockedLevel: Flow<Int> = settingsDataStore.data.map { it[UNLOCKED_LEVEL] ?: 1 }
     val streakDays: Flow<Int> = settingsDataStore.data.map { it[STREAK_DAYS] ?: 0 }
 
+    /** Player-chosen question category (round 2); "" = «الكل», no filter. */
+    val selectedCategory: Flow<String> =
+        settingsDataStore.data.map { it[SELECTED_CATEGORY] ?: "" }
+
     suspend fun setLanguage(value: String) {
         settingsDataStore.edit { it[LANGUAGE] = value }
         cacheLanguage(context, value)
@@ -147,6 +152,7 @@ class SettingsStore(
         }
     }
     suspend fun setCategoryPlayCounts(value: String) { settingsDataStore.edit { it[CATEGORY_PLAY_COUNTS] = value } }
+    suspend fun setSelectedCategory(value: String) { settingsDataStore.edit { it[SELECTED_CATEGORY] = value } }
 
     // ---- Supabase session (SPEC §5.3; encrypted since v1.0.4) ----
     suspend fun setSupabaseSession(

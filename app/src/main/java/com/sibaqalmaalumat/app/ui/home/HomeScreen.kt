@@ -44,6 +44,7 @@ import com.sibaqalmaalumat.app.domain.model.Profile
 import com.sibaqalmaalumat.app.domain.model.RaceMode
 import com.sibaqalmaalumat.app.domain.scoring.Scoring
 import com.sibaqalmaalumat.app.ui.components.AvatarView
+import com.sibaqalmaalumat.app.ui.components.CategoryPicker
 import com.sibaqalmaalumat.app.ui.components.RaceTrack
 import com.sibaqalmaalumat.app.ui.theme.SibaqColors
 
@@ -73,6 +74,9 @@ fun HomeScreen(
     onDismissUpdate: () -> Unit = {},
     rejoinable: MatchCacheEntity? = null,
     onRejoin: () -> Unit = {},
+    // Player-chosen question category (round 2); "" = «الكل».
+    selectedCategory: String = "",
+    onCategoryChange: (String) -> Unit = {},
 ) {
     val ui by viewModel.ui.collectAsState()
     var showHowTo by remember { mutableStateOf(false) }
@@ -157,7 +161,13 @@ fun HomeScreen(
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(12.dp))
+                CategoryPicker(
+                    selectedCategory = selectedCategory,
+                    onCategoryChange = onCategoryChange,
+                    note = "تسري على التدريب والبقاء وسباق الزمن والبطولة",
+                )
+                Spacer(modifier = Modifier.height(12.dp))
                 Button(
                     onClick = { onPlayNow(selectedBot) },
                     modifier = Modifier.fillMaxWidth().height(60.dp),
@@ -358,7 +368,7 @@ fun HomeScreen(
         Spacer(modifier = Modifier.height(8.dp))
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ModeCard("🎯 تدريب", "ضد ${selectedBot.nameAr}", ready = true, modifier = Modifier.weight(1f)) { onPlayNow(selectedBot) }
+                ModeCard("🎯 تدريب", "ضد ${selectedBot.nameAr} · ${selectedCategory.ifEmpty { "كل الفئات" }}", ready = true, modifier = Modifier.weight(1f)) { onPlayNow(selectedBot) }
                 ModeCard("🔥 البقاء", "خطأ واحد ينهي السباق", ready = true, modifier = Modifier.weight(1f)) { onMode(RaceMode.SURVIVAL) }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

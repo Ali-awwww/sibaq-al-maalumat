@@ -109,6 +109,9 @@ class RaceViewModel(
     /** Chosen bot difficulty level for this race (سراج/حافظ/قارئ). */
     private var botOpponent: Bot = Bot.SIRAJ
 
+    /** Player-chosen category for this race (round 2); null = «الكل». */
+    private var raceCategory: String? = null
+
     /** Clear the current race (rematch / leaving the screen). */
     fun reset() {
         timerJob?.cancel()
@@ -126,6 +129,7 @@ class RaceViewModel(
         botCorrectCount = 0
         modeClockMs = 0L
         botOpponent = Bot.SIRAJ
+        raceCategory = null
         _state.value = null
         _result.value = null
         _secondsLeft.value = QUESTION_SECONDS
@@ -144,6 +148,9 @@ class RaceViewModel(
     ) {
         if (_state.value != null) return
         botOpponent = opponent
+        // Only a known bank category filters; ""/unknown = «الكل».
+        raceCategory = com.sibaqalmaalumat.app.domain.model
+            .QuestionCategories.normalize(category)
         viewModelScope.launch {
             val seed = (nowMs() % Int.MAX_VALUE).toInt()
             rng = Mulberry32(seed)
@@ -156,16 +163,16 @@ class RaceViewModel(
                 .getOrNull()?.toSet() ?: emptySet()
             val picked: List<Question> = when (mode) {
                 RaceMode.TRAINING -> QuestionSelection.trainingQuestions(
-                    bank, 10, seed, category, kidsMode, avoidIds = recentQuestionIds,
+                    bank, 10, seed, raceCategory, kidsMode, avoidIds = recentQuestionIds,
                 )
-                RaceMode.SURVIVAL -> QuestionSelection.shuffledStream(bank, seed, recentQuestionIds)
-                RaceMode.TIME_TRIAL_60 -> QuestionSelection.shuffledStream(bank, seed, recentQuestionIds)
-                RaceMode.TIME_TRIAL_120 -> QuestionSelection.shuffledStream(bank, seed, recentQuestionIds)
+                RaceMode.SURVIVAL -> QuestionSelection.shuffledStream(bank, seed, recentQuestionIds, raceCategory)
+                RaceMode.TIME_TRIAL_60 -> QuestionSelection.shuffledStream(bank, seed, recentQuestionIds, raceCategory)
+                RaceMode.TIME_TRIAL_120 -> QuestionSelection.shuffledStream(bank, seed, recentQuestionIds, raceCategory)
                 RaceMode.CAMPAIGN -> campaignQuestions(bank, level)
                 RaceMode.HIFZ -> hifzQuestions(hifzBank, hifzType, seed)
                 RaceMode.DAILY -> dailyQuestions(bank)
                 else -> QuestionSelection.trainingQuestions(
-                    bank, 10, seed, category, kidsMode, avoidIds = recentQuestionIds,
+                    bank, 10, seed, raceCategory, kidsMode, avoidIds = recentQuestionIds,
                 )
             }
             modeClockMs = when (mode) {
@@ -648,6 +655,7 @@ class RaceViewModel(
                     val more = QuestionSelection.shuffledStream(
                         bank, (nowMs() % Int.MAX_VALUE).toInt(),
                         avoidIds = recentQuestionIds + played,
+                        category = raceCategory,
                     )
                     _state.update { it?.copy(questions = it.questions + more, questionIndex = nextIndex) }
                     beginQuestion()
