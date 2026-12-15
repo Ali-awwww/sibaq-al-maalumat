@@ -19,6 +19,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -53,6 +55,8 @@ fun TournamentScreen(
     val roundLength = if (canPickLength) selectedCount else state.questionCount
     val championXp = com.sibaqalmaalumat.app.domain.scoring.Scoring
         .tournamentChampionXp(roundLength)
+    val earnedChampionXp = com.sibaqalmaalumat.app.domain.scoring.Scoring
+        .tournamentChampionXp(state.questionCount)
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -129,7 +133,7 @@ fun TournamentScreen(
         if (state.over) {
             Spacer(modifier = Modifier.height(16.dp))
             Text(
-                text = if (state.champion) "🏆 بطل البطولة! كسبت $championXp نقطة خبرة" else "انتهت البطولة — حاول مجدداً في المرة القادمة",
+                text = if (state.champion) "🏆 بطل البطولة! كسبت $earnedChampionXp نقطة خبرة" else "انتهت البطولة — حاول مجدداً في المرة القادمة",
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.primary,
                 textAlign = TextAlign.Center,
