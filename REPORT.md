@@ -10,7 +10,7 @@
 الإصدار 1.0 مكتمل ومدفوع إلى المستودع نفسه (Ali-awwww/sibaq-al-maalumat، فرع main)، ومُنشأ كإصدار GitHub v1.0 عبر GitHub Actions (بناء + حزم + إصدار تلقائي).
 
 
-- مشروع Google AI Studio (بحساب aliwalead.2007@gmail.com): https://aistudio.google.com/u/1/apps/fa5c6e11-6722-49a0-87b2-f72f7bef1f6a
+- مشروع Google AI Studio (بحساب المطوّر): https://aistudio.google.com/u/1/apps/fa5c6e11-6722-49a0-87b2-f72f7bef1f6a
 - الإصدار: https://github.com/Ali-awwww/sibaq-al-maalumat/releases/tag/v1.0
 - رابط تحميل APK المباشر: https://github.com/Ali-awwww/sibaq-al-maalumat/releases/download/v1.0/sibaq-al-maalumat-v1.0.apk
 - اللعبة المنشورة: https://ali-awwww.github.io/sibaq-al-maalumat/
@@ -42,7 +42,7 @@
 - الجداول (مخطط `public`، مع RLS مفعّل على كلها): `profiles` و`rooms` و`matches` و`questions` و`results` وعرض `leaderboard`. Realtime مفعّل على `rooms` و`matches` و`results`، و12 سياسة RLS تسمح بتدفق المطابقة (إنشاء الغرفة للمضيف، إنشاء المباراة لأحد اللاعبين، تحديث نتيجة المباراة لأي لاعب، إدخال النتيجة الخاصة، وأسئلة للقراءة فقط).
 - جدول `questions` يحوي **100 سؤال** (نفس بنك اللعبة) — تحقّق بالاستعلام: `count = 100`، التوزيع: القرآن 22، السيرة 20، الفقه 17، الحديث 15، التاريخ 13، العقيدة 13؛ و5 أسئلة يومية (`is_daily = true`).
 - إعدادات Auth: Site URL هو النطاق المنشور https://ali-awwww.github.io/sibaq-al-maalumat/، و4 روابط إعادة توجيه (النطاق و`/**` وhttp://localhost:3000 و`/**`).
-- المصادقة: Google (Gmail) فقط؛ تطبيق OAuth في Google Cloud ما زال في حالة Testing (مستخدما الاختبار: developerabumuadh@gmail.com وxman88371@gmail.com) — يُنشر من صفحة Audience بعد توفر رابطي الصفحة الرئيسية وسياسة الخصوصية.
+- المصادقة: Google (Gmail) فقط؛ تطبيق OAuth في Google Cloud ما زال في حالة Testing (مستخدما اختبار) — يُنشر من صفحة Audience بعد توفر رابطي الصفحة الرئيسية وسياسة الخصوصية.
 
 
 ## أندرويد والإصدار v1.0 (مكتمل)
