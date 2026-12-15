@@ -26,6 +26,7 @@ import com.sibaqalmaalumat.app.domain.selection.QuestionSelection
 import com.sibaqalmaalumat.app.domain.selection.seededShuffle
 import com.sibaqalmaalumat.app.domain.usecase.BotEngine
 import com.sibaqalmaalumat.app.domain.usecase.CampaignRules
+import com.sibaqalmaalumat.app.domain.usecase.QuestionTimer
 import com.sibaqalmaalumat.app.util.Haptics
 import com.sibaqalmaalumat.app.util.Sounds
 import kotlinx.coroutines.Job
@@ -36,8 +37,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** Per-question timer: 15 s by default (SPEC §4.1). */
-const val QUESTION_SECONDS = 15
+/** Default per-question timer (SPEC §4.1): the easy/room value. Offline
+ *  questions are timed by difficulty via [QuestionTimer] (15/10/5 s). */
+const val QUESTION_SECONDS = QuestionTimer.DEFAULT_SECONDS
 
 /** Feedback pause after answering: exactly 3 s (SPEC §4.1). */
 const val FEEDBACK_MS = 3000L
@@ -181,7 +183,9 @@ class RaceViewModel(
                 modeEndsAtMs = if (modeClockMs > 0) now + modeClockMs else 0L,
                 campaignLevel = level,
                 hifzType = hifzType,
-                questionSeconds = QUESTION_SECONDS,
+                questionSeconds = QuestionTimer.effectiveSeconds(
+                    mode, picked.firstOrNull(), QUESTION_SECONDS,
+                ),
             )
             _modeSecondsLeft.value = if (modeClockMs > 0) (modeClockMs / 1000).toInt() else null
             beginQuestion()
@@ -292,10 +296,12 @@ class RaceViewModel(
             opponentName = ghostName,
             questionStartedAtMs = now,
             raceStartedAtMs = now,
-            questionSeconds = QUESTION_SECONDS,
+            questionSeconds = QuestionTimer.effectiveSeconds(
+                RaceMode.GHOST, questions.firstOrNull(), QUESTION_SECONDS,
+            ),
             regularQuestionCount = questions.size,
         )
-        _secondsLeft.value = QUESTION_SECONDS
+        _secondsLeft.value = _state.value!!.questionSeconds
         beginQuestion()
     }
 
@@ -313,10 +319,12 @@ class RaceViewModel(
             opponentName = rivalName,
             questionStartedAtMs = now,
             raceStartedAtMs = now,
-            questionSeconds = QUESTION_SECONDS,
+            questionSeconds = QuestionTimer.effectiveSeconds(
+                RaceMode.TEAM_BATTLE, questions.firstOrNull(), QUESTION_SECONDS,
+            ),
             regularQuestionCount = questions.size,
         )
-        _secondsLeft.value = QUESTION_SECONDS
+        _secondsLeft.value = _state.value!!.questionSeconds
         beginQuestion()
     }
 
@@ -351,8 +359,19 @@ class RaceViewModel(
         val s = _state.value ?: return
         answeredCurrent = false
         _pickedOrder.value = emptyList()
-        _state.update { it?.copy(questionStartedAtMs = nowMs(), botAnsweredCurrent = false, botCorrectCurrent = false) }
-        _secondsLeft.value = QUESTION_SECONDS
+        // Offline: this question's difficulty sets its timer (15/10/5 s).
+        // Online/async: s.questionSeconds is the room's agreed timer and
+        // effectiveSeconds returns it unchanged.
+        val seconds = QuestionTimer.effectiveSeconds(s.mode, s.currentQuestion, s.questionSeconds)
+        _state.update {
+            it?.copy(
+                questionStartedAtMs = nowMs(),
+                botAnsweredCurrent = false,
+                botCorrectCurrent = false,
+                questionSeconds = seconds,
+            )
+        }
+        _secondsLeft.value = seconds
         startTimer()
         scheduleBot()
     }
@@ -442,7 +461,12 @@ class RaceViewModel(
             // through the question, correctly exactly when the original
             // player did (slice 7, SPEC §4.11).
             val isGhost = s.mode == RaceMode.GHOST
-            val delayMs = if (isGhost) (s.questionSeconds * 500L) else BotEngine.answerDelayMs(rng, botOpponent) + if (frozen) 5000L else 0L
+            val delayMs = if (isGhost) {
+                QuestionTimer.ghostDelayMs(s.questionSeconds)
+            } else {
+                BotEngine.answerDelayMs(rng, botOpponent, s.questionSeconds) +
+                    if (frozen) BotEngine.freezeDelayMs(s.questionSeconds) else 0L
+            }
             delay(delayMs)
             val current = _state.value ?: return@launch
             if (answeredCurrent || current.finished) return@launch
@@ -530,7 +554,7 @@ class RaceViewModel(
         // time, 5 in the second — pointsForAsyncAnswer existed but was
         // never wired, so every correct async answer scored 10.
         val points = if (s.mode == RaceMode.ASYNC) {
-            val firstHalf = answerTime * 2 <= s.questionSeconds * 1000L
+            val firstHalf = QuestionTimer.asyncFirstHalf(answerTime, s.questionSeconds)
             Scoring.pointsForAsyncAnswer(correct, firstHalf) * if (doubled) 2 else 1
         } else {
             Scoring.pointsForAnswer(correct, beforeBot && !tooFast, doubled)
@@ -677,7 +701,10 @@ class RaceViewModel(
             Power.FREEZE -> {
                 sounds.click()
                 _state.update {
-                    it?.copy(powersLeft = it.powersLeft - power, frozenUntilMs = nowMs() + 5000L)
+                    it?.copy(
+                        powersLeft = it.powersLeft - power,
+                        frozenUntilMs = nowMs() + BotEngine.freezeDelayMs(it.questionSeconds),
+                    )
                 }
                 scheduleBot() // re-schedule with the freeze delay
             }
