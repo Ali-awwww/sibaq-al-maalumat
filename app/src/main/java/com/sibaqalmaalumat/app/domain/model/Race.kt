@@ -118,7 +118,12 @@ data class RaceState(
     val campaignLevel: Int = 0,
     /** Hifz type being trained (mode == HIFZ), null = mixed. */
     val hifzType: HifzType? = null,
-    /** Seconds per question for this race (room setting; default 15). */
+    /**
+     * Seconds allowed for the CURRENT question: offline it follows the
+     * question's difficulty (easy 15 / medium 10 / hard 5, set by the
+     * ViewModel at each question); online/async it is the room's agreed
+     * timer for the whole race.
+     */
     val questionSeconds: Int = 15,
     /** Opponent's last polled question index (live races). */
     val opponentQuestionIndex: Int = 0,
