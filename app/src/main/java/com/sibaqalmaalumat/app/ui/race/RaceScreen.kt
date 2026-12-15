@@ -74,6 +74,8 @@ fun RaceScreen(
     onFinish: () -> Unit,
     onQuit: () -> Unit,
     opponent: Bot = Bot.SIRAJ,
+    /** Picked match length for choosable modes (5/10/15/20). */
+    questionCount: Int = com.sibaqalmaalumat.app.domain.usecase.MatchLength.DEFAULT,
 ) {
     val state by viewModel.state.collectAsState()
     val result by viewModel.result.collectAsState()
@@ -89,7 +91,7 @@ fun RaceScreen(
         val current = viewModel.state.value
         if (current == null || current.finished) {
             viewModel.reset()
-            viewModel.start(mode, level, hifzType, category, kidsMode, opponent)
+            viewModel.start(mode, level, hifzType, category, kidsMode, opponent, questionCount)
         }
     }
     LaunchedEffect(result) {

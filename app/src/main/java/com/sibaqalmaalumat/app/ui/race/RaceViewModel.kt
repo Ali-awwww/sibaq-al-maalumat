@@ -26,6 +26,7 @@ import com.sibaqalmaalumat.app.domain.selection.QuestionSelection
 import com.sibaqalmaalumat.app.domain.selection.seededShuffle
 import com.sibaqalmaalumat.app.domain.usecase.BotEngine
 import com.sibaqalmaalumat.app.domain.usecase.CampaignRules
+import com.sibaqalmaalumat.app.domain.usecase.MatchLength
 import com.sibaqalmaalumat.app.util.Haptics
 import com.sibaqalmaalumat.app.util.Sounds
 import kotlinx.coroutines.Job
@@ -139,6 +140,8 @@ class RaceViewModel(
         category: String? = null,
         kidsMode: Boolean = false,
         opponent: Bot = Bot.SIRAJ,
+        /** Picked match length (5/10/15/20); honoured only where choosable. */
+        questionCount: Int = MatchLength.DEFAULT,
     ) {
         if (_state.value != null) return
         botOpponent = opponent
@@ -152,18 +155,29 @@ class RaceViewModel(
             // online sets must stay identical on both devices.
             recentQuestionIds = runCatching { loadRecentQuestionIds?.invoke() }
                 .getOrNull()?.toSet() ?: emptySet()
+            // Match length (round 2 package B): training, tournament
+            // rounds and hifz deal the player's pick; daily stays at
+            // its fixed 5, survival/time trial stay unbounded streams,
+            // campaign keeps its level design. Hifz is capped by the
+            // bank it has (20 mixed, 5 per type) — never padded with
+            // repeats to reach the pick.
+            val pickedCount = MatchLength.effectiveCount(mode, questionCount)
             val picked: List<Question> = when (mode) {
-                RaceMode.TRAINING -> QuestionSelection.trainingQuestions(
-                    bank, 10, seed, category, kidsMode, avoidIds = recentQuestionIds,
+                RaceMode.TRAINING, RaceMode.TOURNAMENT -> QuestionSelection.trainingQuestions(
+                    bank, pickedCount ?: MatchLength.DEFAULT, seed, category, kidsMode,
+                    avoidIds = recentQuestionIds,
                 )
                 RaceMode.SURVIVAL -> QuestionSelection.shuffledStream(bank, seed, recentQuestionIds)
                 RaceMode.TIME_TRIAL_60 -> QuestionSelection.shuffledStream(bank, seed, recentQuestionIds)
                 RaceMode.TIME_TRIAL_120 -> QuestionSelection.shuffledStream(bank, seed, recentQuestionIds)
                 RaceMode.CAMPAIGN -> campaignQuestions(bank, level)
-                RaceMode.HIFZ -> hifzQuestions(hifzBank, hifzType, seed)
+                RaceMode.HIFZ -> hifzQuestions(
+                    hifzBank, hifzType, seed, pickedCount ?: MatchLength.DEFAULT,
+                )
                 RaceMode.DAILY -> dailyQuestions(bank)
                 else -> QuestionSelection.trainingQuestions(
-                    bank, 10, seed, category, kidsMode, avoidIds = recentQuestionIds,
+                    bank, MatchLength.DEFAULT, seed, category, kidsMode,
+                    avoidIds = recentQuestionIds,
                 )
             }
             modeClockMs = when (mode) {
@@ -336,9 +350,15 @@ class RaceViewModel(
         )
     }
 
-    private fun hifzQuestions(bank: List<Question>, type: HifzType?, seed: Int): List<Question> {
+    private fun hifzQuestions(
+        bank: List<Question>,
+        type: HifzType?,
+        seed: Int,
+        count: Int,
+    ): List<Question> {
         val pool = if (type == null) bank else bank.filter { it.hifzType == type }
-        return seededShuffle(pool, Mulberry32(seed)).take(10)
+        // take() caps at the pool: one type holds 5, mixed holds 20.
+        return seededShuffle(pool, Mulberry32(seed)).take(count)
     }
 
     private fun dailyQuestions(bank: List<Question>): List<Question> {
@@ -788,7 +808,12 @@ class RaceViewModel(
         }
         val stars = if (s.mode == RaceMode.CAMPAIGN) CampaignRules.stars(correct, s.campaignLevel) else 0
         val passed = won
-        val xp = Scoring.xpForRace(s.mode, s.playerScore, won, stars, passed)
+        // XP bonus scales to the questions actually dealt; weekly
+        // league points are this same XP, so they scale with it.
+        val xp = Scoring.xpForRace(
+            s.mode, s.playerScore, won, stars, passed,
+            questionCount = s.totalQuestions,
+        )
         // Team battle: +3 ally points per correct answer (SPEC §4.12).
         val allyPoints = if (s.mode == RaceMode.TEAM_BATTLE) correct * 3 else 0
         val finalState = s.copy(finished = true, waitingForOpponent = false)
@@ -806,6 +831,7 @@ class RaceViewModel(
             stars = stars,
             campaignLevel = s.campaignLevel,
             allyPoints = allyPoints,
+            questionCount = s.totalQuestions,
             note = resultNote,
         )
         viewModelScope.launch {
@@ -857,7 +883,17 @@ class RaceViewModel(
                         opponentName = s.opponentName,
                     ),
                 )
-                val unlocked = profilesRepo.newlyUnlocked(updated, correct, total, won) + extraAchievements
+                // Perfect-race denominator is the match length, not
+                // the answered count (skips must not manufacture it);
+                // endless modes have no match length, so theirs is
+                // what was answered, with the 5-question floor inside.
+                val raceQuestions = when (s.mode) {
+                    RaceMode.SURVIVAL, RaceMode.TIME_TRIAL_60, RaceMode.TIME_TRIAL_120 -> total
+                    else -> maxOf(total, s.totalQuestions)
+                }
+                val unlocked = profilesRepo.newlyUnlocked(
+                    updated, correct, total, won, raceQuestions = raceQuestions,
+                ) + extraAchievements
                 if (unlocked.isNotEmpty()) {
                     profilesRepo.grantAchievements(updated, unlocked)
                     _result.update {

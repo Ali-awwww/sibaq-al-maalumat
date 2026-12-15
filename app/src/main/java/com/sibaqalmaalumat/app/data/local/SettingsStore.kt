@@ -49,6 +49,7 @@ class SettingsStore(
         val MUSIC = booleanPreferencesKey("music")
         val HAPTICS = booleanPreferencesKey("haptics")
         val KIDS_MODE = booleanPreferencesKey("kids_mode")
+        val QUESTION_COUNT = intPreferencesKey("question_count")
         val UNLOCKED_LEVEL = intPreferencesKey("unlocked_level")
         val LEAGUE_POINTS = intPreferencesKey("league_points")
         val LEAGUE_ID = stringPreferencesKey("league_id")
@@ -108,6 +109,17 @@ class SettingsStore(
     val music: Flow<Boolean> = context.dataStore.data.map { it[MUSIC] ?: false }
     val haptics: Flow<Boolean> = context.dataStore.data.map { it[HAPTICS] ?: true }
     val kidsMode: Flow<Boolean> = context.dataStore.data.map { it[KIDS_MODE] ?: false }
+
+    /**
+     * The player's picked match length (5/10/15/20) for training,
+     * tournament and hifz; remembered across modes and launches.
+     * Anything outside the choices reads back as the historical 10.
+     */
+    val questionCount: Flow<Int> = context.dataStore.data.map {
+        com.sibaqalmaalumat.app.domain.usecase.MatchLength.sanitize(
+            it[QUESTION_COUNT] ?: com.sibaqalmaalumat.app.domain.usecase.MatchLength.DEFAULT,
+        )
+    }
     val unlockedLevel: Flow<Int> = context.dataStore.data.map { it[UNLOCKED_LEVEL] ?: 1 }
     val streakDays: Flow<Int> = context.dataStore.data.map { it[STREAK_DAYS] ?: 0 }
 
@@ -120,6 +132,12 @@ class SettingsStore(
     suspend fun setMusic(value: Boolean) { context.dataStore.edit { it[MUSIC] = value } }
     suspend fun setHaptics(value: Boolean) { context.dataStore.edit { it[HAPTICS] = value } }
     suspend fun setKidsMode(value: Boolean) { context.dataStore.edit { it[KIDS_MODE] = value } }
+    suspend fun setQuestionCount(value: Int) {
+        context.dataStore.edit {
+            it[QUESTION_COUNT] =
+                com.sibaqalmaalumat.app.domain.usecase.MatchLength.sanitize(value)
+        }
+    }
     suspend fun setUnlockedLevel(value: Int) { context.dataStore.edit { it[UNLOCKED_LEVEL] = value } }
     suspend fun setStreakDays(value: Int) { context.dataStore.edit { it[STREAK_DAYS] = value } }
     suspend fun setLastOpenedDate(value: String) { context.dataStore.edit { it[LAST_OPENED_DATE] = value } }
