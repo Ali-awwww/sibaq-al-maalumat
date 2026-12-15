@@ -117,18 +117,22 @@ tasks.withType<Test> {
     // The test worker JVMs need the same egress proxy + MITM truststore as the
     // daemon, otherwise Robolectric cannot fetch its android-all jars
     // (SSLException: Unsupported or unrecognized SSL message).
-    systemProperty("javax.net.ssl.trustStore", "/home/hatch/workspace/.toolchain/certs/egress-truststore.p12")
-    systemProperty("javax.net.ssl.trustStorePassword", "changeit")
-    systemProperty("javax.net.ssl.trustStoreType", "PKCS12")
-    // Robolectric's android-all fetcher uses repo1.maven.org, whose TLS
-    // handshake is terminated by this VM's egress proxy. The android-all jar
-    // is already cached in ~/.m2, so run Robolectric offline and point it
-    // at the cached artifact directory.
-    systemProperty("robolectric.offline", "true")
-    systemProperty(
-        "robolectric.dependency.dir",
+    // Frame's VM only: egress-proxy truststore + cached Robolectric
+    // android-all jar. Both are applied ONLY when the files exist, so CI
+    // and other machines run the tests with plain defaults (Robolectric
+    // then downloads android-all itself).
+    val vmTrustStore = file("${System.getProperty("user.home")}/workspace/android-build-env/cacerts")
+    if (vmTrustStore.exists()) {
+        systemProperty("javax.net.ssl.trustStore", vmTrustStore.absolutePath)
+        systemProperty("javax.net.ssl.trustStorePassword", "changeit")
+    }
+    val robolectricCache = file(
         "${System.getProperty("user.home")}/.m2/repository/org/robolectric/android-all-instrumented/15-robolectric-13954326-i7",
     )
+    if (robolectricCache.exists()) {
+        systemProperty("robolectric.offline", "true")
+        systemProperty("robolectric.dependency.dir", robolectricCache.absolutePath)
+    }
     val proxy = System.getenv("https_proxy") ?: System.getenv("HTTPS_PROXY") ?: ""
     if (proxy.isNotEmpty()) {
         val p = proxy.substringAfter("://")
