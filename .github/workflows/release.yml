@@ -60,7 +60,7 @@ jobs:
           sha256sum "$APK"
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner -type f | sort | tail -n 1)
           "$APKSIGNER" verify --print-certs "$APK" | tee certs.txt
-          EXPECTED=1b9c2c44bf35547b0acc0195381827dc99bf55e0b10a7ae97186f37ba1d48f95
+          EXPECTED=ce850ce4fcfbc581b254005e5722decb11fa8d363d7260471d6454df4c01c0a2
           if ! grep -qi "$EXPECTED" certs.txt; then
             echo "بصمة الشهادة لا تطابق مفتاح v2 — أوقف النشر"
             exit 1
