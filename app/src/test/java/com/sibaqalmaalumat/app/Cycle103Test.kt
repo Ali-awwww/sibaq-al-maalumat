@@ -40,7 +40,6 @@ class Cycle103Test {
         // Scoring path used by RaceViewModel: beforeBot && !tooFast.
         assertEquals(5, Scoring.pointsForAnswer(true, beforeBot = false))
         assertEquals(10, Scoring.pointsForAnswer(true, beforeBot = true))
-        assertEquals(10, Scoring.pointsForAnswer(true, beforeBot = false, doubled = true))
     }
 
     // ---- Teacher report ----

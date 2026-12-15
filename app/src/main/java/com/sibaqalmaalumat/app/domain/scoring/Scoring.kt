@@ -15,10 +15,9 @@ import kotlin.math.roundToInt
 object Scoring {
 
     /** Points for one answer in a live race. */
-    fun pointsForAnswer(correct: Boolean, beforeBot: Boolean, doubled: Boolean = false): Int {
+    fun pointsForAnswer(correct: Boolean, beforeBot: Boolean): Int {
         if (!correct) return 0
-        val base = if (beforeBot) 10 else 5
-        return if (doubled) base * 2 else base
+        return if (beforeBot) 10 else 5
     }
 
     /** Points for one answer in an async match (10 first half / 5 second half). */

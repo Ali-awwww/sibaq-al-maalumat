@@ -151,12 +151,12 @@ class RulesTest {
     }
 
     @Test fun `using a power consumes one and fails when empty`() {
-        var inv = PowerInventory.add(emptyMap(), Power.FREEZE, 2)
-        inv = PowerInventory.use(inv, Power.FREEZE)!!
-        assertEquals(1, PowerInventory.count(inv, Power.FREEZE))
-        inv = PowerInventory.use(inv, Power.FREEZE)!!
-        assertEquals(0, PowerInventory.count(inv, Power.FREEZE))
-        assertNull(PowerInventory.use(inv, Power.FREEZE))
+        var inv = PowerInventory.add(emptyMap(), Power.REMOVE_TWO, 2)
+        inv = PowerInventory.use(inv, Power.REMOVE_TWO)!!
+        assertEquals(1, PowerInventory.count(inv, Power.REMOVE_TWO))
+        inv = PowerInventory.use(inv, Power.REMOVE_TWO)!!
+        assertEquals(0, PowerInventory.count(inv, Power.REMOVE_TWO))
+        assertNull(PowerInventory.use(inv, Power.REMOVE_TWO))
     }
 
     // ---- Weekly league ----

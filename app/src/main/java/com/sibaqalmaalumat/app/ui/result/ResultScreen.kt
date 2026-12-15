@@ -155,7 +155,7 @@ fun ResultScreen(
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "نقاطك: إجابة صحيحة قبل الخصم 10 نقاط، وبعده 5، وقدرة المضاعفة تجعلها الضعف.",
+                    text = "نقاطك: إجابة صحيحة قبل الخصم 10 نقاط، وبعده 5. قدراتك في كل سباق: تخطٍّ، حذف خيارين، ووقت إضافي.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,

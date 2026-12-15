@@ -100,8 +100,10 @@ object GhostLink {
                 parts.size == 5 && parts[0] == "v2" -> {
                     if (parts[1].isBlank()) return null
                     val qids = parseIds(parts[3]) ?: return null
-                    // A ghost score above twice the maximum (double-power
-                    // cap) is not a recorded round; reject the link
+                    // A ghost score above twice the maximum is not a
+                    // recorded round (twice, not once, so honest links
+                    // recorded before double was retired still open);
+                    // reject the link
                     // instead of starting an unwinnable race.
                     val score = parts[4].toIntOrNull()
                         ?.takeIf { it in 0..qids.size * 20 } ?: return null

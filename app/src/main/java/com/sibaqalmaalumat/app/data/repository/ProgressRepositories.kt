@@ -7,6 +7,7 @@ import com.sibaqalmaalumat.app.data.local.SibaqDatabase
 import com.sibaqalmaalumat.app.domain.model.Power
 import com.sibaqalmaalumat.app.domain.scoring.Scoring
 import com.sibaqalmaalumat.app.domain.usecase.PowerInventory
+import com.sibaqalmaalumat.app.domain.usecase.PowerRules
 import com.sibaqalmaalumat.app.domain.usecase.QuestRules
 
 /**
@@ -100,7 +101,17 @@ class PowerRepository(private val db: SibaqDatabase) {
 
     suspend fun inventory(): Map<Power, Int> {
         val rows = db.powerDao().all()
-        return Power.entries.associateWith { p -> rows.firstOrNull { it.kind == p.id }?.count ?: 0 }
+        val converted = PowerRules.convertLegacyInventory(rows.associate { it.kind to it.count })
+        // Persist the conversion if a retired kind (freeze/double) is
+        // still stored — the 2 -> 3 migration normally does this, but a
+        // row that slipped through must convert, never vanish silently.
+        if (rows.any { it.kind in PowerRules.LEGACY_CONVERSION }) {
+            converted.forEach { (power, count) ->
+                db.powerDao().upsert(PowerInventoryEntity(kind = power.id, count = count))
+            }
+            PowerRules.LEGACY_CONVERSION.keys.forEach { db.powerDao().delete(it) }
+        }
+        return converted
     }
 
     suspend fun add(power: Power, amount: Int = 1): Map<Power, Int> {

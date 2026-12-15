@@ -19,12 +19,16 @@ class Slice6RulesTest {
 
     @Test fun `duration above the longest legit race is rejected`() {
         // Wall-clock duration includes 3 s feedback per answer, up to 3
-        // tiebreak questions, and the opponent wait: the longest legit
-        // 10x15 race is 13*18 + 30 = 264 s. A slow-but-honest 170 s
-        // (answering at 14 s of 15, plus feedback) must pass.
+        // tiebreak questions, one extra-time grant (+8 at 15 s), and the
+        // opponent wait: the longest legit 10x15 race is
+        // 13*18 + 8 + 30 = 272 s. A slow-but-honest 170 s (answering at
+        // 14 s of 15, plus feedback) must pass, and so must a race that
+        // spends extra-time on the last question and answers at the
+        // extended deadline (272 s) — without the grant term it would
+        // cross the old 264 s cap and silently lose Elo.
         assertTrue(EloGuard.isPlausibleResult(questionCount = 10, questionSeconds = 15, score = 80, durationSeconds = 170))
-        assertTrue(EloGuard.isPlausibleResult(questionCount = 10, questionSeconds = 15, score = 80, durationSeconds = 264))
-        assertFalse(EloGuard.isPlausibleResult(questionCount = 10, questionSeconds = 15, score = 80, durationSeconds = 265))
+        assertTrue(EloGuard.isPlausibleResult(questionCount = 10, questionSeconds = 15, score = 80, durationSeconds = 272))
+        assertFalse(EloGuard.isPlausibleResult(questionCount = 10, questionSeconds = 15, score = 80, durationSeconds = 273))
     }
 
     @Test fun `score above double the maximum is rejected`() {

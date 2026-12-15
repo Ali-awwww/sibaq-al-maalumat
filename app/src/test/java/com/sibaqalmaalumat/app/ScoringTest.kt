@@ -20,13 +20,6 @@ class ScoringTest {
         assertEquals(0, Scoring.pointsForAnswer(correct = false, beforeBot = false))
     }
 
-    @Test fun `doubled correct before bot is 20`() {
-        assertEquals(20, Scoring.pointsForAnswer(correct = true, beforeBot = true, doubled = true))
-    }
-
-    @Test fun `doubled correct after bot is 10`() {
-        assertEquals(10, Scoring.pointsForAnswer(correct = true, beforeBot = false, doubled = true))
-    }
 
     @Test fun `async first half is 10 second half is 5`() {
         assertEquals(10, Scoring.pointsForAsyncAnswer(correct = true, answeredInFirstHalf = true))

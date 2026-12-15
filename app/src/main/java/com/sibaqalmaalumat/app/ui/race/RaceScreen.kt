@@ -210,7 +210,7 @@ fun RaceScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TimerRing(secondsLeft = secondsLeft, totalSeconds = s.questionSeconds)
+            TimerRing(secondsLeft = secondsLeft, totalSeconds = s.effectiveQuestionSeconds)
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 if (modeSecondsLeft != null) {
                     Text(
@@ -260,6 +260,7 @@ fun RaceScreen(
             lastAnswer = lastAnswer,
             displayOptions = displayOptions,
             pickedOrder = pickedOrder,
+            removedOptionIndices = s.removedOptionIndices,
             onAnswer = { viewModel.answer(it) },
             onToggleOrder = { viewModel.toggleOrderOption(it) },
             onConfirmOrder = { viewModel.confirmOrder() },
@@ -329,19 +330,43 @@ fun RaceScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                PowerButton(icon = "⏭️", label = "تخطّ", enabled = Power.SKIP in s.powersLeft, modifier = Modifier.weight(1f)) {
+                PowerButton(icon = Power.SKIP.emoji, label = "تخطّ", enabled = Power.SKIP in s.powersLeft, modifier = Modifier.weight(1f)) {
                     viewModel.usePower(Power.SKIP)
                 }
-                PowerButton(icon = "🧊", label = "جمّد", enabled = Power.FREEZE in s.powersLeft, modifier = Modifier.weight(1f)) {
-                    viewModel.usePower(Power.FREEZE)
+                // Remove-two is disabled (not consumed) on ORDER and
+                // صح/خطأ questions, where it cannot apply.
+                val removeTwoApplicable =
+                    com.sibaqalmaalumat.app.domain.usecase.PowerRules.canRemoveTwo(question)
+                PowerButton(
+                    icon = Power.REMOVE_TWO.emoji,
+                    label = "احذف خيارين",
+                    enabled = Power.REMOVE_TWO in s.powersLeft && removeTwoApplicable,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    viewModel.usePower(Power.REMOVE_TWO)
                 }
-                PowerButton(icon = "✖️", label = "ضاعف", enabled = Power.DOUBLE in s.powersLeft, modifier = Modifier.weight(1f)) {
-                    viewModel.usePower(Power.DOUBLE)
+                PowerButton(
+                    icon = Power.EXTRA_TIME.emoji,
+                    label = "وقت إضافي",
+                    enabled = Power.EXTRA_TIME in s.powersLeft,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    viewModel.usePower(Power.EXTRA_TIME)
                 }
             }
-            if (s.doubledNext) {
+            if (Power.REMOVE_TWO in s.powersLeft &&
+                !com.sibaqalmaalumat.app.domain.usecase.PowerRules.canRemoveTwo(question)
+            ) {
                 Text(
-                    "الإجابة الصحيحة التالية بنقاط مضاعفة مرتين",
+                    "حذف خيارين لا ينطبق على أسئلة الترتيب وصح/خطأ — لن يُستهلك هنا",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+            if (s.questionBonusSeconds > 0) {
+                Text(
+                    "وقت إضافي: +${s.questionBonusSeconds} ثوانٍ لهذا السؤال",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(top = 6.dp),
@@ -367,7 +392,7 @@ private fun PowerButton(
     onClick: () -> Unit,
 ) {
     // Icon and label are separate single-line texts (text-wrap-guard):
-    // one combined string let the ✖️ variation selector break «ضاعف»
+    // one combined string let an emoji variation selector break the label
     // onto a second line under its icon.
     OutlinedButton(
         onClick = onClick,
@@ -399,6 +424,7 @@ private fun QuestionCard(
     lastAnswer: com.sibaqalmaalumat.app.domain.model.AnswerRecord?,
     displayOptions: List<String>,
     pickedOrder: List<String>,
+    removedOptionIndices: Set<Int> = emptySet(),
     onAnswer: (Int) -> Unit,
     onToggleOrder: (String) -> Unit,
     onConfirmOrder: () -> Unit,
@@ -514,16 +540,18 @@ private fun QuestionCard(
                                 val originalIndex = question.displayOptions(english).indexOf(option)
                                 val isCorrect = originalIndex == question.correctIndex
                                 val isChosen = lastAnswer?.chosenIndex == originalIndex
+                                val isRemoved = originalIndex in removedOptionIndices
                                 val bg = when {
+                                    isRemoved -> MaterialTheme.colorScheme.surfaceVariant
                                     answered && isCorrect -> SibaqColors.AnswerGreen
                                     answered && isChosen -> Color(0xFFB3261E)
                                     else -> SibaqColors.AnswerColors[displayOptions.indexOf(option) % 4]
                                 }
                                 // White on the yellow answer is 2.38:1.
-                                val fg = if (bg == SibaqColors.AnswerYellow) {
-                                    Color(0xFF1A1206)
-                                } else {
-                                    Color.White
+                                val fg = when {
+                                    isRemoved -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    bg == SibaqColors.AnswerYellow -> Color(0xFF1A1206)
+                                    else -> Color.White
                                 }
                                 Box(
                                     modifier = Modifier
@@ -531,18 +559,27 @@ private fun QuestionCard(
                                         .heightIn(min = 72.dp)
                                         .clip(RoundedCornerShape(14.dp))
                                         .background(bg)
-                                        .semantics { contentDescription = "إجابة: $option" },
+                                        .semantics {
+                                            contentDescription =
+                                                if (isRemoved) "خيار محذوف: $option" else "إجابة: $option"
+                                        },
                                 ) {
                                     TextButton(
-                                        onClick = { if (!answered) onAnswer(originalIndex) },
-                                        enabled = !answered,
+                                        onClick = { if (!answered && !isRemoved) onAnswer(originalIndex) },
+                                        enabled = !answered && !isRemoved,
                                         modifier = Modifier.fillMaxSize(),
                                     ) {
                                         Text(
                                             text = option + when {
+                                                isRemoved -> " ✂"
                                                 answered && isCorrect -> " ✓"
                                                 answered && isChosen -> " ✗"
                                                 else -> ""
+                                            },
+                                            textDecoration = if (isRemoved) {
+                                                androidx.compose.ui.text.style.TextDecoration.LineThrough
+                                            } else {
+                                                null
                                             },
                                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                             color = fg,

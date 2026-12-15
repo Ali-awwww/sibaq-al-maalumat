@@ -116,20 +116,8 @@ class Round2TimerTest {
                     val delay = BotEngine.answerDelayMs(rng, bot, seconds)
                     assertTrue("$bot ${seconds}s delay=$delay", delay in 1 until seconds * 1000L)
                 }
-                // Even frozen, the bot lands inside the window.
-                assertTrue(
-                    "$bot ${seconds}s frozen",
-                    BotEngine.delayRangeMs(bot, seconds).last + BotEngine.freezeDelayMs(seconds) <
-                        seconds * 1000L,
-                )
             }
         }
-    }
-
-    @Test fun `freeze is a third of the window as it was at 15 seconds`() {
-        assertEquals(5000L, BotEngine.freezeDelayMs(15))
-        assertEquals(3333L, BotEngine.freezeDelayMs(10))
-        assertEquals(1666L, BotEngine.freezeDelayMs(5))
     }
 
     // ---- Campaign thresholds ----

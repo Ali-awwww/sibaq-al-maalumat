@@ -52,7 +52,7 @@ class Slice5RepositoriesTest {
         assertEquals(5, repo.inventory()[Power.SKIP])
         assertTrue(repo.use(Power.SKIP))
         assertEquals(4, repo.inventory()[Power.SKIP])
-        assertFalse(repo.use(Power.DOUBLE))
+        assertFalse(repo.use(Power.EXTRA_TIME))
     }
 
     @Test fun `quest counters advance and claims pay once`() = runBlocking {

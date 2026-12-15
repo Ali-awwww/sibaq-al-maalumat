@@ -4,7 +4,10 @@ package com.sibaqalmaalumat.app.domain.usecase
  * Anti-cheat guards (SPEC §2.2-ب): two cheap server-side checks before Elo
  * is applied. A result is implausible when its duration is below one second
  * per question, above the longest a real race can take, or its score
- * exceeds twice the maximum (double-power cap).
+ * exceeds twice the maximum (legacy cap: races recorded by pre-round-2
+ * clients could legitimately double one answer, and a mixed-version
+ * opponent must not silently lose Elo; new clients cannot exceed
+ * 10/question, so the cap only ever binds forged results).
  *
  * The measured duration is wall-clock from race start to finish, so the
  * longest legit race is not `questionCount * questionSeconds`: every
@@ -19,10 +22,19 @@ object EloGuard {
     /** Feedback shown after each answer (mirrors RaceViewModel.FEEDBACK_MS). */
     const val FEEDBACK_SECONDS = 3L
 
-    /** Longest legit wall-clock duration for a live race, in seconds. */
+    /**
+     * Longest legit wall-clock duration for a live race, in seconds.
+     * Includes ONE extra-time grant (the power is once per race):
+     * without it, an honest player who spends extra-time on the last
+     * question and answers at the extended deadline would cross the
+     * cap and silently lose Elo — the same failure the feedback and
+     * opponent-wait terms below already guard against.
+     */
     fun maxDurationSeconds(questionCount: Int, questionSeconds: Int): Long {
         val questions = questionCount + RoomRules.MAX_TIEBREAK_ROUNDS
-        return questions * (questionSeconds + FEEDBACK_SECONDS) + (questionSeconds + 15L)
+        return questions * (questionSeconds + FEEDBACK_SECONDS) +
+            PowerRules.extraTimeSeconds(questionSeconds) +
+            (questionSeconds + 15L)
     }
 
     fun isPlausibleResult(

@@ -199,7 +199,9 @@ class Round1DomainAuditTest {
     @Test fun `elo guard accepts a slow honest race`() {
         // 10 questions, answering at 14 s of 15 + 3 s feedback = 170 s.
         assertTrue(EloGuard.isPlausibleResult(10, 15, score = 80, durationSeconds = 170))
-        assertEquals(264L, EloGuard.maxDurationSeconds(10, 15))
+        // 13 questions (incl. tiebreaks) x 18 s + one extra-time grant
+        // (+8) + opponent wait 30 s = 272 s.
+        assertEquals(272L, EloGuard.maxDurationSeconds(10, 15))
     }
 
     @Test fun `elo queue decode dedupes and drops blank ids`() {

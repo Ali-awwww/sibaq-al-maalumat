@@ -23,10 +23,7 @@ import com.sibaqalmaalumat.app.domain.selection.Mulberry32
  * medium, x1/3 on hard — سراج 733-2033 ms on hard, قارئ 467-1400 ms —
  * so the bot's position inside the window, and the player's chance to
  * answer first for 10 points, stay exactly as calibrated, and the bot
- * always answers inside the window. The freeze power scales the same
- * way (was a fixed +5 s = 1/3 of 15 s; now 1/3 of the window, so a
- * frozen bot on hard still answers at most at ~3.7 s of 5 s instead of
- * being pushed past the timeout entirely).
+ * always answers inside the window.
  */
 object BotEngine {
 
@@ -62,13 +59,6 @@ object BotEngine {
         return (range.first + rng.nextDouble() * (range.last - range.first)).toLong()
             .coerceIn(range)
     }
-
-    /**
-     * Extra bot delay from the freeze power: 1/3 of the question window
-     * (5000 ms at the old fixed 15 s, 3333 ms at 10 s, 1666 ms at 5 s).
-     */
-    fun freezeDelayMs(questionSeconds: Int): Long =
-        questionSeconds.coerceAtLeast(1) * 1000L / 3
 
     /** Accuracy for a question difficulty at a bot level (SPEC §4.1). */
     fun accuracyFor(difficulty: Difficulty, bot: Bot = Bot.SIRAJ): Double = when (bot) {
