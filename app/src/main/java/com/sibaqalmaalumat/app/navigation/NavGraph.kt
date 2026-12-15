@@ -148,15 +148,14 @@ fun SibaqNavGraph(
     // from settings, persisted on every change, and passed to every mode
     // that accepts a category (training/survival/time-trial/tournament).
     // Daily/campaign/hifz and shared online sets stay fixed by design.
-    var selectedCategory by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) {
-        selectedCategory = QuestionCategories.normalize(
-            container.settings.selectedCategory.first(),
-        ) ?: ""
-    }
+    val savedCategory by container.settings.selectedCategory
+        .collectAsState(initial = "")
+    var categoryOverride by remember { mutableStateOf<String?>(null) }
+    val selectedCategory = categoryOverride
+        ?: QuestionCategories.normalize(savedCategory) ?: ""
     val onCategoryChange: (String) -> Unit = { chosen ->
         val normalized = QuestionCategories.normalize(chosen) ?: ""
-        selectedCategory = normalized
+        categoryOverride = normalized
         scope.launch { container.settings.setSelectedCategory(normalized) }
     }
     var team by remember { mutableStateOf<com.sibaqalmaalumat.app.data.local.TeamEntity?>(null) }
