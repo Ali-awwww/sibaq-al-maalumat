@@ -12,6 +12,11 @@ class TournamentViewModel : ViewModel() {
     private val _state = MutableStateFlow(TournamentRules.start())
     val state: StateFlow<TournamentRules.TournamentState> = _state.asStateFlow()
 
+    /** Start a tournament at the picked round length; locked for all rounds. */
+    fun begin(questionCount: Int) {
+        _state.value = TournamentRules.start(questionCount).copy(started = true)
+    }
+
     fun recordRound(won: Boolean) {
         _state.value = TournamentRules.afterRound(_state.value, won)
     }

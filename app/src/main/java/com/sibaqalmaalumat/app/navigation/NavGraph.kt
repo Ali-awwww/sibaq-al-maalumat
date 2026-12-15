@@ -147,6 +147,14 @@ fun SibaqNavGraph(
     LaunchedEffect(Unit) { team = container.teams.myTeam() }
     // Which online sheet is open ("random" / "friend" / "live"), null = none.
     var onlineSheet by remember { mutableStateOf<String?>(null) }
+    // The player's picked match length (5/10/15/20), remembered.
+    val savedQuestionCount by container.settings.questionCount
+        .collectAsState(
+            initial = com.sibaqalmaalumat.app.domain.usecase.MatchLength.DEFAULT,
+        )
+    val onSelectQuestionCount: (Int) -> Unit = { n ->
+        scope.launch { container.settings.setQuestionCount(n) }
+    }
     var spectateRoom by remember { mutableStateOf<Room?>(null) }
     val sheetState = rememberModalBottomSheetState()
     val onRaceReady: (LiveSession) -> Unit = { session ->
@@ -184,7 +192,11 @@ fun SibaqNavGraph(
                             restoreState = true
                         }
                     },
-                    onPlay = { navController.navigate(Route.Race.build(RaceMode.TRAINING.id)) },
+                    onPlay = {
+                            navController.navigate(
+                                Route.Race.build(RaceMode.TRAINING.id, count = savedQuestionCount),
+                            )
+                        },
                 )
             }
         },
@@ -223,14 +235,17 @@ fun SibaqNavGraph(
                     LaunchedEffect(Unit) { onlineVm.checkRejoin() }
                     HomeScreen(
                         viewModel = vm,
-                        onPlayNow = { bot ->
+                        onPlayNow = { bot, count ->
                             navController.navigate(
                                 Route.Race.build(
                                     RaceMode.TRAINING.id,
                                     opponent = bot.name.lowercase(),
+                                    count = count,
                                 ),
                             )
                         },
+                        questionCount = savedQuestionCount,
+                        onSelectQuestionCount = onSelectQuestionCount,
                         onMode = { mode ->
                             when (mode) {
                                 RaceMode.TIME_TRIAL_60 -> navController.navigate(Route.Race.build(RaceMode.TIME_TRIAL_60.id))
@@ -277,6 +292,7 @@ fun SibaqNavGraph(
                         navArgument("hifzType") { type = NavType.StringType; defaultValue = "" },
                         navArgument("category") { type = NavType.StringType; defaultValue = "" },
                         navArgument("opponent") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("count") { type = NavType.IntType; defaultValue = 0 },
                     ),
                 ) { entry ->
                     val modeId = entry.arguments?.getString("mode") ?: RaceMode.TRAINING.id
@@ -287,6 +303,7 @@ fun SibaqNavGraph(
                     val category = entry.arguments?.getString("category") ?: ""
                     val opponentId = entry.arguments?.getString("opponent") ?: ""
                     val opponent = Bot.entries.firstOrNull { it.name.lowercase() == opponentId } ?: Bot.SIRAJ
+                    val countArg = entry.arguments?.getInt("count") ?: 0
                     // Language + kids mode come from Settings (they were
                     // hardcoded off, so English questions never showed).
                     val language by container.settings.language.collectAsState(initial = "ar")
@@ -303,6 +320,9 @@ fun SibaqNavGraph(
                         onFinish = { navController.navigate(Route.Result.path) },
                         onQuit = { navController.popBackStack() },
                         opponent = opponent,
+                        // 0 = no explicit length on the route: deal the
+                        // player's remembered pick.
+                        questionCount = if (countArg > 0) countArg else savedQuestionCount,
                     )
                 }
                 composable(Route.Result.path) {
@@ -352,7 +372,9 @@ fun SibaqNavGraph(
                                     if (Achievement.CHAMPION.id !in profile.achievements) {
                                         container.profiles.save(
                                             profile.copy(
-                                                xp = profile.xp + Scoring.TOURNAMENT_WIN_XP,
+                                                xp = profile.xp + Scoring.tournamentChampionXp(
+                                                    tournamentVm.state.value.questionCount,
+                                                ),
                                                 achievements = profile.achievements + Achievement.CHAMPION.id,
                                             ),
                                         )
@@ -376,8 +398,13 @@ fun SibaqNavGraph(
                                     RaceMode.TOURNAMENT -> Route.Race.build(
                                         RaceMode.TOURNAMENT.id,
                                         opponent = tournamentVm.state.value.opponent.name.lowercase(),
+                                        count = tournamentVm.state.value.questionCount,
                                     )
-                                    else -> Route.Race.build(result.mode.id)
+                                    // Rematch deals the same length again.
+                                    else -> Route.Race.build(
+                                        result.mode.id,
+                                        count = result.questionCount,
+                                    )
                                 }
                                 navController.navigate(raceRoute) {
                                     popUpTo(Route.Home.path)
@@ -414,6 +441,7 @@ fun SibaqNavGraph(
                                         Route.Race.build(
                                             RaceMode.TOURNAMENT.id,
                                             opponent = tournamentState.opponent.name.lowercase(),
+                                            count = tournamentState.questionCount,
                                         ),
                                     ) {
                                         popUpTo(Route.Home.path)
@@ -422,7 +450,9 @@ fun SibaqNavGraph(
                             } else null,
                             endNote = if (isTournament) {
                                 when {
-                                    tournamentState.champion -> "🏆 بطل البطولة! كسبت 100 نقطة خبرة"
+                                    tournamentState.champion ->
+                                        "🏆 بطل البطولة! كسبت " +
+                                            "${Scoring.tournamentChampionXp(tournamentState.questionCount)} نقطة خبرة"
                                     tournamentState.over -> "انتهت البطولة — حاول مجدداً"
                                     else -> null
                                 }
@@ -480,14 +510,18 @@ fun SibaqNavGraph(
                 composable(Route.Tournament.path) {
                     TournamentScreen(
                         viewModel = tournamentVm,
-                        onPlayRound = { bot ->
+                        onPlayRound = { bot, count ->
                             navController.navigate(
                                 Route.Race.build(
                                     RaceMode.TOURNAMENT.id,
                                     opponent = bot.name.lowercase(),
+                                    count = count,
                                 ),
                             )
                         },
+                        questionCount = savedQuestionCount,
+                        onSelectQuestionCount = onSelectQuestionCount,
+                        onBeginTournament = { count -> tournamentVm.begin(count) },
                         onBack = { navController.popBackStack() },
                         onHome = {
                             navController.navigate(Route.Home.path) {
@@ -510,11 +544,17 @@ fun SibaqNavGraph(
                     val vm = remember { HifzViewModel(container.db) }
                     HifzScreen(
                         viewModel = vm,
-                        onTrain = { type ->
+                        onTrain = { type, count ->
                             navController.navigate(
-                                Route.Race.build(RaceMode.HIFZ.id, hifzType = type?.id ?: ""),
+                                Route.Race.build(
+                                    RaceMode.HIFZ.id,
+                                    hifzType = type?.id ?: "",
+                                    count = count,
+                                ),
                             )
                         },
+                        questionCount = savedQuestionCount,
+                        onSelectQuestionCount = onSelectQuestionCount,
                         onBack = { navController.popBackStack() },
                     )
                 }
@@ -628,7 +668,9 @@ fun SibaqNavGraph(
                             online = container.online,
                             onBack = { navController.popBackStack() },
                             onStartMyRace = {
-                                navController.navigate(Route.Race.build(RaceMode.TRAINING.id)) {
+                                navController.navigate(
+                                    Route.Race.build(RaceMode.TRAINING.id, count = savedQuestionCount),
+                                ) {
                                     popUpTo(Route.Home.path)
                                 }
                             },
@@ -670,7 +712,9 @@ fun SibaqNavGraph(
                     onRaceReady = onRaceReady,
                     onBotRace = {
                         onlineSheet = null
-                        navController.navigate(Route.Race.build(RaceMode.TRAINING.id))
+                        navController.navigate(
+                            Route.Race.build(RaceMode.TRAINING.id, count = savedQuestionCount),
+                        )
                     },
                     onDismiss = { onlineSheet = null },
                 )

@@ -55,7 +55,7 @@ import com.sibaqalmaalumat.app.ui.theme.SibaqColors
 @Composable
 fun HomeScreen(
     viewModel: HomeViewModel,
-    onPlayNow: (com.sibaqalmaalumat.app.domain.model.Bot) -> Unit,
+    onPlayNow: (com.sibaqalmaalumat.app.domain.model.Bot, Int) -> Unit,
     onMode: (RaceMode) -> Unit,
     onOpenProfile: () -> Unit,
     onOpenCampaign: () -> Unit,
@@ -73,6 +73,9 @@ fun HomeScreen(
     onDismissUpdate: () -> Unit = {},
     rejoinable: MatchCacheEntity? = null,
     onRejoin: () -> Unit = {},
+    /** Remembered match-length pick (5/10/15/20) + its persistence. */
+    questionCount: Int = com.sibaqalmaalumat.app.domain.usecase.MatchLength.DEFAULT,
+    onSelectQuestionCount: (Int) -> Unit = {},
 ) {
     val ui by viewModel.ui.collectAsState()
     var showHowTo by remember { mutableStateOf(false) }
@@ -85,6 +88,8 @@ fun HomeScreen(
     var selectedBot by remember {
         mutableStateOf(com.sibaqalmaalumat.app.domain.model.Bot.SIRAJ)
     }
+    // Match length, chosen by the player and remembered (Ali).
+    var selectedCount by remember(questionCount) { mutableStateOf(questionCount) }
     val sheetState = rememberModalBottomSheetState()
 
     Column(
@@ -157,9 +162,17 @@ fun HomeScreen(
                         }
                     }
                 }
+                Spacer(modifier = Modifier.height(12.dp))
+                com.sibaqalmaalumat.app.ui.components.QuestionCountPicker(
+                    selectedCount = selectedCount,
+                    onSelectCount = { n ->
+                        selectedCount = n
+                        onSelectQuestionCount(n)
+                    },
+                )
                 Spacer(modifier = Modifier.height(10.dp))
                 Button(
-                    onClick = { onPlayNow(selectedBot) },
+                    onClick = { onPlayNow(selectedBot, selectedCount) },
                     modifier = Modifier.fillMaxWidth().height(60.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
                     shape = RoundedCornerShape(16.dp),
@@ -177,7 +190,7 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                     Text("1. أجب عن السؤال قبل انتهاء الوقت.", style = MaterialTheme.typography.bodyMedium)
                     Text("2. الإجابة قبل الخصم تمنحك 10 نقاط، وبعده 5.", style = MaterialTheme.typography.bodyMedium)
-                    Text("3. أكمل 10 أسئلة وافُز بالسباق!", style = MaterialTheme.typography.bodyMedium)
+                    Text("3. أكمل $selectedCount أسئلة وافُز بالسباق!", style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
@@ -358,7 +371,7 @@ fun HomeScreen(
         Spacer(modifier = Modifier.height(8.dp))
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ModeCard("🎯 تدريب", "ضد ${selectedBot.nameAr}", ready = true, modifier = Modifier.weight(1f)) { onPlayNow(selectedBot) }
+                ModeCard("🎯 تدريب", "ضد ${selectedBot.nameAr} · $selectedCount أسئلة", ready = true, modifier = Modifier.weight(1f)) { onPlayNow(selectedBot, selectedCount) }
                 ModeCard("🔥 البقاء", "خطأ واحد ينهي السباق", ready = true, modifier = Modifier.weight(1f)) { onMode(RaceMode.SURVIVAL) }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

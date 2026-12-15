@@ -130,7 +130,7 @@ class ScreenshotTest {
             ScreenTheme(theme = "dark") {
                 HomeScreen(
                     viewModel = vm,
-                    onPlayNow = {},
+                    onPlayNow = { _, _ -> },
                     onMode = {},
                     onOpenProfile = {},
                     onOpenCampaign = {},
@@ -158,7 +158,7 @@ class ScreenshotTest {
             ScreenTheme(theme = "light") {
                 HomeScreen(
                     viewModel = vm,
-                    onPlayNow = {},
+                    onPlayNow = { _, _ -> },
                     onMode = {},
                     onOpenProfile = {},
                     onOpenCampaign = {},
@@ -317,7 +317,7 @@ class ScreenshotTest {
         val vm = HifzViewModel(db)
         composeRule.setContent {
             ScreenTheme(theme = "dark") {
-                HifzScreen(viewModel = vm, onTrain = {}, onBack = {})
+                HifzScreen(viewModel = vm, onTrain = { _, _ -> }, onBack = {})
             }
         }
         composeRule.waitForIdle()
@@ -666,7 +666,7 @@ class ScreenshotTest {
         val vm = HifzViewModel(db)
         composeRule.setContent {
             ScreenTheme(theme = "light") {
-                HifzScreen(viewModel = vm, onTrain = {}, onBack = {})
+                HifzScreen(viewModel = vm, onTrain = { _, _ -> }, onBack = {})
             }
         }
         composeRule.waitForIdle()
@@ -925,7 +925,7 @@ class ScreenshotTest {
         composeRule.setContent {
             ScreenTheme(theme = "dark") {
                 com.sibaqalmaalumat.app.ui.tournament.TournamentScreen(
-                    viewModel = vm, onPlayRound = {}, onBack = {}, onHome = {},
+                    viewModel = vm, onPlayRound = { _, _ -> }, onBack = {}, onHome = {},
                 )
             }
         }
@@ -1014,7 +1014,7 @@ class ScreenshotTest {
                     ) {
                         HomeScreen(
                             viewModel = vm,
-                            onPlayNow = {},
+                            onPlayNow = { _, _ -> },
                             onMode = {},
                             onOpenProfile = {},
                             onOpenCampaign = {},

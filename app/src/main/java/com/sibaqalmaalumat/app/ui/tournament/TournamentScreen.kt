@@ -34,11 +34,25 @@ import com.sibaqalmaalumat.app.ui.theme.SibaqColors
 @Composable
 fun TournamentScreen(
     viewModel: TournamentViewModel,
-    onPlayRound: (Bot) -> Unit,
+    onPlayRound: (Bot, Int) -> Unit,
     onBack: () -> Unit,
     onHome: () -> Unit,
+    /** Remembered match-length pick + its persistence. */
+    questionCount: Int = com.sibaqalmaalumat.app.domain.usecase.MatchLength.DEFAULT,
+    onSelectQuestionCount: (Int) -> Unit = {},
+    /** Lock the picked length when round 1 starts. */
+    onBeginTournament: (Int) -> Unit = {},
 ) {
     val state by viewModel.state.collectAsState()
+    var selectedCount by androidx.compose.runtime.remember(questionCount) {
+        androidx.compose.runtime.mutableStateOf(questionCount)
+    }
+    // The length can be picked before round 1 (and again for a new
+    // tournament); once started it is locked for all 3 rounds.
+    val canPickLength = !state.started || state.over
+    val roundLength = if (canPickLength) selectedCount else state.questionCount
+    val championXp = com.sibaqalmaalumat.app.domain.scoring.Scoring
+        .tournamentChampionXp(roundLength)
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -49,10 +63,21 @@ fun TournamentScreen(
         Text("👑 بطولة الموسم", style = MaterialTheme.typography.displaySmall)
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            "3 جولات إقصائية — خسارة جولة تنهي البطولة، والفوز بالثلاث يمنحك لقب «بطل البطولة» و100 نقطة خبرة.",
+            "3 جولات إقصائية — خسارة جولة تنهي البطولة، والفوز بالثلاث يمنحك لقب «بطل البطولة» و$championXp نقطة خبرة.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (canPickLength) {
+            Spacer(modifier = Modifier.height(14.dp))
+            com.sibaqalmaalumat.app.ui.components.QuestionCountPicker(
+                selectedCount = selectedCount,
+                onSelectCount = { n ->
+                    selectedCount = n
+                    onSelectQuestionCount(n)
+                },
+                label = "عدد أسئلة كل جولة",
+            )
+        }
         Spacer(modifier = Modifier.height(16.dp))
 
         TournamentRules.roundOpponents().forEachIndexed { index, bot ->
@@ -78,7 +103,7 @@ fun TournamentScreen(
                             state.over && state.champion -> "فزت بها ✓"
                             state.over && round > state.round -> "لم تصل إليها"
                             done -> if (round < state.round) "فزت بها ✓" else "خسرتها ✗"
-                            current -> "جولتك الآن — 10 أسئلة"
+                            current -> "جولتك الآن — $roundLength أسئلة"
                             else -> "بانتظار فوزك بالجولة السابقة"
                         },
                         style = MaterialTheme.typography.bodyMedium,
@@ -87,7 +112,10 @@ fun TournamentScreen(
                     if (current) {
                         Spacer(modifier = Modifier.height(10.dp))
                         Button(
-                            onClick = { onPlayRound(bot) },
+                            onClick = {
+                                if (!state.started) onBeginTournament(selectedCount)
+                                onPlayRound(bot, roundLength)
+                            },
                             modifier = Modifier.fillMaxWidth().height(52.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
                         ) {
@@ -101,7 +129,7 @@ fun TournamentScreen(
         if (state.over) {
             Spacer(modifier = Modifier.height(16.dp))
             Text(
-                text = if (state.champion) "🏆 بطل البطولة! كسبت 100 نقطة خبرة" else "انتهت البطولة — حاول مجدداً في المرة القادمة",
+                text = if (state.champion) "🏆 بطل البطولة! كسبت $championXp نقطة خبرة" else "انتهت البطولة — حاول مجدداً في المرة القادمة",
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.primary,
                 textAlign = TextAlign.Center,
