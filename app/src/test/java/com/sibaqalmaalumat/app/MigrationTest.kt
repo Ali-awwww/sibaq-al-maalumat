@@ -12,6 +12,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.sibaqalmaalumat.app.data.local.MIGRATION_1_2
+import com.sibaqalmaalumat.app.data.local.MIGRATION_2_3
 import com.sibaqalmaalumat.app.data.local.SibaqDatabase
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -117,6 +118,12 @@ interface V1ProfileDao {
     fun upsert(profile: V1ProfileEntity)
 }
 
+@Dao
+interface V1PowerDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun upsert(power: V1PowerInventoryEntity)
+}
+
 @Database(
     entities = [
         V1QuestionEntity::class,
@@ -132,6 +139,7 @@ interface V1ProfileDao {
 )
 abstract class SibaqDatabaseV1 : RoomDatabase() {
     abstract fun profileDao(): V1ProfileDao
+    abstract fun powerDao(): V1PowerDao
 }
 
 /**
@@ -145,7 +153,7 @@ abstract class SibaqDatabaseV1 : RoomDatabase() {
 class MigrationTest {
 
     @Test
-    fun `v1 database migrates to v2 keeping the profile and adding tables`() {
+    fun `v1 database migrates to v3 keeping the profile and converting retired powers`() {
         runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val dbFile = context.getDatabasePath("migration-test.db")
@@ -156,11 +164,15 @@ class MigrationTest {
         val v1 = Room.databaseBuilder(context, SibaqDatabaseV1::class.java, "migration-test.db")
             .allowMainThreadQueries().build()
         v1.profileDao().upsert(V1ProfileEntity(name = "أبو معاذ", xp = 370, wins = 12))
+        // Retired powers held before round 2: must convert 1:1, not vanish.
+        v1.powerDao().upsert(V1PowerInventoryEntity(kind = "skip", count = 2))
+        v1.powerDao().upsert(V1PowerInventoryEntity(kind = "freeze", count = 3))
+        v1.powerDao().upsert(V1PowerInventoryEntity(kind = "double", count = 5))
         v1.close()
 
-        // Open as v2: the migration must run.
+        // Open as v3: both migrations must run.
         val v2 = Room.databaseBuilder(context, SibaqDatabase::class.java, "migration-test.db")
-            .addMigrations(MIGRATION_1_2)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
             .allowMainThreadQueries().build()
         val profile = v2.profileDao().get()
         assertNotNull(profile)
@@ -173,6 +185,9 @@ class MigrationTest {
             com.sibaqalmaalumat.app.data.local.QuestStateEntity("2026-12-12", "play-race", 1, false),
         )
         assertEquals(1, v2.questDao().byDate("2026-12-12").size)
+        // freeze -> remove-two, double -> extra-time, skip untouched.
+        val powers = v2.powerDao().all().associate { it.kind to it.count }
+        assertEquals(mapOf("skip" to 2, "remove-two" to 3, "extra-time" to 5), powers)
         v2.weeklyLeagueDao().upsert(
             com.sibaqalmaalumat.app.data.local.WeeklyLeagueEntity("2026-W50", 120, "BRONZE"),
         )

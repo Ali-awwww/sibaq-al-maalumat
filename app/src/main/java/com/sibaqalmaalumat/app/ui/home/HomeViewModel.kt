@@ -30,7 +30,7 @@ data class HomeUiState(
     val profile: Profile = Profile(),
     val streakDays: Int = 0,
     val giftAvailable: Boolean = false,
-    /** Text of the gift just claimed ("+25 XP" / "+1 تجميد"), null until claimed. */
+    /** Text of the gift just claimed ("+25 XP" / "قدرة وقت إضافي إضافية"), null until claimed. */
     val giftResult: String? = null,
     val dailyDone: Boolean = false,
     val questsDone: Int = 0,

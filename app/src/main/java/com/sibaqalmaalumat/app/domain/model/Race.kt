@@ -18,11 +18,16 @@ enum class RaceMode(val id: String, val labelAr: String, val needsInternet: Bool
     GHOST("ghost", "سباق شبح", needsInternet = true),
 }
 
-/** One-time powers (SPEC §4.1) — once per race. */
+/**
+ * One-time powers — once per race. Ali's final set (round 2): skip,
+ * remove-two, extra-time. Freeze/double were retired and replaced;
+ * stored inventory of the retired kinds is converted 1:1 by the
+ * 2 -> 3 database migration (freeze -> remove-two, double -> extra-time).
+ */
 enum class Power(val id: String, val labelAr: String, val emoji: String) {
     SKIP("skip", "تخطّ", "⏭️"),
-    FREEZE("freeze", "جمّد الخصم", "🧊"),
-    DOUBLE("double", "ضاعف التالية", "✖️");
+    REMOVE_TWO("remove-two", "احذف خيارين", "✂️"),
+    EXTRA_TIME("extra-time", "وقت إضافي", "⏳");
 }
 
 /**
@@ -102,9 +107,11 @@ data class RaceState(
     val botAnsweredCurrent: Boolean = false,
     val botCorrectCurrent: Boolean = false,
     /** Powers still unused in this race. */
-    val powersLeft: Set<Power> = setOf(Power.SKIP, Power.FREEZE, Power.DOUBLE),
-    val doubledNext: Boolean = false,
-    val frozenUntilMs: Long = 0L,
+    val powersLeft: Set<Power> = Power.entries.toSet(),
+    /** Option indices removed by remove-two on the current question. */
+    val removedOptionIndices: Set<Int> = emptySet(),
+    /** Extra seconds granted by extra-time on the current question. */
+    val questionBonusSeconds: Int = 0,
     val answers: List<AnswerRecord> = emptyList(),
     val feedbackUntilMs: Long = 0L,
     val finished: Boolean = false,
@@ -132,6 +139,8 @@ data class RaceState(
     val waitingForOpponent: Boolean = false,
 ) {
     val currentQuestion: Question? get() = questions.getOrNull(questionIndex)
+    /** This question's full window: base seconds + extra-time bonus. */
+    val effectiveQuestionSeconds: Int get() = questionSeconds + questionBonusSeconds
     /** Regular questions (excluding spare tiebreak questions). */
     val totalQuestions: Int get() = if (regularQuestionCount > 0) regularQuestionCount else questions.size
     val isLastQuestion: Boolean get() =

@@ -96,7 +96,7 @@ data class DailyStateEntity(
     val rewardClaimedToday: Boolean = false,
 )
 
-/** Power inventory: one row per kind (SKIP / FREEZE / DOUBLE), 0-5. */
+/** Power inventory: one row per kind (skip / remove-two / extra-time), 0-5. */
 @Entity(tableName = "power_inventory")
 data class PowerInventoryEntity(
     @PrimaryKey val kind: String,
@@ -201,4 +201,7 @@ interface PowerDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(power: PowerInventoryEntity)
+
+    @Query("DELETE FROM power_inventory WHERE kind = :kind")
+    suspend fun delete(kind: String)
 }

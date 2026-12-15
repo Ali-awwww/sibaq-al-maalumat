@@ -26,6 +26,7 @@ import com.sibaqalmaalumat.app.domain.selection.QuestionSelection
 import com.sibaqalmaalumat.app.domain.selection.seededShuffle
 import com.sibaqalmaalumat.app.domain.usecase.BotEngine
 import com.sibaqalmaalumat.app.domain.usecase.CampaignRules
+import com.sibaqalmaalumat.app.domain.usecase.PowerRules
 import com.sibaqalmaalumat.app.util.Haptics
 import com.sibaqalmaalumat.app.util.Sounds
 import kotlinx.coroutines.Job
@@ -351,8 +352,16 @@ class RaceViewModel(
         val s = _state.value ?: return
         answeredCurrent = false
         _pickedOrder.value = emptyList()
-        _state.update { it?.copy(questionStartedAtMs = nowMs(), botAnsweredCurrent = false, botCorrectCurrent = false) }
-        _secondsLeft.value = QUESTION_SECONDS
+        _state.update {
+            it?.copy(
+                questionStartedAtMs = nowMs(),
+                botAnsweredCurrent = false,
+                botCorrectCurrent = false,
+                removedOptionIndices = emptySet(),
+                questionBonusSeconds = 0,
+            )
+        }
+        _secondsLeft.value = s.questionSeconds
         startTimer()
         scheduleBot()
     }
@@ -366,7 +375,7 @@ class RaceViewModel(
                 if (s.finished) return@launch
                 val now = nowMs()
                 val elapsed = now - s.questionStartedAtMs
-                val left = s.questionSeconds - (elapsed / 1000).toInt()
+                val left = s.effectiveQuestionSeconds - (elapsed / 1000).toInt()
                 _secondsLeft.value = left.coerceAtLeast(0)
                 if (s.modeEndsAtMs > 0) {
                     val modeLeft = ((s.modeEndsAtMs - now) / 1000).toInt()
@@ -430,19 +439,18 @@ class RaceViewModel(
         return Triple(newOpponentScore, true, botCorrect)
     }
 
-    /** The bot answers after a random delay for its level (SPEC §4.1). Frozen = waits 5 s. */
+    /** The bot answers after a random delay for its level (SPEC §4.1). */
     private fun scheduleBot() {
         if (!timersEnabled) return
         botJob?.cancel()
         val s = _state.value ?: return
         if (!hasBotOpponent(s.mode)) return // No bot in these modes (SPEC §4.1); live races use the link.
         botJob = viewModelScope.launch {
-            val frozen = s.frozenUntilMs > nowMs()
             // A ghost replays the recorded round: it answers halfway
             // through the question, correctly exactly when the original
             // player did (slice 7, SPEC §4.11).
             val isGhost = s.mode == RaceMode.GHOST
-            val delayMs = if (isGhost) (s.questionSeconds * 500L) else BotEngine.answerDelayMs(rng, botOpponent) + if (frozen) 5000L else 0L
+            val delayMs = if (isGhost) (s.questionSeconds * 500L) else BotEngine.answerDelayMs(rng, botOpponent)
             delay(delayMs)
             val current = _state.value ?: return@launch
             if (answeredCurrent || current.finished) return@launch
@@ -478,6 +486,7 @@ class RaceViewModel(
         val s = _state.value ?: return
         if (answeredCurrent || s.finished) return
         val q = s.currentQuestion ?: return
+        if (optionIndex in s.removedOptionIndices) return
         val correct = optionIndex == q.correctIndex
         recordAnswer(chosenIndex = optionIndex, chosenOrder = null, correct = correct)
     }
@@ -520,7 +529,6 @@ class RaceViewModel(
         timerJob?.cancel()
         botJob?.cancel()
         val beforeBot = !s.botAnsweredCurrent
-        val doubled = s.doubledNext
         val answerTime = nowMs() - s.questionStartedAtMs
         // Anti-cheat (v1.0.3): online correct answers faster than readable
         // lose only the speed bonus; offline is never flagged.
@@ -530,10 +538,13 @@ class RaceViewModel(
         // time, 5 in the second — pointsForAsyncAnswer existed but was
         // never wired, so every correct async answer scored 10.
         val points = if (s.mode == RaceMode.ASYNC) {
+            // First half of the ORIGINAL window: extra-time extends the
+            // deadline but must not move this boundary, or it would buy
+            // the 10-point half the opponent never had.
             val firstHalf = answerTime * 2 <= s.questionSeconds * 1000L
-            Scoring.pointsForAsyncAnswer(correct, firstHalf) * if (doubled) 2 else 1
+            Scoring.pointsForAsyncAnswer(correct, firstHalf)
         } else {
-            Scoring.pointsForAnswer(correct, beforeBot && !tooFast, doubled)
+            Scoring.pointsForAnswer(correct, beforeBot && !tooFast)
         }
         val (opponentScore, botAnswered, botCorrect) = pendingBotResult(s, correct)
         val record = AnswerRecord(q, chosenIndex, chosenOrder, correct, points, answerTime, beforeBot, tooFast)
@@ -548,7 +559,6 @@ class RaceViewModel(
                 botCorrectCurrent = botCorrect,
                 streak = newStreak,
                 bestStreakInRace = maxOf(it.bestStreakInRace, newStreak),
-                doubledNext = false,
                 answers = it.answers + record,
                 feedbackUntilMs = nowMs() + FEEDBACK_MS,
             )
@@ -674,16 +684,32 @@ class RaceViewModel(
                     advance()
                 }
             }
-            Power.FREEZE -> {
+            Power.REMOVE_TWO -> {
+                // Not applicable (ORDER / صح-خطأ): never consumed. The UI
+                // disables the button there; this is the engine guard.
+                val q = s.currentQuestion ?: return
+                if (!PowerRules.canRemoveTwo(q)) return
                 sounds.click()
                 _state.update {
-                    it?.copy(powersLeft = it.powersLeft - power, frozenUntilMs = nowMs() + 5000L)
+                    it?.copy(
+                        powersLeft = it.powersLeft - power,
+                        removedOptionIndices = PowerRules.removedOptionIndices(q, rng),
+                    )
                 }
-                scheduleBot() // re-schedule with the freeze delay
             }
-            Power.DOUBLE -> {
+            Power.EXTRA_TIME -> {
+                // Already past the deadline: too late, never consumed.
+                val elapsedMs = nowMs() - s.questionStartedAtMs
+                if (elapsedMs >= s.effectiveQuestionSeconds * 1000L) return
                 sounds.click()
-                _state.update { it?.copy(powersLeft = it.powersLeft - power, doubledNext = true) }
+                val bonus = PowerRules.extraTimeSeconds(s.questionSeconds)
+                _state.update {
+                    it?.copy(
+                        powersLeft = it.powersLeft - power,
+                        questionBonusSeconds = it.questionBonusSeconds + bonus,
+                    )
+                }
+                _secondsLeft.value = _secondsLeft.value + bonus
             }
         }
     }
@@ -739,7 +765,13 @@ class RaceViewModel(
                         startOpponentPoll()
                         waitJob?.cancel()
                         waitJob = viewModelScope.launch {
-                            delay((s.questionSeconds + 15) * 1000L)
+                            // Opponent may spend extra-time on this last
+                            // question: their deadline is the window plus
+                            // the grant, then feedback + one poll.
+                            delay(
+                                (s.questionSeconds +
+                                    PowerRules.extraTimeSeconds(s.questionSeconds) + 15) * 1000L,
+                            )
                             waitExpired = true
                             finishRace()
                         }

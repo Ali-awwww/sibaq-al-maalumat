@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.sibaqalmaalumat.app.domain.usecase.PowerRules
 
 /**
  * Migration 1 -> 2 (BUILD-2): Elo rating on the profile row + the new
@@ -52,7 +53,34 @@ val MIGRATION_1_2: Migration = object : Migration(1, 2) {
     }
 }
 
-/** Single local Room database `sibaq.db`, version 2 (SPEC §5.1). */
+/**
+ * Migration 2 -> 3 (round 2): freeze/double retired, replaced by
+ * remove-two/extra-time (Ali's final three powers). Stored inventory
+ * converts 1:1 — freeze -> remove-two, double -> extra-time — merged
+ * and capped at 5 by [PowerRules.convertLegacyInventory], so no earned
+ * power is lost. No schema change: kinds are plain strings.
+ */
+val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        val rows = mutableMapOf<String, Int>()
+        db.query("SELECT kind, count FROM power_inventory").use { cursor ->
+            while (cursor.moveToNext()) {
+                rows[cursor.getString(0)] = cursor.getInt(1)
+            }
+        }
+        if (rows.keys.none { it in PowerRules.LEGACY_CONVERSION }) return
+        val converted = PowerRules.convertLegacyInventory(rows)
+        db.execSQL("DELETE FROM power_inventory")
+        converted.forEach { (power, count) ->
+            db.execSQL(
+                "INSERT INTO power_inventory (kind, count) VALUES (?, ?)",
+                arrayOf(power.id, count),
+            )
+        }
+    }
+}
+
+/** Single local Room database `sibaq.db`, version 3 (SPEC §5.1). */
 @Database(
     entities = [
         QuestionEntity::class,
@@ -70,7 +98,7 @@ val MIGRATION_1_2: Migration = object : Migration(1, 2) {
         TeacherSessionEntity::class,
         AsyncMatchCacheEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class SibaqDatabase : RoomDatabase() {
@@ -99,7 +127,7 @@ abstract class SibaqDatabase : RoomDatabase() {
                     context.applicationContext,
                     SibaqDatabase::class.java,
                     "sibaq.db",
-                ).addMigrations(MIGRATION_1_2).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
             }
 
         /** Test helper: in-memory database. */

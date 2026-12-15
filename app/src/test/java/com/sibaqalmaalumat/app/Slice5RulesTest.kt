@@ -96,8 +96,8 @@ class Slice5RulesTest {
         assertTrue(segments.any { it.xp == 50 })
         assertTrue(segments.any { it.xp == 100 })
         assertTrue(segments.any { it.power == Power.SKIP })
-        assertTrue(segments.any { it.power == Power.FREEZE })
-        assertTrue(segments.any { it.power == Power.DOUBLE })
+        assertTrue(segments.any { it.power == Power.REMOVE_TWO })
+        assertTrue(segments.any { it.power == Power.EXTRA_TIME })
     }
 
     @Test fun `wheel grants at most one power or some xp`() {

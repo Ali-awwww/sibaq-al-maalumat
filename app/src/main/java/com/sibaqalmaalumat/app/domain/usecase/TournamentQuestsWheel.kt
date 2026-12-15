@@ -64,7 +64,7 @@ object QuestRules {
 
 /**
  * Wheel of fortune (SPEC §3.14 / MAP §3.14): once a day, 6 segments —
- * +25/+50/+100 XP, +1 skip, +1 freeze, +1 double.
+ * +25/+50/+100 XP, +1 skip, +1 remove-two, +1 extra-time.
  */
 object WheelRules {
 
@@ -75,8 +75,8 @@ object WheelRules {
         Segment("50 نقطة خبرة", xp = 50),
         Segment("100 نقطة خبرة", xp = 100),
         Segment("قدرة تخطٍّ", power = Power.SKIP),
-        Segment("قدرة تجميد", power = Power.FREEZE),
-        Segment("قدرة مضاعفة", power = Power.DOUBLE),
+        Segment("قدرة حذف خيارين", power = Power.REMOVE_TWO),
+        Segment("قدرة وقت إضافي", power = Power.EXTRA_TIME),
     )
 
     /** Deterministic spin from a seed (date-seeded in the UI). */
