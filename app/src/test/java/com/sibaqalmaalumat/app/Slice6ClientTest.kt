@@ -14,6 +14,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -100,8 +101,13 @@ class Slice6ClientTest {
             ).reversed()
     }
 
-    private fun settings() =
-        SettingsStore(ApplicationProvider.getApplicationContext(), FakeCipher())
+    // Isolated DataStore files per test method (see IsolatedSettingsStore).
+    private val isolated =
+        IsolatedSettingsStore(ApplicationProvider.getApplicationContext())
+
+    private fun settings() = isolated.create(FakeCipher())
+
+    @After fun tearDown() = isolated.close()
 
     private fun client(transport: FakeTransport): SupabaseClient {
         val settings = settings()

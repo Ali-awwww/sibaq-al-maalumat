@@ -13,6 +13,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -66,7 +67,13 @@ class Cycle104Test {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
 
     private val cipher = FakeCipher()
-    private fun settings() = SettingsStore(context, cipher)
+
+    // Isolated DataStore files per test method (see IsolatedSettingsStore):
+    // the shared delegate files are deleted/poisoned across test classes.
+    private val isolated = IsolatedSettingsStore(context)
+    private fun settings() = isolated.create(cipher)
+
+    @After fun tearDown() = isolated.close()
 
     @Before fun clear() = runBlocking {
         settings().clearSupabaseSession()
@@ -137,7 +144,7 @@ class Cycle104Test {
             }
             override fun decrypt(stored: String): String? = cipher.decrypt(stored)
         }
-        val store = SettingsStore(context, recording)
+        val store = isolated.create(recording)
         store.setSupabaseSession("access-plain-123", "refresh-plain-456", "user-1", 999L, true)
         assertEquals(listOf("access-plain-123", "refresh-plain-456"), seen)
         assertEquals("access-plain-123", store.getSupabaseAccessToken())

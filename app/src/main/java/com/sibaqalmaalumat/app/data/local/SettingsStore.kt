@@ -40,6 +40,17 @@ private val Context.tokenStore: DataStore<Preferences> by preferencesDataStore(
 class SettingsStore(
     private val context: Context,
     private val tokenCipher: TokenCipher = KeystoreTokenCipher(),
+    // Injectable for tests (round-2 package E): the preferencesDataStore
+    // delegates above are process-wide singletons bound to the first
+    // Context's files dir. Under Robolectric each test method gets its
+    // own temp dataDir, which is deleted after the method — so the
+    // cached delegate kept writing into a deleted directory and every
+    // later test in the class failed with "Unable to rename ...tmp",
+    // while the Application's async initialize() writer raced the
+    // tests on the same shared files. Tests inject DataStores backed
+    // by their own temp files; production keeps the delegates.
+    private val settingsDataStore: DataStore<Preferences> = context.dataStore,
+    private val tokenDataStore: DataStore<Preferences> = context.tokenStore,
 ) {
 
     companion object {
@@ -102,40 +113,40 @@ class SettingsStore(
         const val RECENT_QUESTION_IDS = "recent_question_ids"
     }
 
-    val language: Flow<String> = context.dataStore.data.map { it[LANGUAGE] ?: "ar" }
-    val theme: Flow<String> = context.dataStore.data.map { it[THEME] ?: "dark" }
-    val soundFx: Flow<Boolean> = context.dataStore.data.map { it[SOUND_FX] ?: true }
-    val music: Flow<Boolean> = context.dataStore.data.map { it[MUSIC] ?: false }
-    val haptics: Flow<Boolean> = context.dataStore.data.map { it[HAPTICS] ?: true }
-    val kidsMode: Flow<Boolean> = context.dataStore.data.map { it[KIDS_MODE] ?: false }
-    val unlockedLevel: Flow<Int> = context.dataStore.data.map { it[UNLOCKED_LEVEL] ?: 1 }
-    val streakDays: Flow<Int> = context.dataStore.data.map { it[STREAK_DAYS] ?: 0 }
+    val language: Flow<String> = settingsDataStore.data.map { it[LANGUAGE] ?: "ar" }
+    val theme: Flow<String> = settingsDataStore.data.map { it[THEME] ?: "dark" }
+    val soundFx: Flow<Boolean> = settingsDataStore.data.map { it[SOUND_FX] ?: true }
+    val music: Flow<Boolean> = settingsDataStore.data.map { it[MUSIC] ?: false }
+    val haptics: Flow<Boolean> = settingsDataStore.data.map { it[HAPTICS] ?: true }
+    val kidsMode: Flow<Boolean> = settingsDataStore.data.map { it[KIDS_MODE] ?: false }
+    val unlockedLevel: Flow<Int> = settingsDataStore.data.map { it[UNLOCKED_LEVEL] ?: 1 }
+    val streakDays: Flow<Int> = settingsDataStore.data.map { it[STREAK_DAYS] ?: 0 }
 
     suspend fun setLanguage(value: String) {
-        context.dataStore.edit { it[LANGUAGE] = value }
+        settingsDataStore.edit { it[LANGUAGE] = value }
         cacheLanguage(context, value)
     }
-    suspend fun setTheme(value: String) { context.dataStore.edit { it[THEME] = value } }
-    suspend fun setSoundFx(value: Boolean) { context.dataStore.edit { it[SOUND_FX] = value } }
-    suspend fun setMusic(value: Boolean) { context.dataStore.edit { it[MUSIC] = value } }
-    suspend fun setHaptics(value: Boolean) { context.dataStore.edit { it[HAPTICS] = value } }
-    suspend fun setKidsMode(value: Boolean) { context.dataStore.edit { it[KIDS_MODE] = value } }
-    suspend fun setUnlockedLevel(value: Int) { context.dataStore.edit { it[UNLOCKED_LEVEL] = value } }
-    suspend fun setStreakDays(value: Int) { context.dataStore.edit { it[STREAK_DAYS] = value } }
-    suspend fun setLastOpenedDate(value: String) { context.dataStore.edit { it[LAST_OPENED_DATE] = value } }
-    suspend fun setLastGiftDate(value: String) { context.dataStore.edit { it[LAST_GIFT_DATE] = value } }
-    suspend fun setRoomLastCreatedAt(value: Long) { context.dataStore.edit { it[ROOM_LAST_CREATED_AT] = value } }
-    suspend fun setLastWheelDate(value: String) { context.dataStore.edit { it[LAST_WHEEL_DATE] = value } }
-    suspend fun setUpdateLastCheck(value: Long) { context.dataStore.edit { it[UPDATE_LAST_CHECK] = value } }
-    suspend fun setUpdateDismissedDate(value: String) { context.dataStore.edit { it[UPDATE_DISMISSED_DATE] = value } }
+    suspend fun setTheme(value: String) { settingsDataStore.edit { it[THEME] = value } }
+    suspend fun setSoundFx(value: Boolean) { settingsDataStore.edit { it[SOUND_FX] = value } }
+    suspend fun setMusic(value: Boolean) { settingsDataStore.edit { it[MUSIC] = value } }
+    suspend fun setHaptics(value: Boolean) { settingsDataStore.edit { it[HAPTICS] = value } }
+    suspend fun setKidsMode(value: Boolean) { settingsDataStore.edit { it[KIDS_MODE] = value } }
+    suspend fun setUnlockedLevel(value: Int) { settingsDataStore.edit { it[UNLOCKED_LEVEL] = value } }
+    suspend fun setStreakDays(value: Int) { settingsDataStore.edit { it[STREAK_DAYS] = value } }
+    suspend fun setLastOpenedDate(value: String) { settingsDataStore.edit { it[LAST_OPENED_DATE] = value } }
+    suspend fun setLastGiftDate(value: String) { settingsDataStore.edit { it[LAST_GIFT_DATE] = value } }
+    suspend fun setRoomLastCreatedAt(value: Long) { settingsDataStore.edit { it[ROOM_LAST_CREATED_AT] = value } }
+    suspend fun setLastWheelDate(value: String) { settingsDataStore.edit { it[LAST_WHEEL_DATE] = value } }
+    suspend fun setUpdateLastCheck(value: Long) { settingsDataStore.edit { it[UPDATE_LAST_CHECK] = value } }
+    suspend fun setUpdateDismissedDate(value: String) { settingsDataStore.edit { it[UPDATE_DISMISSED_DATE] = value } }
     suspend fun setUpdateLatest(version: String, url: String, notes: String) {
-        context.dataStore.edit {
+        settingsDataStore.edit {
             it[UPDATE_LATEST_VERSION] = version
             it[UPDATE_LATEST_URL] = url
             it[UPDATE_LATEST_NOTES] = notes
         }
     }
-    suspend fun setCategoryPlayCounts(value: String) { context.dataStore.edit { it[CATEGORY_PLAY_COUNTS] = value } }
+    suspend fun setCategoryPlayCounts(value: String) { settingsDataStore.edit { it[CATEGORY_PLAY_COUNTS] = value } }
 
     // ---- Supabase session (SPEC §5.3; encrypted since v1.0.4) ----
     suspend fun setSupabaseSession(
@@ -145,7 +156,7 @@ class SettingsStore(
         expiresAtMs: Long,
         isAnonymous: Boolean,
     ) {
-        context.tokenStore.edit {
+        tokenDataStore.edit {
             it[SUPABASE_ACCESS_TOKEN] = tokenCipher.encrypt(accessToken)
             it[SUPABASE_REFRESH_TOKEN] = tokenCipher.encrypt(refreshToken)
             it[SUPABASE_USER_ID] = userId
@@ -156,7 +167,7 @@ class SettingsStore(
     }
 
     suspend fun clearSupabaseSession() {
-        context.tokenStore.edit {
+        tokenDataStore.edit {
             it.remove(SUPABASE_ACCESS_TOKEN)
             it.remove(SUPABASE_REFRESH_TOKEN)
             it.remove(SUPABASE_USER_ID)
@@ -168,7 +179,7 @@ class SettingsStore(
 
     /** Remove pre-v1.0.4 plaintext session keys from the settings store. */
     private suspend fun clearLegacyPlaintextSession() {
-        context.dataStore.edit {
+        settingsDataStore.edit {
             it.remove(SUPABASE_ACCESS_TOKEN)
             it.remove(SUPABASE_REFRESH_TOKEN)
             it.remove(SUPABASE_USER_ID)
@@ -183,7 +194,7 @@ class SettingsStore(
      * plaintext keys are deleted. Runs before every session read.
      */
     private suspend fun migrateLegacySessionIfNeeded() {
-        val legacy = context.dataStore.data.first()
+        val legacy = settingsDataStore.data.first()
         val access = legacy[SUPABASE_ACCESS_TOKEN]
         val refresh = legacy[SUPABASE_REFRESH_TOKEN]
         val userId = legacy[SUPABASE_USER_ID]
@@ -195,10 +206,10 @@ class SettingsStore(
         // was incomplete — leaving a plaintext refresh token in
         // sibaq_prefs (and in cloud backups) forever.
         try {
-            if (context.tokenStore.data.first()[SUPABASE_ACCESS_TOKEN] == null &&
+            if (tokenDataStore.data.first()[SUPABASE_ACCESS_TOKEN] == null &&
                 access != null && refresh != null && userId != null
             ) {
-                context.tokenStore.edit {
+                tokenDataStore.edit {
                     it[SUPABASE_ACCESS_TOKEN] =
                         if (tokenCipher.isEncrypted(access)) access else tokenCipher.encrypt(access)
                     it[SUPABASE_REFRESH_TOKEN] =
@@ -215,91 +226,91 @@ class SettingsStore(
 
     suspend fun getSupabaseAccessToken(): String? {
         migrateLegacySessionIfNeeded()
-        val stored = context.tokenStore.data.first()[SUPABASE_ACCESS_TOKEN] ?: return null
+        val stored = tokenDataStore.data.first()[SUPABASE_ACCESS_TOKEN] ?: return null
         return tokenCipher.decrypt(stored)
     }
 
     suspend fun getSupabaseRefreshToken(): String? {
         migrateLegacySessionIfNeeded()
-        val stored = context.tokenStore.data.first()[SUPABASE_REFRESH_TOKEN] ?: return null
+        val stored = tokenDataStore.data.first()[SUPABASE_REFRESH_TOKEN] ?: return null
         return tokenCipher.decrypt(stored)
     }
 
     suspend fun getSupabaseUserId(): String? {
         migrateLegacySessionIfNeeded()
-        return context.tokenStore.data.first()[SUPABASE_USER_ID]
+        return tokenDataStore.data.first()[SUPABASE_USER_ID]
     }
 
     suspend fun getSupabaseTokenExpiresAt(): Long {
         migrateLegacySessionIfNeeded()
-        return context.tokenStore.data.first()[SUPABASE_TOKEN_EXPIRES_AT] ?: 0L
+        return tokenDataStore.data.first()[SUPABASE_TOKEN_EXPIRES_AT] ?: 0L
     }
 
     suspend fun getSupabaseIsAnonymous(): Boolean {
         migrateLegacySessionIfNeeded()
-        return context.tokenStore.data.first()[SUPABASE_IS_ANONYMOUS] ?: false
+        return tokenDataStore.data.first()[SUPABASE_IS_ANONYMOUS] ?: false
     }
 
     // ---- Pending OAuth flow binding (v1.0.4) ----
     /** Store only the SHA-256 of the flow nonce, with its start time. */
     suspend fun setPendingOAuth(nonceHash: String, startedAtMs: Long) {
-        context.tokenStore.edit {
+        tokenDataStore.edit {
             it[PENDING_OAUTH_NONCE_HASH] = nonceHash
             it[PENDING_OAUTH_STARTED_AT] = startedAtMs
         }
     }
 
     suspend fun getPendingOAuth(): Pair<String, Long>? {
-        val prefs = context.tokenStore.data.first()
+        val prefs = tokenDataStore.data.first()
         val hash = prefs[PENDING_OAUTH_NONCE_HASH] ?: return null
         return hash to (prefs[PENDING_OAUTH_STARTED_AT] ?: 0L)
     }
 
     suspend fun clearPendingOAuth() {
-        context.tokenStore.edit {
+        tokenDataStore.edit {
             it.remove(PENDING_OAUTH_NONCE_HASH)
             it.remove(PENDING_OAUTH_STARTED_AT)
         }
     }
 
-    suspend fun setEloRetryQueueJson(value: String) { context.dataStore.edit { it[ELO_RETRY_QUEUE_DATA] = value } }
+    suspend fun setEloRetryQueueJson(value: String) { settingsDataStore.edit { it[ELO_RETRY_QUEUE_DATA] = value } }
     suspend fun setPendingAction(value: String?) {
-        context.dataStore.edit { if (value == null) it.remove(PENDING_ACTION) else it[PENDING_ACTION] = value }
+        settingsDataStore.edit { if (value == null) it.remove(PENDING_ACTION) else it[PENDING_ACTION] = value }
     }
-    suspend fun setBankSeeded(value: Boolean) { context.dataStore.edit { it[BANK_SEEDED] = value } }
-    suspend fun setBankVersion(value: Int) { context.dataStore.edit { it[BANK_VERSION] = value } }
+    suspend fun setBankSeeded(value: Boolean) { settingsDataStore.edit { it[BANK_SEEDED] = value } }
+    suspend fun setBankVersion(value: Int) { settingsDataStore.edit { it[BANK_VERSION] = value } }
 
     /** Generic key access for per-item keys (async series/reminders, SPEC §5.1). */
     suspend fun getString(key: String): String? =
-        context.dataStore.data.first()[stringPreferencesKey(key)]
+        settingsDataStore.data.first()[stringPreferencesKey(key)]
 
     suspend fun setString(key: String, value: String) {
-        context.dataStore.edit { it[stringPreferencesKey(key)] = value }
+        settingsDataStore.edit { it[stringPreferencesKey(key)] = value }
     }
 
     suspend fun getLong(key: String): Long? =
-        context.dataStore.data.first()[longPreferencesKey(key)]
+        settingsDataStore.data.first()[longPreferencesKey(key)]
 
     suspend fun setLong(key: String, value: Long) {
-        context.dataStore.edit { it[longPreferencesKey(key)] = value }
+        settingsDataStore.edit { it[longPreferencesKey(key)] = value }
     }
 
-    suspend fun getLastOpenedDate(): String? = context.dataStore.data.first()[LAST_OPENED_DATE]
-    suspend fun getLastGiftDate(): String? = context.dataStore.data.first()[LAST_GIFT_DATE]
-    suspend fun getLastWheelDate(): String? = context.dataStore.data.first()[LAST_WHEEL_DATE]
-    suspend fun getUpdateLastCheck(): Long = context.dataStore.data.first()[UPDATE_LAST_CHECK] ?: 0L
-    suspend fun getUpdateDismissedDate(): String? = context.dataStore.data.first()[UPDATE_DISMISSED_DATE]
-    suspend fun getUpdateLatestVersion(): String? = context.dataStore.data.first()[UPDATE_LATEST_VERSION]
-    suspend fun getUpdateLatestUrl(): String? = context.dataStore.data.first()[UPDATE_LATEST_URL]
-    suspend fun getUpdateLatestNotes(): String? = context.dataStore.data.first()[UPDATE_LATEST_NOTES]
-    suspend fun getCategoryPlayCounts(): String? = context.dataStore.data.first()[CATEGORY_PLAY_COUNTS]
-    suspend fun getEloRetryQueueJson(): String = context.dataStore.data.first()[ELO_RETRY_QUEUE_DATA] ?: ""
-    suspend fun getRoomLastCreatedAt(): Long? = context.dataStore.data.first()[ROOM_LAST_CREATED_AT]
-    suspend fun isBankSeeded(): Boolean = context.dataStore.data.first()[BANK_SEEDED] ?: false
+    suspend fun getLastOpenedDate(): String? = settingsDataStore.data.first()[LAST_OPENED_DATE]
+    suspend fun getLastGiftDate(): String? = settingsDataStore.data.first()[LAST_GIFT_DATE]
+    suspend fun getLastWheelDate(): String? = settingsDataStore.data.first()[LAST_WHEEL_DATE]
+    suspend fun getUpdateLastCheck(): Long = settingsDataStore.data.first()[UPDATE_LAST_CHECK] ?: 0L
+    suspend fun getUpdateDismissedDate(): String? = settingsDataStore.data.first()[UPDATE_DISMISSED_DATE]
+    suspend fun getUpdateLatestVersion(): String? = settingsDataStore.data.first()[UPDATE_LATEST_VERSION]
+    suspend fun getUpdateLatestUrl(): String? = settingsDataStore.data.first()[UPDATE_LATEST_URL]
+    suspend fun getUpdateLatestNotes(): String? = settingsDataStore.data.first()[UPDATE_LATEST_NOTES]
+    suspend fun getCategoryPlayCounts(): String? = settingsDataStore.data.first()[CATEGORY_PLAY_COUNTS]
+    suspend fun getEloRetryQueueJson(): String = settingsDataStore.data.first()[ELO_RETRY_QUEUE_DATA] ?: ""
+    suspend fun getRoomLastCreatedAt(): Long? = settingsDataStore.data.first()[ROOM_LAST_CREATED_AT]
+    suspend fun isBankSeeded(): Boolean = settingsDataStore.data.first()[BANK_SEEDED] ?: false
 
     /** Bundled-bank version last seeded into Room (0 = never / pre-versioning). */
-    suspend fun getBankVersion(): Int = context.dataStore.data.first()[BANK_VERSION] ?: 0
-    suspend fun getUnlockedLevel(): Int = context.dataStore.data.first()[UNLOCKED_LEVEL] ?: 1
+    suspend fun getBankVersion(): Int = settingsDataStore.data.first()[BANK_VERSION] ?: 0
+    suspend fun getUnlockedLevel(): Int = settingsDataStore.data.first()[UNLOCKED_LEVEL] ?: 1
 
     // ---- Seen questions (v1.0.2): near-repeat prevention + new counter ----
 

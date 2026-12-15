@@ -29,6 +29,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -73,7 +74,12 @@ class CycleBDataTest {
     }
 
     private fun context(): Context = ApplicationProvider.getApplicationContext()
-    private fun settings() = SettingsStore(context(), FakeCipher())
+
+    // Isolated DataStore files per test method (see IsolatedSettingsStore).
+    private val isolated = IsolatedSettingsStore(context())
+    private fun settings() = isolated.create(FakeCipher())
+
+    @After fun tearDown() = isolated.close()
     private fun db() = SibaqDatabase.inMemory(context())
 
     private val roomJson = """{"id":"room-1","code":"ABC123","host_id":"host-1","status":"waiting",
