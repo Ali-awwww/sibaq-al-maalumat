@@ -74,7 +74,7 @@ val MIGRATION_2_3: Migration = object : Migration(2, 3) {
         converted.forEach { (power, count) ->
             db.execSQL(
                 "INSERT INTO power_inventory (kind, count) VALUES (?, ?)",
-                arrayOf(power.id, count),
+                arrayOf<Any>(power.id, count),
             )
         }
     }
