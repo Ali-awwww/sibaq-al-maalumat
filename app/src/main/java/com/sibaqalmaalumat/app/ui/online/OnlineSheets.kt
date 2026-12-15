@@ -160,7 +160,7 @@ fun FriendRoomSheet(
                 Spacer(modifier = Modifier.height(12.dp))
                 Text("عدد الأسئلة", style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(5, 10, 15, 20).forEach { n ->
+                    com.sibaqalmaalumat.app.domain.usecase.MatchLength.CHOICES.forEach { n ->
                         OutlinedButton(
                             onClick = { questionCount = n },
                             modifier = Modifier.height(48.dp).semantics {

@@ -172,14 +172,26 @@ class ProfileRepository(private val db: SibaqDatabase) {
         return updated
     }
 
-    /** Newly unlocked achievements for a race, given the updated profile. */
-    fun newlyUnlocked(profile: Profile, raceCorrect: Int, raceTotal: Int, won: Boolean): List<Achievement> {
+    /**
+     * Newly unlocked achievements for a race, given the updated profile.
+     * [raceQuestions] is the match length (the perfect-race denominator);
+     * it defaults to the answered count for callers without one.
+     */
+    fun newlyUnlocked(
+        profile: Profile,
+        raceCorrect: Int,
+        raceTotal: Int,
+        won: Boolean,
+        raceQuestions: Int = raceTotal,
+    ): List<Achievement> {
         val unlocked = mutableListOf<Achievement>()
         fun grant(a: Achievement) {
             if (a.id !in profile.achievements) unlocked.add(a)
         }
         if (won) grant(Achievement.FIRST_WIN)
-        if (raceTotal > 0 && raceCorrect == raceTotal) grant(Achievement.PERFECT)
+        if (com.sibaqalmaalumat.app.domain.scoring.Scoring.isPerfectRace(raceCorrect, raceQuestions)) {
+            grant(Achievement.PERFECT)
+        }
         if (profile.games + 1 >= 10) grant(Achievement.RACES_10)
         if (profile.xp >= 500) grant(Achievement.XP_500)
         if (profile.bestStreak >= 3) grant(Achievement.STREAK_3)

@@ -128,8 +128,14 @@ class QuestRepository(private val db: SibaqDatabase) {
         val rows = today(date)
         val play = rows["play-race"] ?: QuestStateEntity(date, "play-race")
         db.questDao().upsert(play.copy(progress = minOf(1, play.progress + 1)))
+        // correct-10 accumulates across today's races: a perfect
+        // 5-question match contributes 5, so short matches cannot farm
+        // the quest and long ones are capped at its target.
+        val correctTarget = QuestRules.quests().first { it.id == "correct-10" }.target
         val answers = rows["correct-10"] ?: QuestStateEntity(date, "correct-10")
-        db.questDao().upsert(answers.copy(progress = minOf(10, answers.progress + correct)))
+        db.questDao().upsert(
+            answers.copy(progress = minOf(correctTarget, answers.progress + correct.coerceAtLeast(0))),
+        )
     }
 
     /** Mark the daily quest complete after a daily challenge finishes. */

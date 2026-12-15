@@ -73,6 +73,8 @@ data class RaceResult(
     val campaignLevel: Int = 0,
     /** Team-battle ally points: +3 per correct answer (SPEC §4.12). */
     val allyPoints: Int = 0,
+    /** Questions in the match as dealt (picked length, pool-capped). */
+    val questionCount: Int = 0,
     /** Plain-language note when the result needs one (e.g. opponent wait expired). */
     val note: String? = null,
 ) {

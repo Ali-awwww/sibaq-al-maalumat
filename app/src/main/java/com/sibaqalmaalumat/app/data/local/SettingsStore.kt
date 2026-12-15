@@ -49,7 +49,7 @@ class SettingsStore(
     // while the Application's async initialize() writer raced the
     // tests on the same shared files. Tests inject DataStores backed
     // by their own temp files; production keeps the delegates.
-    private val settingsDataStore: DataStore<Preferences> = settingsDataStore,
+    private val settingsDataStore: DataStore<Preferences> = context.dataStore,
     private val tokenDataStore: DataStore<Preferences> = context.tokenStore,
 ) {
 
@@ -60,6 +60,7 @@ class SettingsStore(
         val MUSIC = booleanPreferencesKey("music")
         val HAPTICS = booleanPreferencesKey("haptics")
         val KIDS_MODE = booleanPreferencesKey("kids_mode")
+        val QUESTION_COUNT = intPreferencesKey("question_count")
         val UNLOCKED_LEVEL = intPreferencesKey("unlocked_level")
         val LEAGUE_POINTS = intPreferencesKey("league_points")
         val LEAGUE_ID = stringPreferencesKey("league_id")
@@ -120,6 +121,17 @@ class SettingsStore(
     val music: Flow<Boolean> = settingsDataStore.data.map { it[MUSIC] ?: false }
     val haptics: Flow<Boolean> = settingsDataStore.data.map { it[HAPTICS] ?: true }
     val kidsMode: Flow<Boolean> = settingsDataStore.data.map { it[KIDS_MODE] ?: false }
+
+    /**
+     * The player's picked match length (5/10/15/20) for training,
+     * tournament and hifz; remembered across modes and launches.
+     * Anything outside the choices reads back as the historical 10.
+     */
+    val questionCount: Flow<Int> = settingsDataStore.data.map {
+        com.sibaqalmaalumat.app.domain.usecase.MatchLength.sanitize(
+            it[QUESTION_COUNT] ?: com.sibaqalmaalumat.app.domain.usecase.MatchLength.DEFAULT,
+        )
+    }
     val unlockedLevel: Flow<Int> = settingsDataStore.data.map { it[UNLOCKED_LEVEL] ?: 1 }
     val streakDays: Flow<Int> = settingsDataStore.data.map { it[STREAK_DAYS] ?: 0 }
 
@@ -136,6 +148,12 @@ class SettingsStore(
     suspend fun setMusic(value: Boolean) { settingsDataStore.edit { it[MUSIC] = value } }
     suspend fun setHaptics(value: Boolean) { settingsDataStore.edit { it[HAPTICS] = value } }
     suspend fun setKidsMode(value: Boolean) { settingsDataStore.edit { it[KIDS_MODE] = value } }
+    suspend fun setQuestionCount(value: Int) {
+        settingsDataStore.edit {
+            it[QUESTION_COUNT] =
+                com.sibaqalmaalumat.app.domain.usecase.MatchLength.sanitize(value)
+        }
+    }
     suspend fun setUnlockedLevel(value: Int) { settingsDataStore.edit { it[UNLOCKED_LEVEL] = value } }
     suspend fun setStreakDays(value: Int) { settingsDataStore.edit { it[STREAK_DAYS] = value } }
     suspend fun setLastOpenedDate(value: String) { settingsDataStore.edit { it[LAST_OPENED_DATE] = value } }
@@ -144,6 +162,7 @@ class SettingsStore(
     suspend fun setLastWheelDate(value: String) { settingsDataStore.edit { it[LAST_WHEEL_DATE] = value } }
     suspend fun setUpdateLastCheck(value: Long) { settingsDataStore.edit { it[UPDATE_LAST_CHECK] = value } }
     suspend fun setUpdateDismissedDate(value: String) { settingsDataStore.edit { it[UPDATE_DISMISSED_DATE] = value } }
+
     suspend fun setUpdateLatest(version: String, url: String, notes: String) {
         settingsDataStore.edit {
             it[UPDATE_LATEST_VERSION] = version

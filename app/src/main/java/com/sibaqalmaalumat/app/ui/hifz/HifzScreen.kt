@@ -24,6 +24,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -40,10 +42,16 @@ import com.sibaqalmaalumat.app.ui.theme.SibaqColors
 @Composable
 fun HifzScreen(
     viewModel: HifzViewModel,
-    onTrain: (HifzType?) -> Unit,
+    onTrain: (HifzType?, Int) -> Unit,
     onBack: () -> Unit,
+    /** Remembered match-length pick + its persistence. */
+    questionCount: Int = com.sibaqalmaalumat.app.domain.usecase.MatchLength.DEFAULT,
+    onSelectQuestionCount: (Int) -> Unit = {},
 ) {
     val ui by viewModel.ui.collectAsState()
+    var selectedCount by androidx.compose.runtime.remember(questionCount) {
+        androidx.compose.runtime.mutableStateOf(questionCount)
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -58,13 +66,29 @@ fun HifzScreen(
             Text("اختبر حفظك — 4 أنواع تدريب", style = MaterialTheme.typography.titleLarge)
         }
         Spacer(modifier = Modifier.height(12.dp))
+        com.sibaqalmaalumat.app.ui.components.QuestionCountPicker(
+            selectedCount = selectedCount,
+            onSelectCount = { n ->
+                selectedCount = n
+                onSelectQuestionCount(n)
+            },
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        // The hifz bank holds 20 questions (5 per type) today: say so
+        // plainly instead of promising a length a type cannot fill.
+        Text(
+            "المتاح حالياً: 20 سؤال حفظ — 5 في كل نوع، والتدريب الشامل يملأ اختيارك كاملاً.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(modifier = Modifier.height(12.dp))
         Button(
-            onClick = { onTrain(null) },
+            onClick = { onTrain(null, selectedCount) },
             modifier = Modifier.fillMaxWidth().height(56.dp),
             colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
             shape = RoundedCornerShape(14.dp),
         ) {
-            Text("تدريب شامل ←", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black))
+            Text("تدريب شامل — $selectedCount أسئلة ←", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black))
         }
         Spacer(modifier = Modifier.height(14.dp))
         HifzType.entries.forEach { type ->
@@ -72,7 +96,7 @@ fun HifzScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 4.dp)
-                    .clickable { onTrain(type) },
+                    .clickable { onTrain(type, selectedCount) },
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 shape = RoundedCornerShape(14.dp),
             ) {
@@ -82,7 +106,13 @@ fun HifzScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(type.labelAr, style = MaterialTheme.typography.titleMedium)
-                    Text("10 أسئلة", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    // One type holds 5 questions today; show the
+                    // number the race will actually deal.
+                    Text(
+                        "${minOf(selectedCount, 5)} أسئلة",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }
