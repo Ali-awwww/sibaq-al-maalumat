@@ -34,6 +34,20 @@ class TeamRepository(
         return null
     }
 
+    /**
+     * Edit my team (name + avatar) keeping the CURRENT code — the code is
+     * the team's identity in battles, so an edit never generates a new
+     * one. Returns false when the name is empty or there is no team yet.
+     */
+    suspend fun updateTeam(name: String, avatarId: String): Boolean {
+        if (name.isBlank()) return false
+        val current = db.teamDao().get() ?: return false
+        val team = current.copy(name = name.trim().take(30), avatarId = avatarId)
+        db.teamDao().upsert(team)
+        settings.setString("sibaq_team", "${team.name}|${team.avatarId}|${team.code}")
+        return true
+    }
+
     suspend fun leaveTeam() {
         db.teamDao().clear()
         settings.setString("sibaq_team", "")

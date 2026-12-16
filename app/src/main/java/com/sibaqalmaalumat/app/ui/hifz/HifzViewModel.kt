@@ -8,6 +8,7 @@ import com.sibaqalmaalumat.app.domain.model.HifzType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** The 12 tracked surahs/parts (SPEC §4.6). */
@@ -41,12 +42,25 @@ class HifzViewModel(private val db: SibaqDatabase) : ViewModel() {
         }
     }
 
-    /** Toggle a surah's memorized mark (tapping again removes it). */
+    /**
+     * Toggle a surah's memorized mark (tapping again removes it).
+     * The state flips atomically and synchronously first (Konan
+     * 2026-12-16): two rapid taps used to both read the same stale
+     * set inside their coroutines and upsert the same value, so the
+     * second tap was lost. The captured new value is what persists;
+     * no post-write refresh, which could resurrect a stale set.
+     */
     fun toggleSurah(surahId: Int) {
+        var newValue = false
+        _ui.update { state ->
+            newValue = surahId !in state.memorized
+            state.copy(
+                memorized = if (newValue) state.memorized + surahId
+                else state.memorized - surahId,
+            )
+        }
         viewModelScope.launch {
-            val current = _ui.value.memorized.contains(surahId)
-            db.hifzDao().upsert(HifzProgressEntity(surahId = surahId, memorized = !current))
-            refresh()
+            db.hifzDao().upsert(HifzProgressEntity(surahId = surahId, memorized = newValue))
         }
     }
 }

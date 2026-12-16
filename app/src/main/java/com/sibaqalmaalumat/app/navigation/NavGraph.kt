@@ -35,6 +35,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.sibaqalmaalumat.app.AppContainer
+import com.sibaqalmaalumat.app.DeepLinkRequest
 import com.sibaqalmaalumat.app.data.remote.Room
 import com.sibaqalmaalumat.app.domain.model.Achievement
 import com.sibaqalmaalumat.app.domain.model.Bot
@@ -90,8 +91,7 @@ fun SibaqNavGraph(
     navController: NavHostController = rememberNavController(),
     onRequestNotificationPermission: () -> Unit = {},
     notificationPermissionGranted: Boolean = false,
-    initialJoinCode: String? = null,
-    initialGhostData: String? = null,
+    deepLinkRequest: DeepLinkRequest? = null,
     initialDestination: String? = null,
     onDestinationHandled: () -> Unit = {},
 ) {
@@ -178,11 +178,25 @@ fun SibaqNavGraph(
         onlineSheet = null
         navController.navigate(Route.Race.build(session.mode.id))
     }
-    // Deep link sibaqalmaalumat://room?code=XXXXXX: open the friend sheet
-    // and join immediately (SPEC §4).
-    var pendingJoinCode by remember { mutableStateOf(initialJoinCode) }
-    LaunchedEffect(pendingJoinCode) {
-        if (pendingJoinCode != null) onlineSheet = "friend"
+    // Deep links, cold or warm (SPEC §4): each request carries a nonce,
+    // so a link tapped while the app runs — even the same invite code
+    // again — is handled like a cold-start one.
+    // sibaqalmaalumat://room?code=XXXXXX: open the friend sheet and join.
+    // sibaqalmaalumat://ghost?d=...: start a ghost race against the
+    // recorded score (v2 links carry no answers; v1 links still work).
+    var pendingJoinCode by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(deepLinkRequest) {
+        val request = deepLinkRequest ?: return@LaunchedEffect
+        if (request.joinCode != null) {
+            pendingJoinCode = request.joinCode
+            onlineSheet = "friend"
+        }
+        val payload = com.sibaqalmaalumat.app.domain.usecase.GhostLink.decode(request.ghostData)
+        if (payload != null) {
+            asyncVm.playGhost(payload) {
+                navController.navigate(Route.Race.build(RaceMode.GHOST.id))
+            }
+        }
     }
     // Reminder-notification tap: land on the async list / daily race / home.
     LaunchedEffect(initialDestination) {
@@ -199,16 +213,6 @@ fun SibaqNavGraph(
             else -> return@LaunchedEffect
         }
         onDestinationHandled()
-    }
-    // Deep link sibaqalmaalumat://ghost?d=...: start a ghost race against
-    // the recorded score (v2 links carry no answers; v1 links still work).
-    LaunchedEffect(initialGhostData) {
-        val payload = com.sibaqalmaalumat.app.domain.usecase.GhostLink.decode(initialGhostData)
-        if (payload != null) {
-            asyncVm.playGhost(payload) {
-                navController.navigate(Route.Race.build(RaceMode.GHOST.id))
-            }
-        }
     }
 
     Scaffold(
@@ -694,6 +698,23 @@ fun SibaqNavGraph(
                                 } else {
                                     showMessage("تعذر إنشاء الفريق — حاول مجدداً")
                                 }
+                            }
+                        },
+                        onUpdateTeam = { name, avatar ->
+                            scope.launch {
+                                if (container.teams.updateTeam(name, avatar)) {
+                                    team = container.teams.myTeam()
+                                    showMessage("تم حفظ تعديل الفريق")
+                                } else {
+                                    showMessage("تعذر تعديل الفريق — حاول مجدداً")
+                                }
+                            }
+                        },
+                        onLeaveTeam = {
+                            scope.launch {
+                                container.teams.leaveTeam()
+                                team = container.teams.myTeam()
+                                showMessage("غادرت الفريق")
                             }
                         },
                         onBattle = { rival ->

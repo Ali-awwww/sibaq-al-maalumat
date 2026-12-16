@@ -31,6 +31,13 @@ class MainActivity : ComponentActivity() {
     /** Reminder-notification destination (async/daily/home), consumed by the nav graph. */
     private var pendingDestination by mutableStateOf<String?>(null)
 
+    // Deep links (SPEC §4): sibaqalmaalumat://room?code=XXXXXX joins a
+    // friend room; sibaqalmaalumat://ghost?d=... starts a ghost race;
+    // sibaqalmaalumat://auth-callback finishes Google sign-in. The inbox
+    // is observable so links tapped while the app is already running
+    // (singleTask -> onNewIntent) reach the NavGraph too.
+    private val deepLinks = DeepLinkInbox()
+
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
@@ -66,20 +73,7 @@ class MainActivity : ComponentActivity() {
             com.sibaqalmaalumat.app.work.ReminderWorker.EXTRA_DESTINATION,
         )
         val container = (application as SibaqApp).container
-        // Deep links (SPEC §4): sibaqalmaalumat://room?code=XXXXXX joins a
-        // friend room; sibaqalmaalumat://auth-callback finishes Google sign-in.
-        val deepLinkUri = intent?.data
-        var initialJoinCode: String? = null
-        var initialGhostData: String? = null
-        if (deepLinkUri != null) {
-            when (deepLinkUri.host) {
-                "room" -> initialJoinCode = deepLinkUri.getQueryParameter("code")
-                "ghost" -> initialGhostData = deepLinkUri.getQueryParameter("d")
-                "auth-callback" -> container.scope.launch {
-                    container.auth.handleAuthCallback(deepLinkUri.toString())
-                }
-            }
-        }
+        handleDeepLink(intent)
         // Sounds/haptics follow the saved profile (loaded async; defaults on).
         container.scope.launch {
             val profile = container.profiles.get()
@@ -92,8 +86,7 @@ class MainActivity : ComponentActivity() {
             SibaqTheme(theme = theme) {
                 SibaqNavGraph(
                     container = container,
-                    initialJoinCode = initialJoinCode,
-                    initialGhostData = initialGhostData,
+                    deepLinkRequest = deepLinks.request,
                     onRequestNotificationPermission = {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -107,12 +100,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Warm intent (singleTask): the running activity is brought to the
+     * front with the new intent instead of a second onCreate. Handle
+     * both arrivals: a reminder tap sets its destination, and a deep
+     * link tapped while the app runs still joins its room.
+     */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        // singleTask: a reminder tap while the app is open lands here.
         pendingDestination = intent.getStringExtra(
             com.sibaqalmaalumat.app.work.ReminderWorker.EXTRA_DESTINATION,
         )
+        handleDeepLink(intent)
+    }
+
+    private fun handleDeepLink(intent: Intent?) {
+        val authCallback = deepLinks.handle(intent?.data) ?: return
+        val container = (application as SibaqApp).container
+        container.scope.launch {
+            container.auth.handleAuthCallback(authCallback)
+        }
     }
 }

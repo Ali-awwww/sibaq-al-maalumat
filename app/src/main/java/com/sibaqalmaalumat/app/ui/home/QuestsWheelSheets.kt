@@ -35,6 +35,7 @@ fun QuestsSheetContent(viewModel: QuestsViewModel, onDismiss: () -> Unit) {
     val rows by viewModel.rows.collectAsState()
     val streakDays by viewModel.streakDays.collectAsState()
     val streakClaimed by viewModel.streakClaimed.collectAsState()
+    val claiming by viewModel.claiming.collectAsState()
     val message by viewModel.message.collectAsState()
     Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
         Text("✅ المهام اليومية", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black))
@@ -73,7 +74,7 @@ fun QuestsSheetContent(viewModel: QuestsViewModel, onDismiss: () -> Unit) {
                     }
                     Button(
                         onClick = { viewModel.claim(row.quest.id) },
-                        enabled = row.complete && !row.claimed,
+                        enabled = row.complete && !row.claimed && row.quest.id !in claiming,
                         modifier = Modifier.height(48.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
                     ) {
@@ -124,7 +125,7 @@ fun QuestsSheetContent(viewModel: QuestsViewModel, onDismiss: () -> Unit) {
                     }
                     Button(
                         onClick = { viewModel.claimStreakBonus() },
-                        enabled = !streakClaimed,
+                        enabled = !streakClaimed && "streak-bonus" !in claiming,
                         modifier = Modifier.height(48.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color.Black),
                     ) {

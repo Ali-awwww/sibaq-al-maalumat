@@ -88,6 +88,29 @@ interface QuestDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(state: QuestStateEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(state: QuestStateEntity): Long
+
+    /**
+     * Atomic claim (Konan defect 2026-12-16): flips claimed 0 -> 1 only
+     * when the quest is complete and still unclaimed, in one statement.
+     * Returns rows updated: 1 = this caller won the claim and may grant
+     * XP, 0 = already claimed / incomplete / no row. Two concurrent
+     * claims can never both see 1, unlike the old read-then-upsert.
+     */
+    @Query(
+        "UPDATE quest_state SET claimed = 1 WHERE date = :date AND questId = :questId " +
+            "AND claimed = 0 AND progress >= :target",
+    )
+    suspend fun claimIfCompleteAndUnclaimed(date: String, questId: String, target: Int): Int
+
+    /** Atomic claim for rows with no progress target (streak bonus). */
+    @Query(
+        "UPDATE quest_state SET progress = 1, claimed = 1 WHERE date = :date " +
+            "AND questId = :questId AND claimed = 0",
+    )
+    suspend fun claimIfUnclaimed(date: String, questId: String): Int
 }
 
 @Dao

@@ -39,8 +39,11 @@ class UpdateChecker(private val transport: HttpTransport) {
             val tag = item.optString("tag", "").trim()
             val apkUrl = item.optString("apkUrl", "").trim()
             // Untrusted input: only this repo's own GitHub release APKs
-            // may ever be offered as an update (v1.0.5, Konan review).
-            if (tag.isEmpty() || !UpdateCheck.isTrustedApkUrl(apkUrl)) return null
+            // may ever be offered as an update (v1.0.5, Konan review),
+            // and the APK URL's tag segment must be exactly this tag —
+            // a forged response pairing a new label with another
+            // release's APK is rejected (Konan 2026-12-16).
+            if (tag.isEmpty() || !UpdateCheck.apkUrlTagMatches(apkUrl, tag)) return null
             LatestInfo(
                 version = tag.removePrefix("v").removePrefix("V"),
                 apkUrl = apkUrl,

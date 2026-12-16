@@ -53,6 +53,20 @@ object UpdateCheck {
         return true
     }
 
+    /**
+     * True only when the tag segment of a trusted APK URL is exactly
+     * [tag] (Konan 2026-12-16): a forged /api/latest response must not
+     * pair a new version label with an APK from a different (older or
+     * attacker-chosen) release of this repo. Exact match — "v1.0.10"
+     * in the URL does not satisfy tag "1.0.10" and vice versa.
+     */
+    fun apkUrlTagMatches(apkUrl: String?, tag: String?): Boolean {
+        if (apkUrl.isNullOrBlank() || tag.isNullOrBlank()) return false
+        if (!isTrustedApkUrl(apkUrl)) return false
+        val urlTag = apkUrl.trim().removePrefix(TRUSTED_APK_PREFIX).substringBefore('/')
+        return urlTag == tag.trim()
+    }
+
     /** Numeric comparison, part by part: 1.5.10 > 1.5.9 (never lexicographic). */
     fun compareVersions(a: String, b: String): Int {
         fun parts(v: String): List<Int> =

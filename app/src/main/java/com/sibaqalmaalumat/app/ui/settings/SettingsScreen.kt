@@ -118,12 +118,24 @@ class SettingsViewModel(
         }
     }
 
-    /** Clear local play data (with confirmation in the UI). */
+    /**
+     * Clear local play data (with confirmation in the UI). Only the
+     * play fields zero and the race history is deleted; identity and
+     * settings survive (Konan 2026-12-16 — this used to save a fresh
+     * Profile(), wiping language/theme/sound/haptics/kids/name/
+     * avatar/companion despite the dialog promising settings stay,
+     * and left the SettingsStore mirror inconsistent). The preserved
+     * settings are re-mirrored so profile and store agree.
+     */
     fun clearLocalData(onDone: () -> Unit) {
         viewModelScope.launch {
-            profiles.save(
-                com.sibaqalmaalumat.app.domain.model.Profile(),
-            )
+            val cleared = profiles.clearPlayData()
+            settings.setLanguage(cleared.language)
+            settings.setTheme(cleared.theme)
+            settings.setSoundFx(cleared.soundFx)
+            settings.setMusic(cleared.music)
+            settings.setHaptics(cleared.haptics)
+            settings.setKidsMode(cleared.kidsMode)
             refreshFromProfile()
             onDone()
         }

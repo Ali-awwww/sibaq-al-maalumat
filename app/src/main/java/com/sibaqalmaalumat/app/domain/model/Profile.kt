@@ -154,4 +154,25 @@ data class Profile(
     val avatar: Avatar get() = Avatar.fromId(avatarId)
     val companion: SibaqCompanion get() = SibaqCompanion.fromId(companionId)
     val title: Title get() = Title.forXp(xp)
+
+    /**
+     * «مسح بيانات اللعب المحلية» (Konan 2026-12-16): zero ONLY the
+     * play fields (wins/games/answers/streaks/bests/XP/achievements/
+     * rating). Identity (name, guest/Google, avatar, companion) and
+     * settings (sound, music, haptics, kids mode, language, theme)
+     * survive, exactly as the confirmation dialog promises.
+     */
+    fun clearedPlayData(): Profile = copy(
+        wins = 0,
+        games = 0,
+        totalAnswered = 0,
+        totalCorrect = 0,
+        bestStreak = 0,
+        bestSurvivalStreak = 0,
+        bestTimeTrial60 = 0,
+        bestTimeTrial120 = 0,
+        xp = 0,
+        achievements = emptySet(),
+        rating = 1200,
+    )
 }

@@ -124,6 +124,19 @@ class ProfileRepository(private val db: SibaqDatabase) {
         )
     }
 
+    /**
+     * Clear local play data (Konan 2026-12-16): zero the play fields
+     * only — identity and settings survive — and actually delete the
+     * race history. Returns the cleared profile so callers can
+     * re-mirror the preserved settings.
+     */
+    suspend fun clearPlayData(): Profile {
+        val cleared = get().clearedPlayData()
+        save(cleared)
+        db.raceHistoryDao().deleteAll()
+        return cleared
+    }
+
     /** Record a finished race into the profile + history (last 50). */
     suspend fun recordRace(
         profile: Profile,

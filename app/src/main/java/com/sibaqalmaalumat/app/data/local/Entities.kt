@@ -162,6 +162,9 @@ interface RaceHistoryDao {
 
     @Query("DELETE FROM race_history WHERE id NOT IN (SELECT id FROM race_history ORDER BY date DESC LIMIT 50)")
     suspend fun trimToLast50()
+
+    @Query("DELETE FROM race_history")
+    suspend fun deleteAll()
 }
 
 @Dao

@@ -162,10 +162,13 @@ class QuestRepository(private val db: SibaqDatabase) {
      */
     suspend fun claim(date: String, questId: String): Int? {
         val quest = QuestRules.quests().firstOrNull { it.id == questId } ?: return null
-        val row = today(date)[questId] ?: return null
-        if (row.progress < quest.target || row.claimed) return null
-        db.questDao().upsert(row.copy(claimed = true))
-        return quest.rewardXp
+        // Atomic (Konan defect 2026-12-16): one UPDATE ... WHERE
+        // claimed = 0 AND progress >= target; only the caller that
+        // flips the row (rows updated == 1) grants XP. A double tap's
+        // second claim updates 0 rows and grants nothing.
+        val rowsUpdated = db.questDao()
+            .claimIfCompleteAndUnclaimed(date, questId, quest.target)
+        return if (rowsUpdated == 1) quest.rewardXp else null
     }
 
     /**
@@ -175,12 +178,12 @@ class QuestRepository(private val db: SibaqDatabase) {
     suspend fun claimStreakBonus(date: String, streakDays: Int): Int? {
         val bonus = QuestRules.streakBonusXp(streakDays)
         if (bonus <= 0) return null
-        val row = today(date)["streak-bonus"]
-        if (row?.claimed == true) return null
-        db.questDao().upsert(
-            (row ?: QuestStateEntity(date, "streak-bonus")).copy(progress = 1, claimed = true),
-        )
-        return bonus
+        // Atomic (Konan defect 2026-12-16): ensure the row exists
+        // (INSERT OR IGNORE, race-safe), then flip claimed 0 -> 1 in
+        // one UPDATE; only rows updated == 1 grants XP.
+        db.questDao().insertIfAbsent(QuestStateEntity(date, "streak-bonus"))
+        val rowsUpdated = db.questDao().claimIfUnclaimed(date, "streak-bonus")
+        return if (rowsUpdated == 1) bonus else null
     }
 
     /** Today's quest progress as (quest, progress, claimed) triples. */
