@@ -483,12 +483,21 @@ class SupabaseClient(
         return parseRow(response.body).mapRow { it.toTeacherSession() }
     }
 
+    /**
+     * Patch a teacher session. A null [answersJson] leaves the stored
+     * answers untouched: sending a new question must never erase the
+     * answers earlier questions collected, or the session report would
+     * keep only the last question's results.
+     */
     suspend fun updateTeacherSession(
         code: String,
         currentQuestionId: Int?,
-        answersJson: String,
+        answersJson: String?,
     ): Boolean {
-        val body = JSONObject().put("answers", parseJsonArrayOrNull(answersJson) ?: return false)
+        val body = JSONObject()
+        if (answersJson != null) {
+            body.put("answers", parseJsonArrayOrNull(answersJson) ?: return false)
+        }
         if (currentQuestionId != null) body.put("current_question_id", currentQuestionId)
         val response = patch("/teacher_sessions?code=eq.${enc(code)}", body)
         return response.status in 200..299

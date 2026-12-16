@@ -93,7 +93,13 @@ object LegacyMigration {
         val name = ((all["ilmrace-name"] as? String) ?: profile?.optString("name"))
             ?.trim()?.takeIf { it.isNotEmpty() }?.take(40)
 
-        if (xp == 0 && games == 0 && name == null) return Result(migrated = false)
+        // Campaign progress alone is still progress (Konan 2026-12-16):
+        // a legacy player who only unlocked campaign levels (no XP,
+        // games or name recorded) must migrate too, or their unlocked
+        // level is silently dropped and the legacy keys never cleared.
+        if (xp == 0 && games == 0 && name == null && unlockedLevel <= 1) {
+            return Result(migrated = false)
+        }
         return Result(
             migrated = true,
             xp = xp,

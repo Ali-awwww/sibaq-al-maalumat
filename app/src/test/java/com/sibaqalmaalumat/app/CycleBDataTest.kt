@@ -20,8 +20,14 @@ import com.sibaqalmaalumat.app.data.repository.OnlineRepository
 import com.sibaqalmaalumat.app.data.repository.RemoteDailyStore
 import com.sibaqalmaalumat.app.data.repository.ProfileRepository
 import com.sibaqalmaalumat.app.data.repository.TeacherRepository
+import com.sibaqalmaalumat.app.domain.model.Difficulty
 import com.sibaqalmaalumat.app.domain.model.Profile
+import com.sibaqalmaalumat.app.domain.model.Question
+import com.sibaqalmaalumat.app.domain.model.QuestionType
+import com.sibaqalmaalumat.app.domain.usecase.TeacherReportRules
 import com.sibaqalmaalumat.app.domain.usecase.UpdateCheck
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -243,6 +249,19 @@ class CycleBDataTest {
         assertEquals(7, blob.bestStreak)
         assertEquals(9, blob.unlockedLevel)
 
+        // Campaign-only legacy progress migrates too (Konan 2026-12-16):
+        // no XP/games/name, but an unlocked level beyond the first.
+        val campaignOnly = LegacyMigration.parseLegacy(
+            mapOf("sibaq-campaign-v1" to """{"unlockedLevel":17}"""),
+        )
+        assertTrue(campaignOnly.migrated)
+        assertEquals(17, campaignOnly.unlockedLevel)
+        val flatCampaignOnly = LegacyMigration.parseLegacy(
+            mapOf("ilmrace-unlocked-level" to "23"),
+        )
+        assertTrue(flatCampaignOnly.migrated)
+        assertEquals(23, flatCampaignOnly.unlockedLevel)
+
         assertFalse(LegacyMigration.parseLegacy(emptyMap<String, Any>()).migrated)
         assertFalse(
             LegacyMigration.parseLegacy(mapOf("ilmrace-xp" to "-5")).migrated,
@@ -411,5 +430,96 @@ class CycleBDataTest {
         val codes = t.requests.mapNotNull { it.third }
             .map { Regex(""""code":"([0-9]{5})"""").find(it)?.groupValues?.get(1) }
         assertEquals(code, codes.last())
+    }
+
+    /**
+     * Conan defect (2026-12-16): the teacher report kept only the last
+     * question's answers, because sending a new question cleared the
+     * session's answers. A two-question session must keep BOTH
+     * questions' results in the report. The fake transport keeps the
+     * server row and applies PATCH bodies field by field, exactly like
+     * PostgREST: a field absent from the body stays untouched.
+     */
+    @Test fun `teacher report keeps answers from every question in the session`() = runBlocking {
+        val settings = settings()
+        settings.setSupabaseSession(
+            "tok", "ref", "user-1", System.currentTimeMillis() + 3_600_000, true,
+        )
+        var serverCode: String? = null
+        var serverCurrentQuestionId: Int? = null
+        var serverAnswers = JSONArray()
+        val t = RoutingTransport { method, url, body ->
+            when {
+                method == "POST" && url.endsWith("/teacher_sessions") -> {
+                    serverCode = JSONObject(body!!).getString("code")
+                    HttpResponse(201, "{}")
+                }
+                method == "GET" && url.contains("/teacher_sessions?code=eq.") -> {
+                    val now = Instant.now()
+                    val row = JSONObject()
+                        .put("code", serverCode)
+                        .put("host_id", "user-1")
+                        .put("status", "active")
+                        .put("current_question_id", serverCurrentQuestionId ?: JSONObject.NULL)
+                        .put("answers", serverAnswers)
+                        .put("created_at", now.toString())
+                        .put("expires_at", now.plusSeconds(24 * 3600).toString())
+                    HttpResponse(200, JSONArray().put(row).toString())
+                }
+                method == "PATCH" && url.contains("/teacher_sessions?code=eq.") -> {
+                    val patch = JSONObject(body!!)
+                    if (patch.has("answers")) serverAnswers = patch.getJSONArray("answers")
+                    if (patch.has("current_question_id")) {
+                        serverCurrentQuestionId = patch.getInt("current_question_id")
+                    }
+                    HttpResponse(200, "{}")
+                }
+                else -> HttpResponse(404, "{}")
+            }
+        }
+        val auth = SupabaseAuth(t, settings)
+        val teacher = TeacherRepository(SupabaseClient(t, auth), auth, db())
+        fun question(id: Int) = Question(
+            id = id, category = "عام", difficulty = Difficulty.EASY,
+            type = QuestionType.MCQ, questionText = "سؤال $id",
+            options = listOf("أ", "ب"), correctIndex = 0, correctOrder = null,
+            explanation = "", source = "", enQuestion = null, enOptions = null,
+            enExplanation = null, hifzType = null,
+        )
+
+        val code = teacher.createSession()!!
+        assertTrue(teacher.sendQuestion(code, question(101)))
+        assertTrue(teacher.submitAnswer(code, "سارة", 101, chosenIndex = 0, correct = true))
+        assertTrue(teacher.submitAnswer(code, "عمر", 101, chosenIndex = 1, correct = false))
+
+        // Sending the second question must not erase the first one's answers.
+        assertTrue(teacher.sendQuestion(code, question(202)))
+        val afterSecondSend = JSONArray(teacher.pollSession(code)!!.answersJson)
+        assertEquals(2, afterSecondSend.length())
+
+        assertTrue(teacher.submitAnswer(code, "سارة", 202, chosenIndex = 1, correct = false))
+        assertTrue(teacher.submitAnswer(code, "عمر", 202, chosenIndex = 0, correct = true))
+
+        val answers = JSONArray(teacher.pollSession(code)!!.answersJson)
+        val report = TeacherReportRules.build(
+            List(answers.length()) { i ->
+                val o = answers.getJSONObject(i)
+                TeacherReportRules.Answer(
+                    o.getString("name"), o.getInt("question_id"), o.getBoolean("correct"),
+                )
+            },
+        )
+        // Both questions survive, each with both students and one correct.
+        assertEquals(listOf(101, 202), report.questions.map { it.questionId })
+        report.questions.forEach { q ->
+            assertEquals(2, q.answered)
+            assertEquals(1, q.correct)
+        }
+        // Each student is scored over the whole session, not the last question.
+        assertEquals(listOf("سارة", "عمر"), report.students.map { it.name }.sorted())
+        report.students.forEach { s ->
+            assertEquals(2, s.answered)
+            assertEquals(1, s.correct)
+        }
     }
 }

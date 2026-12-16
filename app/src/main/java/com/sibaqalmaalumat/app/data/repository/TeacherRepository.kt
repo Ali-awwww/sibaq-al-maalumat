@@ -75,12 +75,17 @@ class TeacherRepository(
 
     /** Send one question to the session (host). The local record always
      *  updates; the return value says whether the remote broadcast landed
-     *  (false = local-only session, the UI shows the offline note). */
+     *  (false = local-only session, the UI shows the offline note).
+     *  Answers are NOT cleared: they accumulate for the whole session so
+     *  the final report covers every question, and the live panel filters
+     *  by the current question instead of deleting earlier answers. The
+     *  remote patch omits the answers column entirely, because the host's
+     *  local copy may be stale (students answer from other devices). */
     suspend fun sendQuestion(code: String, question: Question): Boolean {
         val local = db.teacherSessionDao().byCode(code) ?: return false
         if (TeacherRules.isExpired(local.createdAt, System.currentTimeMillis())) return false
-        val remoteOk = client.updateTeacherSession(code, question.id, "[]")
-        db.teacherSessionDao().upsert(local.copy(currentQuestionId = question.id, answersJson = "[]"))
+        val remoteOk = client.updateTeacherSession(code, question.id, null)
+        db.teacherSessionDao().upsert(local.copy(currentQuestionId = question.id))
         return remoteOk
     }
 

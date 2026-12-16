@@ -10,8 +10,11 @@ import com.sibaqalmaalumat.app.domain.model.Question
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 
@@ -36,11 +39,22 @@ class TeacherViewModel(
     private val _session = MutableStateFlow<TeacherSession?>(null)
     val session: StateFlow<TeacherSession?> = _session.asStateFlow()
 
+    /** Every answer collected in the session, across all questions sent.
+     *  This feeds the final report, so it is never cleared per question. */
     private val _answers = MutableStateFlow<List<StudentAnswer>>(emptyList())
     val answers: StateFlow<List<StudentAnswer>> = _answers.asStateFlow()
 
     private val _currentQuestion = MutableStateFlow<Question?>(null)
     val currentQuestion: StateFlow<Question?> = _currentQuestion.asStateFlow()
+
+    /** Live panel: only the current question's answers. Earlier questions'
+     *  answers stay in [answers] for the report; the panel filters, it
+     *  does not delete. */
+    val liveAnswers: StateFlow<List<StudentAnswer>> =
+        combine(_answers, _currentQuestion) { all, question ->
+            if (question == null) emptyList()
+            else all.filter { it.questionId == question.id }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _status = MutableStateFlow("بانتظار سؤال المعلم…")
     val status: StateFlow<String> = _status.asStateFlow()

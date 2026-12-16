@@ -53,7 +53,7 @@ fun TeacherScreen(
     val error by viewModel.error.collectAsState()
     val localOnly by viewModel.localOnly.collectAsState()
     val currentQuestion by viewModel.currentQuestion.collectAsState()
-    val answers by viewModel.answers.collectAsState()
+    val answers by viewModel.liveAnswers.collectAsState()
     val mySessions by viewModel.mySessions.collectAsState()
     val finished by viewModel.finished.collectAsState()
     val report by viewModel.report.collectAsState()

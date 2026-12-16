@@ -97,7 +97,11 @@ class AppContainer(private val context: Context) {
                                 name = legacy.name ?: current.name,
                             ),
                         )
-                        settings.setUnlockedLevel(legacy.unlockedLevel)
+                        // Never regress campaign progress the player
+                        // already earned in the native app.
+                        settings.setUnlockedLevel(
+                            maxOf(settings.getUnlockedLevel(), legacy.unlockedLevel),
+                        )
                         LegacyMigration.clearLegacy(context)
                     }
                 }
