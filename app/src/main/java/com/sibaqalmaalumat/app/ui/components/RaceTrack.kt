@@ -25,11 +25,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.sibaqalmaalumat.app.ui.theme.SibaqColors
+import kotlin.math.roundToInt
+
+/** Runner circle + gap: the marks row must start where the bar starts. */
+private val RunnerCircleSize = 28.dp
+private val RunnerBarGap = 8.dp
 
 /**
  * Live animated race track (SPEC §2.7-ب): two faceless runners (a coloured
@@ -73,15 +79,52 @@ fun RaceTrack(
             label = opponentName,
             isTarget = opponentIsTarget,
         )
-        // Percentage marks + finish flag.
+        // Percentage marks + finish flag. The row mirrors the lane layout
+        // (same 4dp padding, then circle + gap) so the marks span the bar
+        // alone, and each mark is centred on its true fraction of the bar:
+        // at 25% progress the fill tip lands on the «25%» mark, not «50%».
         Row(modifier = Modifier.fillMaxWidth().padding(top = 2.dp, start = 4.dp, end = 4.dp)) {
-            listOf("25%", "50%", "75%", "🏁").forEachIndexed { i, mark ->
-                if (i > 0) Spacer(modifier = Modifier.weight(1f))
+            Spacer(modifier = Modifier.width(RunnerCircleSize + RunnerBarGap))
+            RaceMarks(modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+/**
+ * The 25/50/75/100% marks, each centred exactly on its fraction of the
+ * available width (which is the progress bar's width alone — see the
+ * spacer in [RaceTrack]). Placement is relative to the start edge, so in
+ * RTL the 25% mark sits a quarter of the bar from the right, matching
+ * the fill, which also grows from the start edge.
+ */
+@Composable
+private fun RaceMarks(modifier: Modifier = Modifier) {
+    val marks = listOf(0.25f to "25%", 0.5f to "50%", 0.75f to "75%", 1f to "🏁")
+    Layout(
+        modifier = modifier,
+        content = {
+            marks.forEach { (_, mark) ->
                 Text(
                     text = mark,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        },
+    ) { measurables, constraints ->
+        val placeables = measurables.map { it.measure(constraints.copy(minWidth = 0)) }
+        val width = if (constraints.hasBoundedWidth) {
+            constraints.maxWidth
+        } else {
+            placeables.maxOfOrNull { it.width } ?: 0
+        }
+        val height = placeables.maxOfOrNull { it.height } ?: 0
+        layout(width, height) {
+            placeables.forEachIndexed { i, placeable ->
+                val centreFromStart = (width * marks[i].first).roundToInt()
+                // placeRelative mirrors for RTL; the finish flag's centre
+                // sits on the bar's end edge, half of it past the edge.
+                placeable.placeRelative(x = centreFromStart - placeable.width / 2, y = 0)
             }
         }
     }
@@ -100,7 +143,7 @@ private fun RunnerLane(
     ) {
         Box(
             modifier = Modifier
-                .size(28.dp)
+                .size(RunnerCircleSize)
                 .clip(CircleShape)
                 .background(color),
             contentAlignment = Alignment.Center,
@@ -112,7 +155,7 @@ private fun RunnerLane(
                 color = if (color == SibaqColors.Gold) Color(0xFF1A1206) else Color.White,
             )
         }
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(RunnerBarGap))
         Box(
             modifier = Modifier
                 .weight(1f)
