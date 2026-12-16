@@ -19,6 +19,8 @@ import com.sibaqalmaalumat.app.domain.usecase.EloQueue
 import com.sibaqalmaalumat.app.domain.usecase.Matchmaking
 import com.sibaqalmaalumat.app.domain.usecase.ResultQueue
 import com.sibaqalmaalumat.app.domain.usecase.RoomRules
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Duration
@@ -248,34 +250,59 @@ class OnlineRepository(
 
     // ---- Elo retry queue (SPEC §5.2) ----
 
+    // Queue read-modify-write is serialized per queue, and a drain's
+    // final write merges instead of overwriting: an entry enqueued
+    // while a drain is on the network must survive that drain (Conan
+    // defect 2026-12-16 — the overwrite silently erased it).
+    private val eloQueueMutex = Mutex()
+    private val eloDrainMutex = Mutex()
+    private val resultQueueMutex = Mutex()
+    private val resultDrainMutex = Mutex()
+
     suspend fun enqueueElo(matchId: String, winnerId: String) {
-        val entries = EloQueue.fromJson(settings.getEloRetryQueueJson()).toMutableList()
-        if (entries.none { it.matchId == matchId }) {
-            entries += EloQueue.Entry(matchId, winnerId, tries = 0, firstAttemptAtMs = System.currentTimeMillis())
-            settings.setEloRetryQueueJson(EloQueue.toJson(entries))
+        eloQueueMutex.withLock {
+            val entries = EloQueue.fromJson(settings.getEloRetryQueueJson()).toMutableList()
+            if (entries.none { it.matchId == matchId }) {
+                entries += EloQueue.Entry(matchId, winnerId, tries = 0, firstAttemptAtMs = System.currentTimeMillis())
+                settings.setEloRetryQueueJson(EloQueue.toJson(entries))
+            }
         }
     }
 
     /** Retry every pending Elo application; drops exhausted / stale entries. */
     suspend fun drainEloQueue() {
-        val now = System.currentTimeMillis()
-        val entries = EloQueue.fromJson(settings.getEloRetryQueueJson())
-        val remaining = mutableListOf<EloQueue.Entry>()
-        for (entry in entries) {
-            if (!EloQueue.shouldRetry(entry, now)) continue
-            val ok = client.applyElo(entry.matchId, entry.winnerId)
-            if (!ok) remaining += entry.copy(tries = entry.tries + 1)
+        if (!eloDrainMutex.tryLock()) return
+        try {
+            val now = System.currentTimeMillis()
+            val entries = eloQueueMutex.withLock {
+                EloQueue.fromJson(settings.getEloRetryQueueJson())
+            }
+            val remaining = mutableListOf<EloQueue.Entry>()
+            for (entry in entries) {
+                if (!EloQueue.shouldRetry(entry, now)) continue
+                val ok = client.applyElo(entry.matchId, entry.winnerId)
+                if (!ok) remaining += entry.copy(tries = entry.tries + 1)
+            }
+            val processed = entries.mapTo(mutableSetOf()) { it.matchId }
+            eloQueueMutex.withLock {
+                val current = EloQueue.fromJson(settings.getEloRetryQueueJson())
+                val merged = current.filter { it.matchId !in processed } + remaining
+                settings.setEloRetryQueueJson(EloQueue.toJson(merged))
+            }
+        } finally {
+            eloDrainMutex.unlock()
         }
-        settings.setEloRetryQueueJson(EloQueue.toJson(remaining))
     }
 
     // ---- live-result retry queue (EloQueue pattern, Conan 2026-12-16) ----
 
     suspend fun enqueueResult(entry: ResultQueue.Entry) {
-        val entries = ResultQueue.fromJson(settings.getResultRetryQueueJson()).toMutableList()
-        if (entries.none { it.matchId == entry.matchId && it.playerId == entry.playerId }) {
-            entries += entry
-            settings.setResultRetryQueueJson(ResultQueue.toJson(entries))
+        resultQueueMutex.withLock {
+            val entries = ResultQueue.fromJson(settings.getResultRetryQueueJson()).toMutableList()
+            if (entries.none { it.matchId == entry.matchId && it.playerId == entry.playerId }) {
+                entries += entry
+                settings.setResultRetryQueueJson(ResultQueue.toJson(entries))
+            }
         }
     }
 
@@ -286,8 +313,12 @@ class OnlineRepository(
      * exhausted / stale entries like [drainEloQueue].
      */
     suspend fun drainResultQueue() {
+        if (!resultDrainMutex.tryLock()) return
+        try {
         val now = System.currentTimeMillis()
-        val entries = ResultQueue.fromJson(settings.getResultRetryQueueJson())
+        val entries = resultQueueMutex.withLock {
+            ResultQueue.fromJson(settings.getResultRetryQueueJson())
+        }
         if (entries.isEmpty()) return
         val remaining = mutableListOf<ResultQueue.Entry>()
         for (entry in entries) {
@@ -319,7 +350,18 @@ class OnlineRepository(
             }
             pushProfileTotals()
         }
-        settings.setResultRetryQueueJson(ResultQueue.toJson(remaining))
+        // Merge, never overwrite: entries enqueued during this drain
+        // (a race finishing mid-drain) are not in [entries] and must
+        // survive; only the processed keys are replaced by [remaining].
+        val processed = entries.mapTo(mutableSetOf()) { it.matchId to it.playerId }
+        resultQueueMutex.withLock {
+            val current = ResultQueue.fromJson(settings.getResultRetryQueueJson())
+            val merged = current.filter { (it.matchId to it.playerId) !in processed } + remaining
+            settings.setResultRetryQueueJson(ResultQueue.toJson(merged))
+        }
+        } finally {
+            resultDrainMutex.unlock()
+        }
     }
 
     // ---- profile push (best effort, SPEC §5.3) ----
