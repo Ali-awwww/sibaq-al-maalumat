@@ -24,6 +24,11 @@ jobs:
           PREV_TAG=$(gh api "repos/${{ github.repository }}/releases?per_page=10" --jq "[.[] | select(.tag_name != \"$TAG\" and .draft == false)] | .[0].tag_name")
           if [ -z "$PREV_TAG" ] || [ "$PREV_TAG" = "null" ]; then echo "لا إصدار سابق"; exit 0; fi
           FROM="${PREV_TAG##*v}"
+          # حارس: لا دلتا عبر تغيير مفتاح التوقيع (تدوير المفتاح عند 1.0.8)
+          if [ "$(printf '%s\n%s\n' "$FROM" "1.0.8" | sort -V | head -n 1)" != "1.0.8" ]; then
+            echo "::error::رفض توليد دلتا من $FROM: إصدار أقدم من 1.0.8 (قبل تدوير مفتاح التوقيع)"
+            exit 1
+          fi
           gh release download "$TAG" --pattern "$APK_NAME" --output new.apk --clobber
           gh release download "$PREV_TAG" --pattern "$APK_NAME" --output old.apk --clobber || { echo "لا APK سابق بنفس الاسم"; exit 0; }
           python3 make-delta.py --package "$PACKAGE" --from-version "$FROM" --to-version "$TO" --old old.apk --new new.apk --out "update-from-$FROM.delta"
