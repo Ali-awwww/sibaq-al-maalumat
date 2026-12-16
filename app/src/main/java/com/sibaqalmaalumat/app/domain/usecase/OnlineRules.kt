@@ -164,6 +164,166 @@ object EloQueue {
 }
 
 /**
+ * Live-result retry queue (Conan defect 2026-12-16, Mu'adh assignment):
+ * same pattern as [EloQueue] — at most 5 tries, at most 7 days old,
+ * stored as JSON in DataStore (`result_retry_queue_data`), hand-rolled
+ * JSON so it stays testable without Robolectric. When saving a live
+ * race result fails transiently, the whole finish payload is queued
+ * here instead of being lost: the match is not finished, the room is
+ * not closed and the rejoin cache is not cleared until the result row
+ * is actually stored (drainResultQueue completes the finish then).
+ */
+object ResultQueue {
+
+    const val MAX_TRIES = 5
+    const val MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
+
+    data class Entry(
+        val matchId: String,
+        val roomId: String,
+        val playerId: String,
+        /** Empty string = draw (no winner). */
+        val winnerId: String,
+        val score: Int,
+        val correct: Int,
+        val wrong: Int,
+        val bestStreak: Int,
+        val durationSeconds: Long,
+        val answersJson: String,
+        /** EloGuard verdict at finish time; Elo applies only if true. */
+        val plausible: Boolean,
+        val tries: Int = 0,
+        val firstAttemptAtMs: Long = 0L,
+    )
+
+    fun shouldRetry(entry: Entry, nowMs: Long): Boolean =
+        entry.tries < MAX_TRIES && (nowMs - entry.firstAttemptAtMs) <= MAX_AGE_MS
+
+    fun toJson(entries: List<Entry>): String {
+        val sb = StringBuilder("[")
+        entries.forEachIndexed { i, e ->
+            if (i > 0) sb.append(",")
+            sb.append(
+                "{\"matchId\":${quote(e.matchId)}," +
+                    "\"roomId\":${quote(e.roomId)}," +
+                    "\"playerId\":${quote(e.playerId)}," +
+                    "\"winnerId\":${quote(e.winnerId)}," +
+                    "\"score\":${e.score}," +
+                    "\"correct\":${e.correct}," +
+                    "\"wrong\":${e.wrong}," +
+                    "\"bestStreak\":${e.bestStreak}," +
+                    "\"durationSeconds\":${e.durationSeconds}," +
+                    "\"answersJson\":${quote(e.answersJson)}," +
+                    "\"plausible\":${if (e.plausible) 1 else 0}," +
+                    "\"tries\":${e.tries}," +
+                    "\"firstAttemptAtMs\":${e.firstAttemptAtMs}}",
+            )
+        }
+        sb.append("]")
+        return sb.toString()
+    }
+
+    fun fromJson(json: String): List<Entry> {
+        val trimmed = json.trim()
+        if (trimmed.isEmpty() || !trimmed.startsWith("[") || !trimmed.endsWith("]")) return emptyList()
+        val inner = trimmed.substring(1, trimmed.length - 1).trim()
+        if (inner.isEmpty()) return emptyList()
+        return try {
+            // One entry per (match, player): duplicates would insert the
+            // result twice; blanks would burn retries on nothing.
+            splitObjects(inner).mapNotNull { parseEntry(it) }
+                .filter { it.matchId.isNotBlank() && it.playerId.isNotBlank() }
+                .distinctBy { it.matchId to it.playerId }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun quote(s: String): String =
+        "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"")
+            .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") + "\""
+
+    private fun unquote(s: String): String {
+        val sb = StringBuilder()
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            if (c == '\\' && i + 1 < s.length) {
+                when (s[i + 1]) {
+                    'n' -> sb.append('\n')
+                    'r' -> sb.append('\r')
+                    't' -> sb.append('\t')
+                    else -> sb.append(s[i + 1])
+                }
+                i += 2
+            } else {
+                sb.append(c)
+                i++
+            }
+        }
+        return sb.toString()
+    }
+
+    /** Split `{...},{...}` into its top-level objects (brace-depth scan). */
+    private fun splitObjects(inner: String): List<String> {
+        val out = mutableListOf<String>()
+        var depth = 0
+        var start = 0
+        var inString = false
+        var escaped = false
+        for (i in inner.indices) {
+            val c = inner[i]
+            if (inString) {
+                if (escaped) escaped = false else if (c == '\\') escaped = true else if (c == '"') inString = false
+            } else {
+                when (c) {
+                    '"' -> inString = true
+                    '{' -> depth++
+                    '}' -> {
+                        depth--
+                        if (depth == 0) {
+                            out.add(inner.substring(start, i + 1))
+                            start = i + 1
+                        }
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    private fun parseEntry(obj: String): Entry? {
+        val matchId = stringField(obj, "matchId") ?: return null
+        val playerId = stringField(obj, "playerId") ?: return null
+        return Entry(
+            matchId = matchId,
+            roomId = stringField(obj, "roomId") ?: "",
+            playerId = playerId,
+            winnerId = stringField(obj, "winnerId") ?: "",
+            score = (longField(obj, "score")?.toInt() ?: 0),
+            correct = (longField(obj, "correct")?.toInt() ?: 0),
+            wrong = (longField(obj, "wrong")?.toInt() ?: 0),
+            bestStreak = (longField(obj, "bestStreak")?.toInt() ?: 0),
+            durationSeconds = longField(obj, "durationSeconds") ?: 0L,
+            answersJson = stringField(obj, "answersJson") ?: "[]",
+            plausible = (longField(obj, "plausible") ?: 0L) == 1L,
+            tries = (longField(obj, "tries")?.toInt() ?: 0).coerceAtLeast(0),
+            firstAttemptAtMs = longField(obj, "firstAttemptAtMs") ?: 0L,
+        )
+    }
+
+    private fun stringField(obj: String, name: String): String? {
+        val regex = Regex("\"$name\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
+        return regex.find(obj)?.groupValues?.getOrNull(1)?.let { unquote(it) }
+    }
+
+    private fun longField(obj: String, name: String): Long? {
+        val regex = Regex("\"$name\"\\s*:\\s*(-?\\d+)")
+        return regex.find(obj)?.groupValues?.getOrNull(1)?.toLongOrNull()
+    }
+}
+
+/**
  * Random-matchmaking picks (SPEC §4.9, MAP §1.4): rooms created within the
  * last 90 seconds, host != me, oldest first, at most 3 tries.
  */

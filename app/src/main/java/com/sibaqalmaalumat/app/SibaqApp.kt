@@ -136,7 +136,9 @@ class AppContainer(private val context: Context) {
             // online mirror only and are never merged over the local
             // bank, and the app never writes the questions table.
             try {
-                // Online queues: Elo retries + pending question reports.
+                // Online queues: live-result retries first (their drain
+                // may enqueue Elo), then Elo retries + pending reports.
+                online.drainResultQueue()
                 online.drainEloQueue()
                 online.flushPendingReports()
             } catch (_: Exception) {

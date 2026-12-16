@@ -114,16 +114,25 @@ class WheelViewModel(
     private val profiles: ProfileRepository,
 ) : ViewModel() {
 
+    /**
+     * Busy guard for the daily spin. spin() checks the stored date at
+     * the start but only writes it after the suspending grant, and
+     * _canSpin flipped false just as late — a double-tap launched two
+     * coroutines that both passed the date check and granted the
+     * prize twice (Conan defect). Claimed synchronously before the
+     * launch, like the daily-gift guard in HomeViewModel.
+     */
+    private val spinInFlight = AtomicBoolean(false)
+
     private val _canSpin = MutableStateFlow(true)
     val canSpin: StateFlow<Boolean> = _canSpin.asStateFlow()
 
     private val _spun = MutableStateFlow<WheelRules.Segment?>(null)
     val spun: StateFlow<WheelRules.Segment?> = _spun.asStateFlow()
 
-    // Atomic busy guard (Konan defect 2026-12-16): claimed synchronously
-    // on the first tap, before any suspension, so a double tap cannot
-    // launch a second spin that reads the same last-wheel date.
-    private val spinInFlight = AtomicBoolean(false)
+    /** What the spin actually granted (differs from the segment at the power cap). */
+    private val _resultText = MutableStateFlow<String?>(null)
+    val resultText: StateFlow<String?> = _resultText.asStateFlow()
 
     init { refresh() }
 
@@ -136,6 +145,7 @@ class WheelViewModel(
             if (spinInFlight.get() || _spun.value != null) return@launch
             _canSpin.value = canSpinToday
             _spun.value = null
+            _resultText.value = null
         }
     }
 
@@ -151,14 +161,23 @@ class WheelViewModel(
                 if (settings.getLastWheelDate() == today.toString()) return@launch
                 val dateSeed = today.year * 10000 + today.monthValue * 100 + today.dayOfMonth
                 val segment = WheelRules.spin(dateSeed)
-                val profile = profiles.get()
-                if (segment.xp > 0) {
-                    profiles.save(profile.copy(xp = profile.xp + segment.xp))
-                } else if (segment.power != null) {
-                    powers.add(segment.power, 1)
+                val held = segment.power?.let { powers.inventory()[it] ?: 0 } ?: 0
+                var outcome = WheelRules.resolve(segment, held)
+                if (outcome.powerGranted && segment.power != null) {
+                    // The repository reports the real grant; if the cap ate
+                    // it anyway, pay the XP fallback instead of nothing.
+                    if (powers.add(segment.power, 1) == 0) {
+                        outcome = WheelRules.resolve(segment, Int.MAX_VALUE)
+                    }
+                }
+                if (outcome.xpGranted > 0) {
+                    val profile = profiles.get()
+                    profiles.save(profile.copy(xp = profile.xp + outcome.xpGranted))
                 }
                 settings.setLastWheelDate(today.toString())
                 _spun.value = segment
+                _resultText.value = outcome.messageAr
+                _canSpin.value = false
             } catch (e: Exception) {
                 // Nothing was granted (or the date write failed): let the
                 // player try again instead of losing today's spin.

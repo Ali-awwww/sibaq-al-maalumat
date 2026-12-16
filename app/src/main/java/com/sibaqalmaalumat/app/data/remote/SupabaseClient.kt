@@ -157,6 +157,28 @@ class SupabaseClient(
         return response.status in 200..299
     }
 
+    /**
+     * Roll back a claim whose match could not be created: close the room
+     * only while it is still `playing` and still claimed by [claimedBy]
+     * (the rooms_update_close policy lets the claimer do exactly this —
+     * migration-v1519-rooms-claim-close.sql; returning it to `waiting`
+     * is not a transition the policies allow). The representation is
+     * required proof: a bare 2xx PATCH also answers success when RLS
+     * matched zero rows, which would leave a ghost `playing` room with
+     * no match while the client believed it had rolled back.
+     */
+    suspend fun closeClaimedRoom(roomId: String, claimedBy: String): Boolean {
+        val body = JSONObject()
+            .put("status", "finished")
+            .put("finished_at", Instant.now().toString())
+        val response = patch(
+            "/rooms?id=eq.${enc(roomId)}&status=eq.playing&claimed_by=eq.${enc(claimedBy)}",
+            body,
+            prefer = "return=representation",
+        )
+        return response.status in 200..299 && parseRows(response.body).isNotEmpty()
+    }
+
     suspend fun getRoomByCode(code: String): Room? =
         (getRoomByCodeResult(code) as? RoomLookup.Found)?.room
 

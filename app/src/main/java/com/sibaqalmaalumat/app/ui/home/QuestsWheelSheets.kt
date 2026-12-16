@@ -153,6 +153,7 @@ fun QuestsSheetContent(viewModel: QuestsViewModel, onDismiss: () -> Unit) {
 fun WheelSheetContent(viewModel: WheelViewModel, onDismiss: () -> Unit) {
     val canSpin by viewModel.canSpin.collectAsState()
     val spun by viewModel.spun.collectAsState()
+    val resultText by viewModel.resultText.collectAsState()
     Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
         Text("🎡 عجلة الحظ", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black))
         Spacer(modifier = Modifier.height(4.dp))
@@ -194,7 +195,7 @@ fun WheelSheetContent(viewModel: WheelViewModel, onDismiss: () -> Unit) {
         Spacer(modifier = Modifier.height(14.dp))
         if (spun != null) {
             Text(
-                "🎉 جائزتك اليوم: ${spun!!.labelAr}",
+                "🎉 جائزتك اليوم: ${resultText ?: spun!!.labelAr}",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.primary,
             )

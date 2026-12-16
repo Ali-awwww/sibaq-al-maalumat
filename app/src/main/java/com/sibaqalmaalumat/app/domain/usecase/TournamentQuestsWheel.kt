@@ -114,4 +114,40 @@ object WheelRules {
         val rng = Mulberry32(seed)
         return segments()[rng.nextInt(segments().size)]
     }
+
+    /**
+     * XP paid instead of a power segment when that power is already at
+     * the inventory cap — the middle XP segment, so a full inventory
+     * never turns the day's spin into a prize of nothing.
+     */
+    const val FULL_POWER_FALLBACK_XP = 50
+
+    /** What a spin actually grants, given how many of its power are held. */
+    data class Outcome(
+        val segment: Segment,
+        val xpGranted: Int,
+        val powerGranted: Boolean,
+        /** Honest result line: what the player really received. */
+        val messageAr: String,
+    )
+
+    /**
+     * Resolve [segment] against the held count of its power. A power
+     * segment at the cap converts to [FULL_POWER_FALLBACK_XP] XP and
+     * says so; every other segment grants exactly what it shows.
+     */
+    fun resolve(segment: Segment, heldCount: Int): Outcome {
+        val power = segment.power
+            ?: return Outcome(segment, xpGranted = segment.xp, powerGranted = false, messageAr = segment.labelAr)
+        if (heldCount >= PowerInventory.MAX_PER_KIND) {
+            val cap = PowerInventory.MAX_PER_KIND
+            return Outcome(
+                segment,
+                xpGranted = FULL_POWER_FALLBACK_XP,
+                powerGranted = false,
+                messageAr = "${segment.labelAr} ممتلئة ($cap/$cap) — أخذت $FULL_POWER_FALLBACK_XP نقطة خبرة بدلاً منها",
+            )
+        }
+        return Outcome(segment, xpGranted = 0, powerGranted = true, messageAr = segment.labelAr)
+    }
 }

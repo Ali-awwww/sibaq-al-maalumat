@@ -2,6 +2,7 @@ package com.sibaqalmaalumat.app
 
 import com.sibaqalmaalumat.app.domain.model.Bot
 import com.sibaqalmaalumat.app.domain.model.Power
+import com.sibaqalmaalumat.app.domain.usecase.PowerInventory
 import com.sibaqalmaalumat.app.domain.usecase.QuestRules
 import com.sibaqalmaalumat.app.domain.usecase.TournamentRules
 import com.sibaqalmaalumat.app.domain.usecase.WheelRules
@@ -103,5 +104,37 @@ class Slice5RulesTest {
     @Test fun `wheel grants at most one power or some xp`() {
         val segment = WheelRules.spin(seed = 7)
         assertTrue((segment.xp > 0) xor (segment.power != null))
+    }
+
+    @Test fun `wheel power segment at full inventory pays xp fallback instead of nothing`() {
+        val segment = WheelRules.segments().first { it.power == Power.SKIP }
+        val outcome = WheelRules.resolve(segment, heldCount = PowerInventory.MAX_PER_KIND)
+        assertFalse(outcome.powerGranted)
+        assertEquals(WheelRules.FULL_POWER_FALLBACK_XP, outcome.xpGranted)
+        assertTrue(outcome.messageAr.contains("ممتلئة"))
+        assertTrue(outcome.messageAr.contains(WheelRules.FULL_POWER_FALLBACK_XP.toString()))
+    }
+
+    @Test fun `wheel power segment below cap grants the power`() {
+        val segment = WheelRules.segments().first { it.power == Power.EXTRA_TIME }
+        val outcome = WheelRules.resolve(segment, heldCount = PowerInventory.MAX_PER_KIND - 1)
+        assertTrue(outcome.powerGranted)
+        assertEquals(0, outcome.xpGranted)
+        assertEquals(segment.labelAr, outcome.messageAr)
+    }
+
+    @Test fun `wheel xp segment grants its xp regardless of inventory`() {
+        val segment = WheelRules.segments().first { it.xp == 100 }
+        val outcome = WheelRules.resolve(segment, heldCount = PowerInventory.MAX_PER_KIND)
+        assertFalse(outcome.powerGranted)
+        assertEquals(100, outcome.xpGranted)
+    }
+
+    @Test fun `power inventory reports zero granted at the cap`() {
+        val full = mapOf(Power.SKIP to PowerInventory.MAX_PER_KIND)
+        assertEquals(0, PowerInventory.granted(full, Power.SKIP))
+        val almost = mapOf(Power.SKIP to PowerInventory.MAX_PER_KIND - 1)
+        assertEquals(1, PowerInventory.granted(almost, Power.SKIP))
+        assertEquals(1, PowerInventory.granted(emptyMap(), Power.SKIP))
     }
 }

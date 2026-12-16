@@ -199,8 +199,15 @@ class HomeViewModel(
                 "${Scoring.DAILY_ENTRY_GIFT_XP} نقطة خبرة"
             } else {
                 val power = Power.entries[rng.nextInt(Power.entries.size)]
-                powers?.add(power, 1)
-                "قدرة ${power.labelAr} إضافية"
+                val granted = powers?.add(power, 1) ?: 0
+                if (granted > 0) {
+                    "قدرة ${power.labelAr} إضافية"
+                } else {
+                    // At the inventory cap the power grant is 0 — pay the
+                    // XP gift instead of consuming the day for nothing.
+                    profiles.save(profile.copy(xp = profile.xp + Scoring.DAILY_ENTRY_GIFT_XP))
+                    "قدرة ${power.labelAr} ممتلئة — أخذت ${Scoring.DAILY_ENTRY_GIFT_XP} نقطة خبرة بدلاً منها"
+                }
             }
             settings.setLastGiftDate(today.toString())
             _ui.value = _ui.value.copy(giftAvailable = false, giftResult = resultText)

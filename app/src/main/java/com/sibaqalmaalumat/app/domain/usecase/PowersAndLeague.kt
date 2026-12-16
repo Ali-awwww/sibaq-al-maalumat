@@ -20,6 +20,15 @@ object PowerInventory {
         return current + (power to next.coerceIn(0, MAX_PER_KIND))
     }
 
+    /**
+     * How many of [amount] an [add] would actually grant: 0 when the
+     * inventory is already at the cap. Callers granting a prize must
+     * check this — a capped grant that reports success eats the prize
+     * (wheel spin / daily gift consumed, nothing received).
+     */
+    fun granted(current: Map<Power, Int>, power: Power, amount: Int = 1): Int =
+        (count(add(current, power, amount), power) - count(current, power)).coerceAtLeast(0)
+
     /** Consume one of a power; returns null when none is held. */
     fun use(current: Map<Power, Int>, power: Power): Map<Power, Int>? {
         val held = current[power] ?: 0

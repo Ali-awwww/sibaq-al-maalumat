@@ -15,7 +15,9 @@ import com.sibaqalmaalumat.app.data.repository.PowerRepository
 import com.sibaqalmaalumat.app.data.repository.ProfileRepository
 import com.sibaqalmaalumat.app.data.repository.QuestionRepository
 import com.sibaqalmaalumat.app.domain.scoring.Scoring
+import com.sibaqalmaalumat.app.domain.usecase.WheelRules
 import com.sibaqalmaalumat.app.ui.home.HomeViewModel
+import com.sibaqalmaalumat.app.ui.home.WheelViewModel
 import com.sibaqalmaalumat.app.ui.online.OnlineViewModel
 import com.sibaqalmaalumat.app.ui.online.RandomState
 import com.sibaqalmaalumat.app.ui.race.RaceViewModel
@@ -32,6 +34,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.time.Instant
+import java.time.LocalDate
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -45,6 +48,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  *    busy guard, so a second claim (after rotation / leaving home
  *    reset the UI's remember flag) passed the same date check before
  *    the first claim wrote the date.
+ * 3. Same shape in the daily spin wheel (Conan defect at 42a96f6):
+ *    spin() had no busy guard and _canSpin flipped false only after
+ *    the grant, so a double-tap granted the wheel prize twice.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -217,5 +223,52 @@ class CancelAndGiftGuardTest {
             1, xpGrants + powerGrants,
         )
         assertFalse(vm.ui.value.giftAvailable)
+    }
+
+    @Test
+    fun `double tap on the daily wheel grants exactly once`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = SibaqDatabase.inMemory(context)
+        val settings = isolated.create(FakeCipher())
+        val profiles = ProfileRepository(db)
+        val powers = PowerRepository(db)
+        val vm = WheelViewModel(settings, powers, profiles)
+        // Let the init refresh settle before spinning.
+        val settle = System.currentTimeMillis() + 1_000
+        while (System.currentTimeMillis() < settle) {
+            pumpMain()
+            Thread.sleep(25)
+        }
+        assertTrue(vm.canSpin.value)
+        val xpBefore = runBlocking { profiles.get().xp }
+        val powersBefore = runBlocking { powers.inventory().values.sum() }
+
+        // Double-tap: two spins back to back while the first grant is
+        // still in flight. canSpin must drop synchronously on the
+        // first tap so the button disables at once.
+        vm.spin()
+        assertFalse("canSpin drops immediately", vm.canSpin.value)
+        vm.spin()
+
+        awaitTrue("wheel spun") { vm.spun.value != null }
+        // Let any second (buggy) grant land before counting.
+        val deadline = System.currentTimeMillis() + 1_500
+        while (System.currentTimeMillis() < deadline) {
+            pumpMain()
+            Thread.sleep(25)
+        }
+
+        val today = LocalDate.now()
+        val seed = today.year * 10000 + today.monthValue * 100 + today.dayOfMonth
+        val outcome = WheelRules.resolve(WheelRules.spin(seed), heldCount = 0)
+        val xpAfter = runBlocking { profiles.get().xp }
+        val powersAfter = runBlocking { powers.inventory().values.sum() }
+        assertEquals("exactly one XP grant", outcome.xpGranted, xpAfter - xpBefore)
+        assertEquals(
+            "exactly one power grant",
+            if (outcome.powerGranted) 1 else 0, powersAfter - powersBefore,
+        )
+        assertFalse(vm.canSpin.value)
+        assertEquals(today.toString(), runBlocking { settings.getLastWheelDate() })
     }
 }

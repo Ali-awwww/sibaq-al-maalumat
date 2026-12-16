@@ -17,6 +17,7 @@ import com.sibaqalmaalumat.app.domain.scoring.Scoring
 import com.sibaqalmaalumat.app.domain.usecase.EloGuard
 import com.sibaqalmaalumat.app.domain.usecase.EloQueue
 import com.sibaqalmaalumat.app.domain.usecase.Matchmaking
+import com.sibaqalmaalumat.app.domain.usecase.ResultQueue
 import com.sibaqalmaalumat.app.domain.usecase.RoomRules
 import org.json.JSONArray
 import org.json.JSONObject
@@ -81,13 +82,10 @@ class OnlineRepository(
         for (pick in picks) {
             if (client.claimRoom(pick.id, myId)) {
                 val room = candidates.first { it.id == pick.id }
-                val match = client.createMatch(
-                    roomId = room.id,
-                    player1Id = room.hostId,
-                    player2Id = myId,
-                    matchType = "random",
-                    questionIds = emptyList(),
-                ) ?: continue
+                // A failed createMatch after a won claim must not burn
+                // the room: createMatchAfterClaim retries, then rolls
+                // the claim back (closes the room) before we move on.
+                val match = createMatchAfterClaim(room, myId, matchType = "random") ?: continue
                 return RandomMatchOutcome.Joined(
                     buildSession(match, room, isPlayer1 = false, myId = myId),
                 )
@@ -160,15 +158,66 @@ class OnlineRepository(
         // is Expired's message, not "no such room".
         if (room.status != "waiting") return JoinRoomOutcome.Expired
         if (!client.claimRoom(room.id, myId)) return JoinRoomOutcome.Expired
-        val match = client.createMatch(
-            roomId = room.id,
-            player1Id = room.hostId,
-            player2Id = myId,
-            matchType = "friend",
-            questionIds = emptyList(),
-        ) ?: return JoinRoomOutcome.Offline
+        // Same rollback as the random path: without it the friend room
+        // stayed `playing` with no match, the host waited for a race
+        // that never starts, and re-joining by the same code read
+        // «انتهت هذه الغرفة».
+        val match = createMatchAfterClaim(room, myId, matchType = "friend")
+            ?: return JoinRoomOutcome.Offline
         return JoinRoomOutcome.Joined(buildSession(match, room, isPlayer1 = false, myId = myId))
     }
+
+    /**
+     * Create the match for a room this device just claimed
+     * (`waiting` → `playing`, claimed_by = me), or leave no ghost room
+     * behind. The claim and the insert are two requests, so a failure
+     * between them used to strand the room `playing` with no match:
+     * the host waited out the full timeout and the room could never be
+     * joined again. Now: retry the insert (adopting the row instead
+     * when an insert landed but its response was lost — a blind retry
+     * would create a duplicate match, there is no unique constraint on
+     * matches.room_id for live types), and when creation still fails,
+     * roll the claim back by closing the room as its claimer (the
+     * rooms_update_close policy allows exactly that; `waiting` is not
+     * a transition the policies allow). The whole post-claim section
+     * is NonCancellable: cancelling the search UI mid-flight must not
+     * abandon a claimed room either. Bounded attempts throughout; if
+     * the network is fully down the close can still fail, and the
+     * host's own wait timeout closing the room is the last backstop.
+     */
+    private suspend fun createMatchAfterClaim(room: Room, myId: String, matchType: String): Match? =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            repeat(CREATE_MATCH_ATTEMPTS) { attempt ->
+                client.createMatch(
+                    roomId = room.id,
+                    player1Id = room.hostId,
+                    player2Id = myId,
+                    matchType = matchType,
+                    questionIds = emptyList(),
+                )?.let { return@withContext it }
+                // The insert may have landed while its response was
+                // lost or unparsable: adopt that row, never duplicate.
+                client.getMatchForRoom(room.id)
+                    ?.takeIf { it.player1Id == room.hostId && it.player2Id == myId }
+                    ?.let { return@withContext it }
+                if (attempt < CREATE_MATCH_ATTEMPTS - 1) {
+                    kotlinx.coroutines.delay(CLAIM_RETRY_DELAY_MS)
+                }
+            }
+            // Creation failed for good: roll the claim back. Re-check
+            // for a landed match before each close so a room that did
+            // get its match is never closed under the host.
+            repeat(CLOSE_CLAIMED_ATTEMPTS) { attempt ->
+                client.getMatchForRoom(room.id)
+                    ?.takeIf { it.player1Id == room.hostId && it.player2Id == myId }
+                    ?.let { return@withContext it }
+                if (client.closeClaimedRoom(room.id, myId)) return@withContext null
+                if (attempt < CLOSE_CLAIMED_ATTEMPTS - 1) {
+                    kotlinx.coroutines.delay(CLAIM_RETRY_DELAY_MS)
+                }
+            }
+            null
+        }
 
     suspend fun hostSession(room: Room, match: Match, myId: String): LiveSession =
         buildSession(match, room, isPlayer1 = true, myId = myId)
@@ -218,6 +267,59 @@ class OnlineRepository(
             if (!ok) remaining += entry.copy(tries = entry.tries + 1)
         }
         settings.setEloRetryQueueJson(EloQueue.toJson(remaining))
+    }
+
+    // ---- live-result retry queue (EloQueue pattern, Conan 2026-12-16) ----
+
+    suspend fun enqueueResult(entry: ResultQueue.Entry) {
+        val entries = ResultQueue.fromJson(settings.getResultRetryQueueJson()).toMutableList()
+        if (entries.none { it.matchId == entry.matchId && it.playerId == entry.playerId }) {
+            entries += entry
+            settings.setResultRetryQueueJson(ResultQueue.toJson(entries))
+        }
+    }
+
+    /**
+     * Retry every queued live-result insert; on success complete the
+     * finish that was deferred (finish match, close room, clear the
+     * rejoin cache, apply Elo / enqueue it, push profile). Drops
+     * exhausted / stale entries like [drainEloQueue].
+     */
+    suspend fun drainResultQueue() {
+        val now = System.currentTimeMillis()
+        val entries = ResultQueue.fromJson(settings.getResultRetryQueueJson())
+        if (entries.isEmpty()) return
+        val remaining = mutableListOf<ResultQueue.Entry>()
+        for (entry in entries) {
+            if (!ResultQueue.shouldRetry(entry, now)) continue
+            val saved = client.insertResult(
+                matchId = entry.matchId,
+                playerId = entry.playerId,
+                score = entry.score,
+                correct = entry.correct,
+                wrong = entry.wrong,
+                bestStreak = entry.bestStreak,
+                durationSeconds = entry.durationSeconds,
+                answersJson = entry.answersJson,
+            )
+            if (!saved) {
+                remaining += entry.copy(tries = entry.tries + 1)
+                continue
+            }
+            val winnerId = entry.winnerId.ifBlank { null }
+            client.finishMatch(entry.matchId, winnerId)
+            if (entry.roomId.isNotBlank()) client.closeRoom(entry.roomId)
+            clearMatchCache(entry.matchId)
+            if (entry.plausible && winnerId != null) {
+                if (!client.applyElo(entry.matchId, winnerId)) {
+                    enqueueElo(entry.matchId, winnerId)
+                }
+            } else if (entry.plausible && winnerId == null) {
+                client.applyElo(entry.matchId, null)
+            }
+            pushProfileTotals()
+        }
+        settings.setResultRetryQueueJson(ResultQueue.toJson(remaining))
     }
 
     // ---- profile push (best effort, SPEC §5.3) ----
@@ -311,7 +413,16 @@ class OnlineRepository(
                 durationSeconds = data.durationSeconds,
             )
             val answersJson = data.answersJson
-            client.insertResult(
+            // The result row is the record of the race: if saving it
+            // fails, nothing else may proceed — finishing the match,
+            // closing the room, clearing the rejoin cache or applying
+            // Elo would seal a race whose result was never stored and
+            // destroy the local state needed to retry/rejoin. Queue the
+            // whole finish payload in the persistent ResultQueue
+            // (EloQueue pattern) and leave match, room and cache
+            // untouched; drainResultQueue completes the finish once
+            // the result row lands.
+            val saved = client.insertResult(
                 matchId = session.matchId,
                 playerId = myId,
                 score = data.playerScore,
@@ -321,6 +432,26 @@ class OnlineRepository(
                 durationSeconds = data.durationSeconds,
                 answersJson = answersJson,
             )
+            if (!saved) {
+                enqueueResult(
+                    ResultQueue.Entry(
+                        matchId = session.matchId,
+                        roomId = session.roomId,
+                        playerId = myId,
+                        winnerId = winnerId ?: "",
+                        score = data.playerScore,
+                        correct = data.correct,
+                        wrong = data.total - data.correct,
+                        bestStreak = data.bestStreak,
+                        durationSeconds = data.durationSeconds,
+                        answersJson = answersJson,
+                        plausible = plausible,
+                        tries = 0,
+                        firstAttemptAtMs = System.currentTimeMillis(),
+                    ),
+                )
+                return
+            }
             client.finishMatch(session.matchId, winnerId)
             client.closeRoom(session.roomId)
             clearMatchCache(session.matchId)
@@ -339,6 +470,14 @@ class OnlineRepository(
     }
 
     companion object {
+        /** Insert attempts after a won claim before rolling it back. */
+        private const val CREATE_MATCH_ATTEMPTS = 3
+
+        /** Verified-close attempts when rolling a claim back. */
+        private const val CLOSE_CLAIMED_ATTEMPTS = 3
+
+        private const val CLAIM_RETRY_DELAY_MS = 300L
+
         /** Encode answer records for the `results.answers` jsonb column. */
         fun answersToJson(answers: List<com.sibaqalmaalumat.app.domain.model.AnswerRecord>): String {
             val array = JSONArray()

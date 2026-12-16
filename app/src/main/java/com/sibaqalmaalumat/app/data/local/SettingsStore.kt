@@ -84,6 +84,7 @@ class SettingsStore(
         val PENDING_OAUTH_NONCE_HASH = stringPreferencesKey("pending_oauth_nonce_hash")
         val PENDING_OAUTH_STARTED_AT = longPreferencesKey("pending_oauth_started_at")
         val ELO_RETRY_QUEUE_DATA = stringPreferencesKey("elo_retry_queue_data")
+        val RESULT_RETRY_QUEUE_DATA = stringPreferencesKey("result_retry_queue_data")
         val ASYNC_REMIND_PREFIX = "async_remind_"
         val GUEST_LINK_SNAPSHOT = stringPreferencesKey("guest_link_snapshot")
         val PENDING_ACTION = stringPreferencesKey("pending_action")
@@ -299,6 +300,7 @@ class SettingsStore(
     }
 
     suspend fun setEloRetryQueueJson(value: String) { settingsDataStore.edit { it[ELO_RETRY_QUEUE_DATA] = value } }
+    suspend fun setResultRetryQueueJson(value: String) { settingsDataStore.edit { it[RESULT_RETRY_QUEUE_DATA] = value } }
     suspend fun setPendingAction(value: String?) {
         settingsDataStore.edit { if (value == null) it.remove(PENDING_ACTION) else it[PENDING_ACTION] = value }
     }
@@ -330,6 +332,7 @@ class SettingsStore(
     suspend fun getUpdateLatestNotes(): String? = settingsDataStore.data.first()[UPDATE_LATEST_NOTES]
     suspend fun getCategoryPlayCounts(): String? = settingsDataStore.data.first()[CATEGORY_PLAY_COUNTS]
     suspend fun getEloRetryQueueJson(): String = settingsDataStore.data.first()[ELO_RETRY_QUEUE_DATA] ?: ""
+    suspend fun getResultRetryQueueJson(): String = settingsDataStore.data.first()[RESULT_RETRY_QUEUE_DATA] ?: ""
     suspend fun getRoomLastCreatedAt(): Long? = settingsDataStore.data.first()[ROOM_LAST_CREATED_AT]
     suspend fun isBankSeeded(): Boolean = settingsDataStore.data.first()[BANK_SEEDED] ?: false
 

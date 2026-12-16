@@ -114,10 +114,17 @@ class PowerRepository(private val db: SibaqDatabase) {
         return converted
     }
 
-    suspend fun add(power: Power, amount: Int = 1): Map<Power, Int> {
-        val next = PowerInventory.add(inventory(), power, amount)
+    /**
+     * Grant [amount] of [power]; returns how many were actually
+     * granted (0 at the cap) so prize callers can pay a fallback
+     * instead of silently eating the prize.
+     */
+    suspend fun add(power: Power, amount: Int = 1): Int {
+        val current = inventory()
+        val granted = PowerInventory.granted(current, power, amount)
+        val next = PowerInventory.add(current, power, amount)
         db.powerDao().upsert(PowerInventoryEntity(kind = power.id, count = next[power] ?: 0))
-        return next
+        return granted
     }
 
     /** Consume one power; false when none is held. */
