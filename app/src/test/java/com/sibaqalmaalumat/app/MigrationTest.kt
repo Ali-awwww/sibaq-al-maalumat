@@ -13,6 +13,7 @@ import androidx.room.RoomDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.sibaqalmaalumat.app.data.local.MIGRATION_1_2
 import com.sibaqalmaalumat.app.data.local.MIGRATION_2_3
+import com.sibaqalmaalumat.app.data.local.MIGRATION_3_4
 import com.sibaqalmaalumat.app.data.local.SibaqDatabase
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -153,7 +154,7 @@ abstract class SibaqDatabaseV1 : RoomDatabase() {
 class MigrationTest {
 
     @Test
-    fun `v1 database migrates to v3 keeping the profile and converting retired powers`() {
+    fun `v1 database migrates to v4 keeping the profile and converting retired powers`() {
         runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val dbFile = context.getDatabasePath("migration-test.db")
@@ -170,9 +171,9 @@ class MigrationTest {
         v1.powerDao().upsert(V1PowerInventoryEntity(kind = "double", count = 5))
         v1.close()
 
-        // Open as v3: both migrations must run.
+        // Open as v4: all migrations must run.
         val v2 = Room.databaseBuilder(context, SibaqDatabase::class.java, "migration-test.db")
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
             .allowMainThreadQueries().build()
         val profile = v2.profileDao().get()
         assertNotNull(profile)

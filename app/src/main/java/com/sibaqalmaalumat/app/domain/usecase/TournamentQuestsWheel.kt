@@ -1,7 +1,9 @@
 package com.sibaqalmaalumat.app.domain.usecase
 
+import com.sibaqalmaalumat.app.domain.model.Achievement
 import com.sibaqalmaalumat.app.domain.model.Bot
 import com.sibaqalmaalumat.app.domain.model.Power
+import com.sibaqalmaalumat.app.domain.model.Profile
 import com.sibaqalmaalumat.app.domain.selection.Mulberry32
 
 /**
@@ -36,6 +38,19 @@ object TournamentRules {
         val nextRound = state.round + 1
         return state.copy(round = nextRound, opponent = roundOpponents()[nextRound - 1])
     }
+
+    /**
+     * Champion reward (Konan 2026-12-16): the XP is granted on EVERY
+     * tournament win — the UI promises «كسبت X نقطة خبرة» each time —
+     * while the CHAMPION achievement itself is a one-time grant.
+     * [championXp] is Scoring.tournamentChampionXp(questionCount),
+     * computed by the caller.
+     */
+    fun applyChampionWin(profile: Profile, championXp: Int): Profile =
+        profile.copy(
+            xp = profile.xp + championXp.coerceAtLeast(0),
+            achievements = profile.achievements + Achievement.CHAMPION.id,
+        )
 
     data class TournamentState(
         val round: Int,

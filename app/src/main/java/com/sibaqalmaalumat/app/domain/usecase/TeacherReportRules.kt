@@ -8,12 +8,23 @@ package com.sibaqalmaalumat.app.domain.usecase
  */
 object TeacherReportRules {
 
-    data class Answer(val name: String, val questionId: Int, val correct: Boolean)
+    /**
+     * [studentId] is the stable identity (UUID generated at join);
+     * [name] is display-only — two students may share a name and must
+     * never merge. Null/blank = legacy answer from before ids existed.
+     */
+    data class Answer(
+        val name: String,
+        val questionId: Int,
+        val correct: Boolean,
+        val studentId: String? = null,
+    )
 
     data class StudentScore(
         val name: String,
         val correct: Int,
         val answered: Int,
+        val studentId: String? = null,
     ) {
         val percent: Int get() =
             if (answered <= 0) 0 else (correct.coerceIn(0, answered) * 100 / answered)
@@ -41,15 +52,29 @@ object TeacherReportRules {
      * report cannot be inflated by repeated taps.
      */
     fun build(answers: List<Answer>): Report {
+        // Identity = stable studentId; legacy answers without one fall
+        // back to the name (known limit: same-name legacy answers still
+        // merge, exactly as before ids existed).
+        fun identityKey(a: Answer): String =
+            a.studentId?.trim()?.takeIf { it.isNotEmpty() } ?: "legacy:${a.name}"
         val deduped = answers
             .map { it.copy(name = it.name.trim()) }
             .filter { it.name.isNotEmpty() }
-            .distinctBy { it.name to it.questionId }
-        val students = deduped.groupBy { it.name }
-            .map { (name, list) ->
-                StudentScore(name, list.count { it.correct }, list.size)
+            .distinctBy { identityKey(it) to it.questionId }
+        val students = deduped.groupBy { identityKey(it) }
+            .map { (_, list) ->
+                StudentScore(
+                    name = list.first().name,
+                    correct = list.count { it.correct },
+                    answered = list.size,
+                    studentId = list.first().studentId?.trim()?.takeIf { it.isNotEmpty() },
+                )
             }
-            .sortedWith(compareByDescending<StudentScore> { it.correct }.thenBy { it.name })
+            .sortedWith(
+                compareByDescending<StudentScore> { it.correct }
+                    .thenBy { it.name }
+                    .thenBy { it.studentId ?: "" },
+            )
         val questions = deduped.groupBy { it.questionId }
             .map { (qid, list) ->
                 QuestionRate(qid, list.count { it.correct }, list.size)

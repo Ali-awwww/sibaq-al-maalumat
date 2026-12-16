@@ -22,6 +22,15 @@ object StreakRules {
         }
     }
 
+    /**
+     * The lastOpened date to store after opening on [today]: normally
+     * [today], but never moved backward — if the stored date is in the
+     * future (device clock moved back: travel/clock fix), it is kept
+     * as-is so the streak chain survives until real time catches up.
+     */
+    fun lastOpenedAfterOpen(lastOpened: LocalDate?, today: LocalDate): LocalDate =
+        if (lastOpened != null && lastOpened.isAfter(today)) lastOpened else today
+
     /** True when the daily entry gift has not been claimed yet today. */
     fun giftAvailable(lastGiftDate: LocalDate?, today: LocalDate): Boolean =
         lastGiftDate == null || lastGiftDate < today

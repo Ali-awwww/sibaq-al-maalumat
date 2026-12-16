@@ -65,6 +65,9 @@ data class TeacherSessionEntity(
     val answersJson: String = "[]",
     val createdAt: Long,
     val expiresAt: Long,
+    // Stable student identity (UUID) for role=student; null for host and
+    // for rows joined before v4. The display name is NOT identity.
+    val studentId: String? = null,
 )
 
 /** Async matches cached locally so the list works offline (SPEC §4.11). */

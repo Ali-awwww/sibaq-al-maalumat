@@ -80,7 +80,15 @@ val MIGRATION_2_3: Migration = object : Migration(2, 3) {
     }
 }
 
-/** Single local Room database `sibaq.db`, version 3 (SPEC §5.1). */
+/** Migration 3 -> 4: stable student identity on the local teacher-session
+ *  row, so two students sharing a display name never merge in the report. */
+val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE teacher_sessions_local ADD COLUMN studentId TEXT")
+    }
+}
+
+/** Single local Room database `sibaq.db`, version 4 (SPEC §5.1). */
 @Database(
     entities = [
         QuestionEntity::class,
@@ -98,7 +106,7 @@ val MIGRATION_2_3: Migration = object : Migration(2, 3) {
         TeacherSessionEntity::class,
         AsyncMatchCacheEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class SibaqDatabase : RoomDatabase() {
@@ -127,7 +135,7 @@ abstract class SibaqDatabase : RoomDatabase() {
                     context.applicationContext,
                     SibaqDatabase::class.java,
                     "sibaq.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { instance = it }
             }
 
         /** Test helper: in-memory database. */

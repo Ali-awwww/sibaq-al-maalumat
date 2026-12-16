@@ -37,13 +37,13 @@ import androidx.navigation.navArgument
 import com.sibaqalmaalumat.app.AppContainer
 import com.sibaqalmaalumat.app.DeepLinkRequest
 import com.sibaqalmaalumat.app.data.remote.Room
-import com.sibaqalmaalumat.app.domain.model.Achievement
 import com.sibaqalmaalumat.app.domain.model.Bot
 import com.sibaqalmaalumat.app.domain.model.HifzType
 import com.sibaqalmaalumat.app.domain.model.LiveSession
 import com.sibaqalmaalumat.app.domain.model.QuestionCategories
 import com.sibaqalmaalumat.app.domain.model.RaceMode
 import com.sibaqalmaalumat.app.domain.scoring.Scoring
+import com.sibaqalmaalumat.app.domain.usecase.TournamentRules
 import com.sibaqalmaalumat.app.ui.async.AsyncCompareScreen
 import com.sibaqalmaalumat.app.ui.async.AsyncListScreen
 import com.sibaqalmaalumat.app.ui.async.AsyncViewModel
@@ -413,17 +413,17 @@ fun SibaqNavGraph(
                             if (result.mode == RaceMode.TOURNAMENT) {
                                 tournamentVm.recordRound(result.won)
                                 if (tournamentVm.state.value.champion) {
+                                    // XP on every win (as the UI promises);
+                                    // only the achievement is one-time.
                                     val profile = container.profiles.get()
-                                    if (Achievement.CHAMPION.id !in profile.achievements) {
-                                        container.profiles.save(
-                                            profile.copy(
-                                                xp = profile.xp + Scoring.tournamentChampionXp(
-                                                    tournamentVm.state.value.questionCount,
-                                                ),
-                                                achievements = profile.achievements + Achievement.CHAMPION.id,
+                                    container.profiles.save(
+                                        TournamentRules.applyChampionWin(
+                                            profile,
+                                            Scoring.tournamentChampionXp(
+                                                tournamentVm.state.value.questionCount,
                                             ),
-                                        )
-                                    }
+                                        ),
+                                    )
                                 }
                             }
                         }

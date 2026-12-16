@@ -11,6 +11,7 @@ import com.sibaqalmaalumat.app.domain.usecase.TeacherRules
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
+import java.util.UUID
 
 /**
  * Teacher sessions (SPEC §4.13, §3.6): a host creates a session (5-digit
@@ -111,12 +112,17 @@ class TeacherRepository(
         val createdAtMs = parseServerInstant(session.createdAt)?.toEpochMilli() ?: return false
         if (TeacherRules.isExpired(createdAtMs, System.currentTimeMillis())) return false
         val now = System.currentTimeMillis()
+        // Stable identity: reuse the saved id when rejoining the same code
+        // so the student's answers never split across two identities.
+        val existingId = db.teacherSessionDao().byCode(code)?.studentId
+            ?.takeIf { it.isNotBlank() }
         db.teacherSessionDao().upsert(
             TeacherSessionEntity(
                 code = code, role = "student", status = "active",
                 currentQuestionId = session.currentQuestionId,
                 answersJson = session.answersJson,
                 createdAt = now, expiresAt = now + TeacherRules.WINDOW_MS,
+                studentId = existingId ?: UUID.randomUUID().toString(),
             ),
         )
         return true
@@ -125,16 +131,25 @@ class TeacherRepository(
     /** A student submits an answer; appended to the session's answers JSON. */
     suspend fun submitAnswer(code: String, studentName: String, questionId: Int, chosenIndex: Int, correct: Boolean): Boolean {
         val session = pollSession(code) ?: return false
+        // Identity from the local row; a pre-update join has none, so
+        // generate + persist it once here and reuse it ever after.
+        val localBefore = db.teacherSessionDao().byCode(code)
+        val studentId = localBefore?.studentId?.takeIf { it.isNotBlank() }
+            ?: UUID.randomUUID().toString()
         val answers = runCatching { JSONArray(session.answersJson) }.getOrDefault(JSONArray())
         answers.put(
             JSONObject()
                 .put("name", studentName)
+                .put("student_id", studentId)
                 .put("question_id", questionId)
                 .put("chosen", chosenIndex)
                 .put("correct", correct),
         )
-        val local = db.teacherSessionDao().byCode(code)
-        if (local != null) db.teacherSessionDao().upsert(local.copy(answersJson = answers.toString()))
+        if (localBefore != null) {
+            db.teacherSessionDao().upsert(
+                localBefore.copy(answersJson = answers.toString(), studentId = studentId),
+            )
+        }
         return client.updateTeacherSession(code, questionId, answers.toString())
     }
 

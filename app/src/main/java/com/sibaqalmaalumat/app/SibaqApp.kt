@@ -105,18 +105,23 @@ class AppContainer(private val context: Context) {
                         LegacyMigration.clearLegacy(context)
                     }
                 }
-                // Daily streak bookkeeping (SPEC §2.7-هـ).
-                val today = LocalDate.now().toString()
+                // Daily streak bookkeeping (SPEC §2.7-هـ) via StreakRules:
+                // a device date that moved backward (travel/clock fix)
+                // keeps the streak and never writes lastOpened backward.
+                val todayDate = LocalDate.now()
                 val lastOpened = settings.getLastOpenedDate()
-                if (lastOpened != today) {
+                    ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                if (lastOpened != todayDate) {
                     val previous = settings.streakDays.first()
-                    val newStreak = when {
-                        lastOpened == null -> 1
-                        lastOpened == LocalDate.now().minusDays(1).toString() -> previous + 1
-                        else -> 1
-                    }
-                    settings.setStreakDays(newStreak)
-                    settings.setLastOpenedDate(today)
+                    settings.setStreakDays(
+                        com.sibaqalmaalumat.app.domain.usecase.StreakRules
+                            .streakAfterOpen(lastOpened, todayDate, previous),
+                    )
+                    settings.setLastOpenedDate(
+                        com.sibaqalmaalumat.app.domain.usecase.StreakRules
+                            .lastOpenedAfterOpen(lastOpened, todayDate)
+                            .toString(),
+                    )
                 }
             } catch (_: Exception) {
                 // Initialization is best-effort; the app still opens.

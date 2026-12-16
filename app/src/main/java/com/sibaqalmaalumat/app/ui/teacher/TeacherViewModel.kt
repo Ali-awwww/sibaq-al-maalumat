@@ -28,7 +28,13 @@ class TeacherViewModel(
     private val questions: QuestionRepository,
 ) : ViewModel() {
 
-    data class StudentAnswer(val name: String, val questionId: Int, val chosen: Int, val correct: Boolean)
+    data class StudentAnswer(
+        val name: String,
+        val questionId: Int,
+        val chosen: Int,
+        val correct: Boolean,
+        val studentId: String? = null,
+    )
 
     private val _code = MutableStateFlow<String?>(null)
     val code: StateFlow<String?> = _code.asStateFlow()
@@ -81,7 +87,7 @@ class TeacherViewModel(
                     flow.value = com.sibaqalmaalumat.app.domain.usecase.TeacherReportRules.build(
                         list.map {
                             com.sibaqalmaalumat.app.domain.usecase.TeacherReportRules.Answer(
-                                it.name, it.questionId, it.correct,
+                                it.name, it.questionId, it.correct, studentId = it.studentId,
                             )
                         }
                     )
@@ -199,6 +205,7 @@ class TeacherViewModel(
                 questionId = o.optInt("question_id", -1),
                 chosen = o.optInt("chosen", -1),
                 correct = o.optBoolean("correct", false),
+                studentId = o.optString("student_id", "").trim().takeIf { it.isNotEmpty() },
             )
         }
     }.getOrDefault(emptyList())
