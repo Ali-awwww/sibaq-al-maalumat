@@ -45,10 +45,7 @@ class AsyncRepository(
             questionSeconds = questionSeconds,
         ) ?: return null
         val expiresAt = Instant.now().plusMillis(AsyncRules.WINDOW_MS).toString()
-        // The shared seeded set (first `questionCount` of the room-seeded
-        // shuffle — async has no live tiebreak, so no spare questions).
-        val questionIds = QuestionSelection.onlineQuestions(bank, questionCount, room.code)
-            .take(questionCount).map { it.id }
+        val questionIds = seededQuestions(bank, questionCount, room.code).map { it.id }
         val match = client.createMatch(
             roomId = room.id,
             player1Id = myId,
@@ -97,7 +94,21 @@ class AsyncRepository(
 
     /** The seeded question set for a room (same for every player, SPEC §4.11). */
     fun questionsForRoom(bank: List<Question>, room: Room): List<Question> =
-        QuestionSelection.onlineQuestions(bank, room.questionCount, room.code)
+        seededQuestions(bank, room.questionCount, room.code)
+
+    companion object {
+        /**
+         * The one async question set, used both when storing `question_ids`
+         * at creation and when playing immediately after create/join, so
+         * both paths play exactly the same questions. Async has no live
+         * tiebreak, so the 3 spare questions [QuestionSelection.onlineQuestions]
+         * appends for live races are trimmed here — playing them would give
+         * the immediate player a higher score ceiling than a player who
+         * resumes from «مبارياتي» (stored ids only).
+         */
+        fun seededQuestions(bank: List<Question>, questionCount: Int, roomCode: String): List<Question> =
+            QuestionSelection.onlineQuestions(bank, questionCount, roomCode).take(questionCount)
+    }
 
     /** Submit my turn: score + result row, then mark my match row finished. */
     suspend fun submitTurn(
