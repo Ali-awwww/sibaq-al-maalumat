@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class HomeUiState(
     val profile: Profile = Profile(),
@@ -58,6 +59,15 @@ class HomeViewModel(
     private val updateChecker: UpdateChecker? = null,
     private val db: SibaqDatabase? = null,
 ) : ViewModel() {
+
+    /**
+     * Busy guard for the daily-gift claim. The UI guard is a `remember`
+     * flag that resets on rotation / leaving home, while the claim is
+     * still in flight and `giftAvailable` is still true — a second claim
+     * then passed the same date check before the first wrote the date
+     * and granted the gift twice. This survives in the ViewModel.
+     */
+    private val giftClaimInFlight = AtomicBoolean(false)
 
     private val _ui = MutableStateFlow(HomeUiState())
     val ui: StateFlow<HomeUiState> = _ui.asStateFlow()
@@ -176,7 +186,9 @@ class HomeViewModel(
      * decided by a date seed so the same day always grants the same gift.
      */
     fun claimDailyGift() {
+        if (!giftClaimInFlight.compareAndSet(false, true)) return
         viewModelScope.launch {
+          try {
             val today = LocalDate.now()
             if (!StreakRules.giftAvailable(settings.getLastGiftDate()?.let { LocalDate.parse(it) }, today)) return@launch
             val dateSeed = today.year * 10000 + today.monthValue * 100 + today.dayOfMonth
@@ -193,6 +205,9 @@ class HomeViewModel(
             settings.setLastGiftDate(today.toString())
             _ui.value = _ui.value.copy(giftAvailable = false, giftResult = resultText)
             refresh()
+          } finally {
+            giftClaimInFlight.set(false)
+          }
         }
     }
 }

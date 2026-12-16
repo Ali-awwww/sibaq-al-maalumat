@@ -61,12 +61,25 @@ class OnlineViewModel(
 
     private var waitJob: Job? = null
 
+    /**
+     * In-flight search/join jobs. Cancelling the wait must also cancel
+     * these: otherwise a Joined/Waiting outcome landing after the user
+     * pressed cancel would start a race they already abandoned (or
+     * resurrect the waiting state).
+     */
+    private var randomJob: Job? = null
+    private var friendJob: Job? = null
+
     fun resetRandom() {
+        randomJob?.cancel()
+        randomJob = null
         waitJob?.cancel()
         _randomState.value = RandomState.Idle
     }
 
     fun resetFriend() {
+        friendJob?.cancel()
+        friendJob = null
         waitJob?.cancel()
         _friendState.value = FriendState.Idle
     }
@@ -75,10 +88,15 @@ class OnlineViewModel(
     fun startRandomMatch(onRaceReady: (LiveSession) -> Unit) {
         if (_randomState.value is RandomState.Searching) return
         _randomState.value = RandomState.Searching
-        viewModelScope.launch {
+        randomJob = viewModelScope.launch {
             when (val outcome = online.findRandomMatch()) {
-                is RandomMatchOutcome.Joined -> startRace(outcome.session, onRaceReady)
+                is RandomMatchOutcome.Joined -> {
+                    if (_randomState.value is RandomState.Searching) {
+                        startRace(outcome.session, onRaceReady)
+                    }
+                }
                 is RandomMatchOutcome.Waiting -> {
+                    if (_randomState.value !is RandomState.Searching) return@launch
                     _randomState.value = RandomState.Waiting(outcome.room)
                     waitJob = launch {
                         val match = online.waitForJoin(outcome.room.id, timeoutMs = 60_000L) {
@@ -89,15 +107,20 @@ class OnlineViewModel(
                             _randomState.value = RandomState.TimedOut
                             return@launch
                         }
+                        if (_randomState.value !is RandomState.Waiting) return@launch
                         val myId = online.ensureUser() ?: return@launch
                         val session = online.hostSession(outcome.room, match, myId)
-                        startRace(session, onRaceReady)
+                        if (_randomState.value is RandomState.Waiting) {
+                            startRace(session, onRaceReady)
+                        }
                     }
                 }
-                RandomMatchOutcome.Offline -> _randomState.value =
-                    RandomState.Error("تحتاج إنترنت لهذا النمط")
-                RandomMatchOutcome.Throttled -> _randomState.value =
-                    RandomState.Error("أنشأت غرفة قبل قليل — انتظر دقيقتين")
+                RandomMatchOutcome.Offline -> if (_randomState.value is RandomState.Searching) {
+                    _randomState.value = RandomState.Error("تحتاج إنترنت لهذا النمط")
+                }
+                RandomMatchOutcome.Throttled -> if (_randomState.value is RandomState.Searching) {
+                    _randomState.value = RandomState.Error("أنشأت غرفة قبل قليل — انتظر دقيقتين")
+                }
             }
         }
     }
@@ -106,15 +129,22 @@ class OnlineViewModel(
     fun joinFriendRoom(code: String, onRaceReady: (LiveSession) -> Unit) {
         if (_friendState.value is FriendState.Joining) return
         _friendState.value = FriendState.Joining
-        viewModelScope.launch {
+        friendJob = viewModelScope.launch {
             when (val outcome = online.joinRoomByCode(code.trim().uppercase())) {
-                is JoinRoomOutcome.Joined -> startRace(outcome.session, onRaceReady)
-                JoinRoomOutcome.NotFound -> _friendState.value =
-                    FriendState.Error("لا توجد غرفة بهذا الرمز")
-                JoinRoomOutcome.Expired -> _friendState.value =
-                    FriendState.Error("انتهت هذه الغرفة (أقدم من 10 دقائق)")
-                JoinRoomOutcome.Offline -> _friendState.value =
-                    FriendState.Error("تحتاج إنترنت لهذا النمط")
+                is JoinRoomOutcome.Joined -> {
+                    if (_friendState.value is FriendState.Joining) {
+                        startRace(outcome.session, onRaceReady)
+                    }
+                }
+                JoinRoomOutcome.NotFound -> if (_friendState.value is FriendState.Joining) {
+                    _friendState.value = FriendState.Error("لا توجد غرفة بهذا الرمز")
+                }
+                JoinRoomOutcome.Expired -> if (_friendState.value is FriendState.Joining) {
+                    _friendState.value = FriendState.Error("انتهت هذه الغرفة (أقدم من 10 دقائق)")
+                }
+                JoinRoomOutcome.Offline -> if (_friendState.value is FriendState.Joining) {
+                    _friendState.value = FriendState.Error("تحتاج إنترنت لهذا النمط")
+                }
             }
         }
     }
@@ -126,13 +156,14 @@ class OnlineViewModel(
         onRaceReady: (LiveSession) -> Unit,
     ) {
         _friendState.value = FriendState.Joining
-        viewModelScope.launch {
+        friendJob = viewModelScope.launch {
             val myId = online.ensureUser()
             if (myId == null) {
                 _friendState.value = FriendState.Error("تحتاج إنترنت لهذا النمط")
                 return@launch
             }
             val room = online.createFriendRoom(myId, questionCount, questionSeconds)
+            if (_friendState.value !is FriendState.Joining) return@launch
             if (room == null) {
                 _friendState.value = FriendState.Error("تعذر إنشاء الغرفة — تحقق من الاتصال أو انتظر دقيقتين")
                 return@launch
@@ -147,13 +178,22 @@ class OnlineViewModel(
                     _friendState.value = FriendState.Error("لم ينضم أحد خلال دقيقتين")
                     return@launch
                 }
+                if (_friendState.value !is FriendState.Waiting) return@launch
                 val session = online.hostSession(room, match, myId)
-                startRace(session, onRaceReady)
+                if (_friendState.value is FriendState.Waiting) {
+                    startRace(session, onRaceReady)
+                }
             }
         }
     }
 
-    /** Cancel a wait (closes the room when I am the host). */
+    /**
+     * Cancel searching/joining/waiting (closes the room when I am the
+     * host). The in-flight jobs are cancelled synchronously via
+     * resetRandom/resetFriend, and every continuation re-checks its
+     * state before starting a race, so a late outcome cannot undo
+     * the cancel.
+     */
     fun cancelWait() {
         viewModelScope.launch {
             val waitingRoom = when (val s = _randomState.value) {
