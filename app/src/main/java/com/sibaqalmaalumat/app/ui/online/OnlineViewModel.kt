@@ -103,8 +103,10 @@ class OnlineViewModel(
                             _randomState.value !is RandomState.Waiting
                         }
                         if (match == null) {
-                            online.closeRoom(outcome.room.id)
-                            _randomState.value = RandomState.TimedOut
+                            if (_randomState.value is RandomState.Waiting) {
+                                online.closeRoom(outcome.room.id)
+                                _randomState.value = RandomState.TimedOut
+                            }
                             return@launch
                         }
                         if (_randomState.value !is RandomState.Waiting) return@launch
@@ -159,7 +161,9 @@ class OnlineViewModel(
         friendJob = viewModelScope.launch {
             val myId = online.ensureUser()
             if (myId == null) {
-                _friendState.value = FriendState.Error("تحتاج إنترنت لهذا النمط")
+                if (_friendState.value is FriendState.Joining) {
+                    _friendState.value = FriendState.Error("تحتاج إنترنت لهذا النمط")
+                }
                 return@launch
             }
             val room = online.createFriendRoom(myId, questionCount, questionSeconds)
@@ -174,8 +178,10 @@ class OnlineViewModel(
                     _friendState.value !is FriendState.Waiting
                 }
                 if (match == null) {
-                    online.closeRoom(room.id)
-                    _friendState.value = FriendState.Error("لم ينضم أحد خلال دقيقتين")
+                    if (_friendState.value is FriendState.Waiting) {
+                        online.closeRoom(room.id)
+                        _friendState.value = FriendState.Error("لم ينضم أحد خلال دقيقتين")
+                    }
                     return@launch
                 }
                 if (_friendState.value !is FriendState.Waiting) return@launch
