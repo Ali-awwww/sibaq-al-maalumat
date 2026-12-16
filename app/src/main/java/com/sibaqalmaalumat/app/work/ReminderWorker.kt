@@ -3,7 +3,9 @@ package com.sibaqalmaalumat.app.work
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -13,6 +15,7 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.sibaqalmaalumat.app.MainActivity
 import com.sibaqalmaalumat.app.SibaqApp
 import com.sibaqalmaalumat.app.domain.usecase.ReminderRules
 import kotlinx.coroutines.flow.first
@@ -42,14 +45,14 @@ class ReminderWorker(
         val myTurnPending = container.db.asyncMatchCacheDao().recent()
             .any { !it.mySubmitted && it.expiresAt > System.currentTimeMillis() }
         if (ReminderRules.shouldRemindAsyncTurn(myTurnPending, container.settings.getString(remindedKey("async")) != null)) {
-            notify(1, "دورك في سباق المعلومات", "مباراة غير متزامنة بانتظار جولتك — العب قبل انتهاء الـ 48 ساعة.")
+            notify(1, "دورك في سباق المعلومات", "مباراة غير متزامنة بانتظار جولتك — العب قبل انتهاء الـ 48 ساعة.", "async")
             container.settings.setString(remindedKey("async"), "1")
         }
 
         // Daily challenge ready.
         val dailyDone = container.daily.let { !it.canPlayToday(today) }
         if (ReminderRules.shouldRemindDaily(dailyDone, container.settings.getString(remindedKey("daily")) != null)) {
-            notify(2, "تحدي اليوم جاهز", "5 أسئلة بانتظارك — أكمل تحدي اليوم قبل انتهاء اليوم.")
+            notify(2, "تحدي اليوم جاهز", "5 أسئلة بانتظارك — أكمل تحدي اليوم قبل انتهاء اليوم.", "daily")
             container.settings.setString(remindedKey("daily"), "1")
         }
 
@@ -58,7 +61,7 @@ class ReminderWorker(
         val lastOpened = container.settings.getLastOpenedDate()
         val playedToday = lastOpened == today
         if (ReminderRules.shouldRemindStreak(streakDays, playedToday, container.settings.getString(remindedKey("streak")) != null)) {
-            notify(3, "سلسلتك في خطر 🔥", "لم تلعب اليوم بعد — سلسلة $streakDays أيام تنقطع إن لم تلعب.")
+            notify(3, "سلسلتك في خطر 🔥", "لم تلعب اليوم بعد — سلسلة $streakDays أيام تنقطع إن لم تلعب.", "streak")
             container.settings.setString(remindedKey("streak"), "1")
         }
         return Result.success()
@@ -72,13 +75,28 @@ class ReminderWorker(
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-    private fun notify(id: Int, title: String, text: String) {
+    private fun notify(id: Int, title: String, text: String, kind: String) {
         val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        // Tapping opens the app at the reminder's destination (async list /
+        // daily race / home) instead of only dismissing the notification.
+        val intent = Intent(applicationContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_DESTINATION, ReminderRules.destinationFor(kind))
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            applicationContext,
+            id,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(title)
             .setContentText(text)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(pendingIntent)
             .setAutoCancel(true)
             .build()
         manager.notify(id, notification)
@@ -87,6 +105,7 @@ class ReminderWorker(
     companion object {
         const val CHANNEL_ID = "sibaq-reminders"
         const val WORK_NAME = "sibaq-reminders"
+        const val EXTRA_DESTINATION = "reminder_destination"
 
         fun createChannel(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return

@@ -92,6 +92,8 @@ fun SibaqNavGraph(
     notificationPermissionGranted: Boolean = false,
     initialJoinCode: String? = null,
     initialGhostData: String? = null,
+    initialDestination: String? = null,
+    onDestinationHandled: () -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -181,6 +183,22 @@ fun SibaqNavGraph(
     var pendingJoinCode by remember { mutableStateOf(initialJoinCode) }
     LaunchedEffect(pendingJoinCode) {
         if (pendingJoinCode != null) onlineSheet = "friend"
+    }
+    // Reminder-notification tap: land on the async list / daily race / home.
+    LaunchedEffect(initialDestination) {
+        when (initialDestination) {
+            "async" -> navController.navigate(Route.Async.path) { launchSingleTop = true }
+            "daily" -> navController.navigate(Route.Race.build(RaceMode.DAILY.id)) {
+                launchSingleTop = true
+            }
+            "home" -> navController.navigate(Route.Home.path) {
+                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+            else -> return@LaunchedEffect
+        }
+        onDestinationHandled()
     }
     // Deep link sibaqalmaalumat://ghost?d=...: start a ghost race against
     // the recorded score (v2 links carry no answers; v1 links still work).

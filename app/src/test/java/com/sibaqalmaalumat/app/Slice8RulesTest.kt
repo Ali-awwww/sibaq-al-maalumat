@@ -95,4 +95,11 @@ class Slice8RulesTest {
         assertFalse(ReminderRules.shouldRemindStreak(streakDays = 3, playedToday = true, alreadyRemindedToday = false))
         assertFalse(ReminderRules.shouldRemindStreak(streakDays = 3, playedToday = false, alreadyRemindedToday = true))
     }
+
+    @Test fun `each reminder kind opens its own destination on tap`() {
+        assertEquals("async", ReminderRules.destinationFor("async"))
+        assertEquals("daily", ReminderRules.destinationFor("daily"))
+        assertEquals("home", ReminderRules.destinationFor("streak"))
+        assertEquals("home", ReminderRules.destinationFor("unknown"))
+    }
 }

@@ -2,6 +2,7 @@ package com.sibaqalmaalumat.app
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
@@ -26,6 +27,9 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
 
     private var notificationGranted by mutableStateOf(false)
+
+    /** Reminder-notification destination (async/daily/home), consumed by the nav graph. */
+    private var pendingDestination by mutableStateOf<String?>(null)
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -58,6 +62,9 @@ class MainActivity : ComponentActivity() {
         } else {
             true
         }
+        pendingDestination = intent?.getStringExtra(
+            com.sibaqalmaalumat.app.work.ReminderWorker.EXTRA_DESTINATION,
+        )
         val container = (application as SibaqApp).container
         // Deep links (SPEC §4): sibaqalmaalumat://room?code=XXXXXX joins a
         // friend room; sibaqalmaalumat://auth-callback finishes Google sign-in.
@@ -93,8 +100,19 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     notificationPermissionGranted = notificationGranted,
+                    initialDestination = pendingDestination,
+                    onDestinationHandled = { pendingDestination = null },
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // singleTask: a reminder tap while the app is open lands here.
+        pendingDestination = intent.getStringExtra(
+            com.sibaqalmaalumat.app.work.ReminderWorker.EXTRA_DESTINATION,
+        )
     }
 }

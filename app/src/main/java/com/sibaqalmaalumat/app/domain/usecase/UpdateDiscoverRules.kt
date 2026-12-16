@@ -132,4 +132,14 @@ object ReminderRules {
 
     fun shouldRemindStreak(streakDays: Int, playedToday: Boolean, alreadyRemindedToday: Boolean): Boolean =
         streakDays > 0 && !playedToday && !alreadyRemindedToday
+
+    /**
+     * Where tapping a reminder lands: the async list for a pending turn,
+     * the daily race for the daily challenge, home for the streak.
+     */
+    fun destinationFor(kind: String): String = when (kind) {
+        "async" -> "async"
+        "daily" -> "daily"
+        else -> "home"
+    }
 }
