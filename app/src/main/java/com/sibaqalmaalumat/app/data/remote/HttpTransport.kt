@@ -29,34 +29,58 @@ interface HttpTransport {
     ): HttpResponse = withContext(Dispatchers.IO) { request(method, url, headers, body) }
 }
 
-/** HttpURLConnection transport (stdlib only — no Ktor/supabase-kt dependency). */
-class UrlConnectionTransport : HttpTransport {
+/**
+ * HttpURLConnection transport (stdlib only — no Ktor/supabase-kt dependency).
+ *
+ * [totalTimeoutMs] is a deadline for the WHOLE request, not per read:
+ * readTimeout alone only bounds the gap between bytes, so a broken or
+ * hostile endpoint dripping one byte just inside readTimeout would keep
+ * the IO thread (and the waiting UI) hanging practically forever. The
+ * deadline is checked inside the read loop and aborts the request.
+ */
+class UrlConnectionTransport(
+    private val totalTimeoutMs: Long = DEFAULT_TOTAL_TIMEOUT_MS,
+) : HttpTransport {
     override fun request(method: String, url: String, headers: Map<String, String>, body: String?): HttpResponse {
+        val deadlineNanos = System.nanoTime() + totalTimeoutMs * 1_000_000L
+        fun remainingMs(): Long = (deadlineNanos - System.nanoTime()) / 1_000_000L
+        fun checkDeadline() {
+            if (remainingMs() <= 0) {
+                throw java.net.SocketTimeoutException(
+                    "total request timeout after ${totalTimeoutMs}ms",
+                )
+            }
+        }
         val conn = URL(url).openConnection() as HttpURLConnection
         return try {
             conn.requestMethod = method
-            conn.connectTimeout = 30_000
-            conn.readTimeout = 30_000
+            conn.connectTimeout = minOf(30_000L, totalTimeoutMs).toInt()
+            conn.readTimeout = minOf(30_000L, totalTimeoutMs).toInt()
             headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
             if (body != null) {
                 conn.doOutput = true
                 conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             }
+            checkDeadline()
             val status = conn.responseCode
+            checkDeadline()
             val stream = if (status < HttpURLConnection.HTTP_BAD_REQUEST) conn.inputStream else conn.errorStream
             // Bounded read: a hostile/broken endpoint must not OOM the app
-            // with an unbounded body. Every real payload here is far
+            // with an unbounded body, and the total deadline above bounds
+            // how long it may take. Every real payload here is far
             // below the cap (rooms/matches/leaderboard/update list).
             val bytes = stream?.use { input ->
                 val out = java.io.ByteArrayOutputStream()
                 val buffer = ByteArray(8192)
                 var total = 0
                 while (total <= MAX_BODY_BYTES) {
+                    checkDeadline()
                     val read = input.read(buffer)
                     if (read < 0) break
                     total += read
                     out.write(buffer, 0, read)
                 }
+                checkDeadline()
                 out.toByteArray()
             } ?: ByteArray(0)
             if (bytes.size > MAX_BODY_BYTES) {
@@ -74,8 +98,9 @@ class UrlConnectionTransport : HttpTransport {
         }
     }
 
-    private companion object {
+    companion object {
         const val MAX_BODY_BYTES = 4 * 1024 * 1024
+        const val DEFAULT_TOTAL_TIMEOUT_MS = 60_000L
     }
 }
 
