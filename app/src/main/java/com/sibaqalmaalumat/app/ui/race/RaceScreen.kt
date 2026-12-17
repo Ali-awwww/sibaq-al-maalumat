@@ -1,5 +1,6 @@
 package com.sibaqalmaalumat.app.ui.race
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -84,12 +85,24 @@ fun RaceScreen(
     val pickedOrder by viewModel.pickedOrder.collectAsState()
     val reportedIds by viewModel.reportedQuestionIds.collectAsState()
 
+    // Quitting must actually end the race (Vegeta v1.0.14): navigating
+    // away alone left the live state in the shared ViewModel, so the
+    // next mode resumed the abandoned race instead of starting.
+    val quitRace = {
+        viewModel.quit()
+        viewModel.reset()
+        onQuit()
+    }
+    // System back must end the race too, not just pop the screen.
+    BackHandler { quitRace() }
     LaunchedEffect(mode, level, category) {
-        // Start only when there is no live race (first entry, or a rematch
-        // after a finished race). A pre-started race (e.g. screenshot tests)
-        // is kept as-is.
+        // Start when there is no live race, after a finished race, or
+        // when the live race is a different mode than the one requested
+        // (an abandoned race must never hijack a new mode). A pre-started
+        // race of the requested mode (online/async/ghost, screenshot
+        // tests) is kept as-is.
         val current = viewModel.state.value
-        if (current == null || current.finished) {
+        if (shouldStartRace(current?.mode, current?.finished ?: true, mode)) {
             viewModel.reset()
             viewModel.start(mode, level, hifzType, category, kidsMode, opponent, questionCount)
         }
@@ -109,7 +122,7 @@ fun RaceScreen(
             Spacer(modifier = Modifier.height(16.dp))
             Text("جارٍ تجهيز السباق…", style = MaterialTheme.typography.bodyLarge)
             Spacer(modifier = Modifier.height(16.dp))
-            OutlinedButton(onClick = onQuit, modifier = Modifier.height(48.dp)) {
+            OutlinedButton(onClick = quitRace, modifier = Modifier.height(48.dp)) {
                 Text("رجوع", style = MaterialTheme.typography.labelLarge)
             }
         }
@@ -125,7 +138,7 @@ fun RaceScreen(
             Text("لا توجد أسئلة متاحة لهذا النمط", style = MaterialTheme.typography.bodyLarge)
             Spacer(modifier = Modifier.height(16.dp))
             Button(
-                onClick = onQuit,
+                onClick = quitRace,
                 modifier = Modifier.height(52.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = SibaqColors.Gold,
@@ -167,7 +180,7 @@ fun RaceScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TextButton(
-                onClick = onQuit,
+                onClick = quitRace,
                 modifier = Modifier.height(48.dp).semantics { contentDescription = "إنهاء السباق" },
             ) {
                 Text("✕ إنهاء", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -677,3 +690,7 @@ private fun Chip(text: String) {
         Text(text, style = MaterialTheme.typography.labelMedium)
     }
 }
+
+/** Whether entering the race screen must deal a fresh race. */
+internal fun shouldStartRace(currentMode: RaceMode?, currentFinished: Boolean, requested: RaceMode): Boolean =
+    currentMode == null || currentFinished || currentMode != requested
