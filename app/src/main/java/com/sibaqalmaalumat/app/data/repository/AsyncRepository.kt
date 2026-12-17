@@ -108,6 +108,31 @@ class AsyncRepository(
          */
         fun seededQuestions(bank: List<Question>, questionCount: Int, roomCode: String): List<Question> =
             QuestionSelection.onlineQuestions(bank, questionCount, roomCode).take(questionCount)
+
+        /** Past the 48-hour window? The single expiry judgment for a match row. */
+        fun isExpired(match: Match, nowMs: Long = System.currentTimeMillis()): Boolean =
+            AsyncRules.isExpiredBy(
+                expiresAtMs = parseServerInstant(match.expiresAt)?.toEpochMilli(),
+                createdAtMs = parseServerInstant(match.createdAt)?.toEpochMilli(),
+                nowMs = nowMs,
+            )
+
+        /**
+         * «دورك» for one match row — the turn counter, the «مبارياتي» card
+         * and the play-turn guard all call this, so an expired waiting
+         * match can never show «دورك — العب» while the counter excludes
+         * it (Konan defect at a835cc6).
+         */
+        fun isMyTurn(match: Match, nowMs: Long = System.currentTimeMillis()): Boolean =
+            AsyncRules.isMyTurn(
+                mySubmitted = match.status == "finished",
+                status = match.status,
+                expired = isExpired(match, nowMs),
+            )
+
+        /** Status label source: an expired waiting/playing row reads «منتهية». */
+        fun effectiveStatus(match: Match, nowMs: Long = System.currentTimeMillis()): String =
+            AsyncRules.effectiveStatus(match.status, isExpired(match, nowMs))
     }
 
     /** Submit my turn: score + result row, then mark my match row finished. */
@@ -154,19 +179,7 @@ class AsyncRepository(
     suspend fun myTurnMatches(): List<Match> {
         val myId = auth.currentUserId() ?: return emptyList()
         val now = System.currentTimeMillis()
-        return client.listMyMatches(myId, "async").filter { m ->
-            val submitted = m.status == "finished"
-            // Prefer the row's own expires_at; fall back to created+48h.
-            val expiresMs = parseServerInstant(m.expiresAt)?.toEpochMilli()
-            val expired = if (expiresMs != null) {
-                now > expiresMs
-            } else {
-                parseServerInstant(m.createdAt)?.let {
-                    AsyncRules.isExpired(it.toEpochMilli(), now)
-                } ?: false
-            }
-            AsyncRules.isMyTurn(submitted, m.status, expired)
-        }
+        return client.listMyMatches(myId, "async").filter { m -> isMyTurn(m, now) }
     }
 
     /** All players' rows for one room (compare + group board). */

@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.sibaqalmaalumat.app.data.remote.Room
+import com.sibaqalmaalumat.app.data.repository.AsyncRepository
 import com.sibaqalmaalumat.app.ui.theme.SibaqColors
 
 /**
@@ -197,7 +198,12 @@ private fun AsyncMatchCard(
     onPlayTurn: () -> Unit,
     onCompare: () -> Unit,
 ) {
-    val myTurn = match.status == "waiting" || match.status == "playing"
+    // Same judgment as the turn counter and the play-turn guard, expiry
+    // included: a waiting match past 48 hours reads «منتهية» with no play
+    // button instead of «دورك — العب» (Konan defect at a835cc6).
+    val nowMs = System.currentTimeMillis()
+    val myTurn = AsyncRepository.isMyTurn(match, nowMs)
+    val statusLabel = asyncStatusLabel(AsyncRepository.effectiveStatus(match, nowMs))
     Card(
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -209,12 +215,12 @@ private fun AsyncMatchCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    if (myTurn) "🔴 دورك — العب جولتك" else "مباراة ${asyncStatusLabel(match.status)}",
+                    if (myTurn) "🔴 دورك — العب جولتك" else "مباراة $statusLabel",
                     style = MaterialTheme.typography.titleMedium,
                     color = if (myTurn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    "نقاطي: ${match.player1Score} · ${asyncStatusLabel(match.status)}",
+                    "نقاطي: ${match.player1Score} · $statusLabel",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

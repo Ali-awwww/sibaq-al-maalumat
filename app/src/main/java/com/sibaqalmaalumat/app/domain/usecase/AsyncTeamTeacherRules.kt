@@ -36,6 +36,28 @@ object AsyncRules {
     fun isMyTurn(mySubmitted: Boolean, status: String, expired: Boolean): Boolean =
         !mySubmitted && (status == "waiting" || status == "playing") && !expired
 
+    /**
+     * The one expiry judgment for an async match row: prefer the row's own
+     * expires_at, fall back to created+48h, and never call a row expired
+     * when neither timestamp is readable. The turn counter, the match card
+     * and the play-turn guard all share this so they can never disagree
+     * (Konan defect at a835cc6: the card ignored expiry entirely).
+     */
+    fun isExpiredBy(expiresAtMs: Long?, createdAtMs: Long?, nowMs: Long): Boolean =
+        if (expiresAtMs != null) {
+            nowMs > expiresAtMs
+        } else {
+            createdAtMs?.let { isExpired(it, nowMs) } ?: false
+        }
+
+    /**
+     * Status as the player should read it: a waiting/playing match past
+     * its 48-hour window is «منتهية» even before the server flips the row
+     * to expired; finished/cancelled keep their own honest label.
+     */
+    fun effectiveStatus(status: String, expired: Boolean): String =
+        if (expired && (status == "waiting" || status == "playing")) "expired" else status
+
     /** Cancel: the creator only, and only before any opponent joined. */
     fun canCancel(isCreator: Boolean, joinedCount: Int): Boolean =
         isCreator && joinedCount in 0..1

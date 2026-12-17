@@ -101,6 +101,19 @@ class AsyncViewModel(
     /** Start my turn on an existing match row (from «مبارياتي»). The stored
      *  question_ids are the shared set — never re-derived from a code. */
     fun playTurnByMatch(match: Match, onRaceReady: () -> Unit) {
+        // Guard with the same isMyTurn judgment as the card and the turn
+        // counter, expiry included: an expired (or finished/cancelled)
+        // match never starts a round, even from a stale card tap
+        // (Konan defect at a835cc6).
+        if (!AsyncRepository.isMyTurn(match)) {
+            _error.value = if (AsyncRepository.isExpired(match)) {
+                "انتهت مدة هذه المباراة — مرّت 48 ساعة"
+            } else {
+                "لا يمكن لعب هذه المباراة الآن"
+            }
+            loadMatches()
+            return
+        }
         viewModelScope.launch {
             val bank = questions.regularBank()
             val byId = bank.associateBy { it.id }
