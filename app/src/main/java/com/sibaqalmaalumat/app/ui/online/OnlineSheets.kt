@@ -257,11 +257,9 @@ fun LiveRoomsSheet(
     onDismiss: () -> Unit,
 ) {
     val rooms by viewModel.liveRooms.collectAsState()
-    var loading by remember { mutableStateOf(true) }
+    val loading by viewModel.liveRoomsLoading.collectAsState()
     LaunchedEffect(Unit) {
         viewModel.loadLiveRooms()
-        kotlinx.coroutines.delay(1500)
-        loading = false
     }
     Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
         Text("🔍 غرف حية الآن", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black))
@@ -283,7 +281,7 @@ fun LiveRoomsSheet(
             )
             Spacer(modifier = Modifier.height(8.dp))
             OutlinedButton(
-                onClick = { loading = true; viewModel.loadLiveRooms() },
+                onClick = { viewModel.loadLiveRooms() },
                 modifier = Modifier.fillMaxWidth().height(48.dp),
             ) {
                 Text("تحديث القائمة", style = MaterialTheme.typography.labelLarge)

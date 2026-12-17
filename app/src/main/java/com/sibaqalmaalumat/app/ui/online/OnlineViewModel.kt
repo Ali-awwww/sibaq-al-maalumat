@@ -56,6 +56,15 @@ class OnlineViewModel(
     private val _liveRooms = MutableStateFlow<List<Room>>(emptyList())
     val liveRooms: StateFlow<List<Room>> = _liveRooms.asStateFlow()
 
+    // True until the first load lands, so the sheet never flashes the
+    // empty state before its LaunchedEffect starts the request.
+    private val _liveRoomsLoading = MutableStateFlow(true)
+    val liveRoomsLoading: StateFlow<Boolean> = _liveRoomsLoading.asStateFlow()
+
+    // Generation of the newest live-rooms load: an older load finishing
+    // after a refresh must not clear the newer load's loading flag.
+    private var liveRoomsLoadGen = 0
+
     private val _rejoinable = MutableStateFlow<MatchCacheEntity?>(null)
     val rejoinable: StateFlow<MatchCacheEntity?> = _rejoinable.asStateFlow()
 
@@ -217,8 +226,19 @@ class OnlineViewModel(
 
     /** Live-room browser (SPEC §2.4-7). */
     fun loadLiveRooms() {
+        val gen = ++liveRoomsLoadGen
+        _liveRoomsLoading.value = true
         viewModelScope.launch {
-            _liveRooms.value = online.listLiveRooms()
+            try {
+                _liveRooms.value = online.listLiveRooms()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Keep the previous list; the sheet shows the empty state
+                // once loading clears instead of hanging on «جارٍ التحميل».
+            } finally {
+                if (gen == liveRoomsLoadGen) _liveRoomsLoading.value = false
+            }
         }
     }
 
