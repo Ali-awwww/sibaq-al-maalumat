@@ -34,6 +34,22 @@ import com.sibaqalmaalumat.app.ui.theme.SibaqColors
 import kotlinx.coroutines.delay
 
 /**
+ * Terminal match statuses (Models.kt): polling must stop on every one of
+ * them, not only "finished" — a cancelled/expired match never changes again,
+ * so polling it forever would keep claiming «جارٍ الآن…» (Konan defect).
+ */
+internal fun isTerminalMatchStatus(status: String): Boolean =
+    status == "finished" || status == "cancelled" || status == "expired"
+
+/** Honest status line for the spectator screen, per match status. */
+internal fun spectateStatusText(status: String): String = when (status) {
+    "finished" -> "انتهت المباراة"
+    "cancelled" -> "أُلغيت المباراة"
+    "expired" -> "انتهت صلاحية المباراة"
+    else -> "جارٍ الآن…"
+}
+
+/**
  * Spectator screen (SPEC §4.10, §2.4-7): read-only watch of a live match
  * via the 2 s polling fallback. Shows both lanes and the final scoreboard,
  * then offers "ابدأ سباقك الآن".
@@ -58,7 +74,7 @@ fun SpectateScreen(
                     break
                 }
                 match = m
-                if (m.status == "finished") break
+                if (isTerminalMatchStatus(m.status)) break
             } catch (_: Exception) {
                 error = "انقطع الاتصال — أعد المحاولة"
                 break
@@ -130,7 +146,7 @@ fun SpectateScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
-                        if (m.status == "finished") "انتهت المباراة" else "جارٍ الآن…",
+                        spectateStatusText(m.status),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.primary,
                         textAlign = TextAlign.Center,
