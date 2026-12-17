@@ -45,6 +45,22 @@ object AsyncRules {
     /** Wrong-question rematch keeps only the questions I got wrong (or timed out on). */
     fun wrongQuestionIds(answers: List<Answer>): List<Int> =
         answers.filter { !it.correct }.map { it.questionId }.distinct()
+
+    /**
+     * Index of MY result row among the room's results (by player id), or -1.
+     * The rematch must replay my wrong questions — never the first row,
+     * which may be the opponent's.
+     */
+    fun ownResultIndex(resultPlayerIds: List<String>, myId: String): Int =
+        resultPlayerIds.indexOf(myId)
+
+    /**
+     * Index of the opponent's match row among the room's match rows (by
+     * player1 id): the first row that is not mine, or -1 when nobody else
+     * joined yet. Never my own row, even when it comes first.
+     */
+    fun opponentMatchIndex(matchPlayerIds: List<String>, myId: String): Int =
+        matchPlayerIds.indexOfFirst { it != myId }
 }
 
 /**

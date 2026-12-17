@@ -203,8 +203,22 @@ class AsyncViewModel(
     fun wrongQuestionRematch(room: Room, onRaceReady: () -> Unit) {
         viewModelScope.launch {
             val bank = questions.regularBank()
-            val results = async.resultsForMatch(room.id)
-            val myResult = results.firstOrNull() ?: return@launch
+            // Results are stored per match row, not per room: fetch every
+            // row's results (as loadCompare does) and pick MY row by player
+            // id — querying by room.id always came back empty, and the
+            // first row may be the opponent's.
+            val matches = async.roomMatches(room.id)
+            val results = matches.flatMap { async.resultsForMatch(it.id) }
+            val myId = async.currentUserId() ?: run {
+                _error.value = "تعذر تحديد حسابك — تحقق من الاتصال"
+                return@launch
+            }
+            val myResult = results.getOrNull(
+                AsyncRules.ownResultIndex(results.map { it.playerId }, myId),
+            ) ?: run {
+                _error.value = "لا توجد نتيجة لك في هذه المباراة بعد"
+                return@launch
+            }
             val wrongIds = AsyncRules.wrongQuestionIds(
                 myResult.answersJson.let { json ->
                     runCatching {
@@ -220,7 +234,14 @@ class AsyncViewModel(
                 _error.value = "لا توجد أسئلة خاطئة لإعادة لعبها"
                 return@launch
             }
-            val opponent = async.roomMatches(room.id).firstOrNull() ?: return@launch
+            // The opponent is the first match row that is not mine — the
+            // first row overall is often my own.
+            val opponent = matches.getOrNull(
+                AsyncRules.opponentMatchIndex(matches.map { it.player1Id }, myId),
+            ) ?: run {
+                _error.value = "لا يوجد خصم في هذه المباراة بعد لإعادة اللعب معه"
+                return@launch
+            }
             val rematch = async.wrongQuestionRematch(opponent, wrongIds, bank) ?: run {
                 _error.value = "تعذر إنشاء مباراة الإعادة"
                 return@launch

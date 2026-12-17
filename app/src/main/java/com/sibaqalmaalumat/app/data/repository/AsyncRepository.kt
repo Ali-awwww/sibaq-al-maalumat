@@ -175,6 +175,9 @@ class AsyncRepository(
     /** Result rows for the compare screen. */
     suspend fun resultsForMatch(matchId: String): List<ResultRow> = client.listResultsForMatch(matchId)
 
+    /** My signed-in (anonymous) user id, or null when there is no session. */
+    suspend fun currentUserId(): String? = auth.currentUserId()
+
     /** The winner of a finished room: highest score, then lowest duration. */
     suspend fun winnerOfRoom(roomId: String): AsyncRules.PlayerScore? {
         val matches = client.listMatchesForRoom(roomId)
