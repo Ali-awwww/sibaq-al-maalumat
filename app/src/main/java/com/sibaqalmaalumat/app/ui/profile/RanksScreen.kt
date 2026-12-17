@@ -38,6 +38,13 @@ import com.sibaqalmaalumat.app.ui.theme.SibaqColors
  * from the local race history (recent opponents) + the player, with a clear
  * "needs internet" note for the global board (slice 6).
  */
+
+/**
+ * The local rows are all-time (profile.xp + opponents' totals over the whole
+ * history), so they belong to the "الكل" tab only. The weekly tab must not
+ * show them under a weekly heading (Conan defect 2026-12-17 at cc9a5ac).
+ */
+internal fun shouldShowAllTimeRows(tab: Int): Boolean = tab == 0
 @Composable
 fun RanksScreen(viewModel: ProfileViewModel) {
     val ui by viewModel.ui.collectAsState()
@@ -98,7 +105,10 @@ fun RanksScreen(viewModel: ProfileViewModel) {
             Spacer(modifier = Modifier.height(12.dp))
         }
 
-        if (rows.isEmpty()) {
+        if (!shouldShowAllTimeRows(tab)) {
+            // Weekly tab: the card above explains where weekly points live;
+            // all-time rows are never shown here.
+        } else if (rows.isEmpty()) {
             Text("كن أول من يلعب!", style = MaterialTheme.typography.titleMedium)
         } else {
             rows.sortedByDescending { it.second }.take(25).forEachIndexed { index, (name, points, isMe) ->
