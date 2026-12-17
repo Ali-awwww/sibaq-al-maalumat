@@ -99,12 +99,21 @@ class Cycle104Test {
         assertTrue(transport.requests.isEmpty()) // rejected before any call
     }
 
-    @Test fun `callback with wrong state is rejected and consumes the flow`() = runBlocking {
+    @Test fun `forged callback with wrong or missing state does not consume the flow`() = runBlocking {
         val auth = SupabaseAuth(FakeTransport(), settings())
-        auth.beginOAuthFlow()
+        val nonce = nonceFrom(auth.beginOAuthFlow())
+        // A forged link (wrong state, or none) must not cancel the
+        // genuine Google sign-in already in progress.
         assertFalse(auth.handleAuthCallback(callback("wrong-state")))
+        assertFalse(auth.handleAuthCallback(callback(null)))
         assertNull(settings().getSupabaseAccessToken())
+        assertTrue(settings().getPendingOAuth() != null)
+        // The genuine callback afterwards still succeeds, and only
+        // then is the flow consumed (replay fails).
+        assertTrue(auth.handleAuthCallback(callback(nonce)))
+        assertEquals("access-xyz", settings().getSupabaseAccessToken())
         assertNull(settings().getPendingOAuth())
+        assertFalse(auth.handleAuthCallback(callback(nonce)))
     }
 
     @Test fun `valid flow saves session with server user id`() = runBlocking {

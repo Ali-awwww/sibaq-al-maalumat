@@ -193,8 +193,11 @@ class SupabaseAuth(
     /**
      * Handle an OAuth redirect. Accepted ONLY when all hold:
      * 1. a pending flow started by [beginOAuthFlow] exists and is fresh
-     *    (<= [PENDING_OAUTH_TTL_MS]); it is consumed either way;
-     * 2. the callback `state` matches the stored nonce hash;
+     *    (<= [PENDING_OAUTH_TTL_MS]);
+     * 2. the callback `state` matches the stored nonce hash — the pending
+     *    flow is consumed only after this match (still one-time), so a
+     *    forged callback with a wrong/missing state cannot cancel a
+     *    genuine sign-in already in progress;
      * 3. `GET /auth/v1/user` with the access token succeeds and returns
      *    the user the session belongs to (id stored from the server,
      *    never trusted from the link; JWT `sub` must match when present).
@@ -202,17 +205,18 @@ class SupabaseAuth(
     suspend fun handleAuthCallback(uri: String): Boolean = sessionMutex.withLock { handleAuthCallbackLocked(uri) }
 
     private suspend fun handleAuthCallbackLocked(uri: String): Boolean {
-        val pending = settings.getPendingOAuth()
-        settings.clearPendingOAuth() // one-time: consumed on any callback
-        if (pending == null) return false
+        val pending = settings.getPendingOAuth() ?: return false
         val (nonceHash, startedAt) = pending
-        if (nowMs() - startedAt !in 0..PENDING_OAUTH_TTL_MS) return false
         val state = callbackState(uri) ?: return false
         if (!MessageDigest.isEqual(
                 sha256Hex(state).toByteArray(Charsets.UTF_8),
                 nonceHash.toByteArray(Charsets.UTF_8),
             )
         ) return false
+        // One-time, but only once the callback proves it answers this
+        // flow: a forged link must not consume the pending sign-in.
+        settings.clearPendingOAuth()
+        if (nowMs() - startedAt !in 0..PENDING_OAUTH_TTL_MS) return false
         val parsed = parseAuthCallback(uri) ?: return false
         if (parsed.accessToken.isBlank() || parsed.refreshToken.isBlank()) return false
         val user = fetchUser(parsed.accessToken) ?: return false
