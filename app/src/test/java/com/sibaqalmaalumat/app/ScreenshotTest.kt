@@ -288,6 +288,52 @@ class ScreenshotTest {
         capture("result_win_dark")
     }
 
+    // ---- Result: draw (Conan defect 2026-12-17: draw read as a loss) ----
+
+    @Test
+    fun shootResultDrawDark() {
+        assumeScreenshotsEnabled()
+        applyFontScale(1.3f)
+        val (_, _, questions) = seededContainer()
+        val bank = runBlocking { questions.regularBank().take(10) }
+        val answers = bank.mapIndexed { i, q ->
+            com.sibaqalmaalumat.app.domain.model.AnswerRecord(
+                question = q,
+                chosenIndex = q.correctIndex,
+                chosenOrder = null,
+                correct = i < 5,
+                points = if (i < 5) 10 else 0,
+                answerTimeMs = 4200,
+                beforeBot = true,
+            )
+        }
+        val result = RaceResult(
+            mode = RaceMode.RANDOM_ONLINE,
+            playerScore = 50,
+            opponentScore = 50,
+            opponentName = "الخصم",
+            correct = 5,
+            total = 10,
+            won = false,
+            xpEarned = 40,
+            answers = answers,
+        )
+        composeRule.setContent {
+            ScreenTheme(theme = "dark") {
+                ResultScreen(
+                    result = result,
+                    companionName = "سراج",
+                    onRematch = {},
+                    onHome = {},
+                    onShare = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        auditAccessibility()
+        capture("result_draw_dark")
+    }
+
     // ---- Campaign ----
 
     @Test

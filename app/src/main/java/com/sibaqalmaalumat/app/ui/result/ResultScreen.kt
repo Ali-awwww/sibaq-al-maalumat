@@ -85,20 +85,14 @@ fun ResultScreen(
             textAlign = TextAlign.Center,
         )
         Text(
-            text = when {
-                result.mode == RaceMode.CAMPAIGN && result.won && result.campaignLevel >= 50 ->
-                    "أحسنت! أكملت الحملة كلها — 50 مستوى"
-                result.mode == RaceMode.CAMPAIGN -> if (result.won) "أحسنت! فتحت المستوى التالي" else "حاول مجدداً — النجاح قريب"
-                result.won -> "تفوقت على ${result.opponentName} — واصل التقدم"
-                else -> "لا بأس — كل سباق يعلمك شيئاً جديداً"
-            },
+            text = resultSubtitle(result),
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = "$companionName: ${if (result.won) "فوز مستحق!" else "المحاولة القادمة أفضل"}",
+            text = resultCompanionLine(result, companionName),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.primary,
         )
@@ -299,6 +293,29 @@ fun ResultScreen(
         Spacer(modifier = Modifier.height(16.dp))
     }
 }
+
+/**
+ * Subtitle under the result title. A draw (won=false, equal scores in a
+ * live race) gets its own branch first — checking [RaceResult.won] alone
+ * made a draw read as a loss under the «تعادل!» title.
+ */
+internal fun resultSubtitle(result: RaceResult): String = when {
+    result.draw -> "تعادلتم في النقاط — سباق متكافئ حتى النهاية"
+    result.mode == RaceMode.CAMPAIGN && result.won && result.campaignLevel >= 50 ->
+        "أحسنت! أكملت الحملة كلها — 50 مستوى"
+    result.mode == RaceMode.CAMPAIGN ->
+        if (result.won) "أحسنت! فتحت المستوى التالي" else "حاول مجدداً — النجاح قريب"
+    result.won -> "تفوقت على ${result.opponentName} — واصل التقدم"
+    else -> "لا بأس — كل سباق يعلمك شيئاً جديداً"
+}
+
+/** Companion line under the subtitle; a draw is neither win nor loss. */
+internal fun resultCompanionLine(result: RaceResult, companionName: String): String =
+    "$companionName: " + when {
+        result.draw -> "تعادل عادل — لم يتفوق أحد!"
+        result.won -> "فوز مستحق!"
+        else -> "المحاولة القادمة أفضل"
+    }
 
 @Composable
 private fun StatCell(label: String, value: String) {
