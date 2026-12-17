@@ -28,17 +28,37 @@ class HifzViewModel(private val db: SibaqDatabase) : ViewModel() {
     private val _ui = MutableStateFlow(HifzUiState())
     val ui: StateFlow<HifzUiState> = _ui.asStateFlow()
 
+    /**
+     * Toggles made while a refresh is in flight (Konan 2026-12-17):
+     * refresh used to replace the whole state with the rows it read,
+     * so a tap before the first load landed — or before its upsert
+     * completed — vanished from the screen although it was saved.
+     * Refresh now merges these over the rows instead of overwriting.
+     */
+    private val pendingToggles = mutableMapOf<Int, Boolean>()
+    private var refreshInFlight = 0
+
     init {
         refresh()
     }
 
     fun refresh() {
+        refreshInFlight++
         viewModelScope.launch {
-            val rows = db.hifzDao().all()
-            _ui.value = HifzUiState(
-                memorized = rows.filter { it.memorized }.map { it.surahId }.toSet(),
-                loading = false,
-            )
+            try {
+                val rows = db.hifzDao().all()
+                val fromDb = rows.filter { it.memorized }.map { it.surahId }.toSet()
+                _ui.update {
+                    var merged = fromDb
+                    for ((surahId, memorized) in pendingToggles) {
+                        merged = if (memorized) merged + surahId else merged - surahId
+                    }
+                    HifzUiState(memorized = merged, loading = false)
+                }
+            } finally {
+                refreshInFlight--
+                if (refreshInFlight == 0) pendingToggles.clear()
+            }
         }
     }
 
@@ -59,6 +79,7 @@ class HifzViewModel(private val db: SibaqDatabase) : ViewModel() {
                 else state.memorized - surahId,
             )
         }
+        if (refreshInFlight > 0) pendingToggles[surahId] = newValue
         viewModelScope.launch {
             db.hifzDao().upsert(HifzProgressEntity(surahId = surahId, memorized = newValue))
         }
