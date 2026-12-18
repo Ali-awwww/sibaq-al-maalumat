@@ -236,4 +236,67 @@ object TeacherRules {
         (10000 + random.nextInt(90000)).toString()
 
     fun isExpired(createdAtMs: Long, nowMs: Long): Boolean = nowMs - createdAtMs > WINDOW_MS
+
+    /**
+     * Student answer submission (Konan defect at 88b6016): «أُرسلت إجابتك ✓»
+     * and the final button lock may only follow a confirmed remote `true`.
+     * While the request is in flight the phase is [AnswerPhase.SENDING]
+     * (buttons held, no success claim); a remote `false` lands in
+     * [AnswerPhase.FAILED], which re-enables answering and offers a retry
+     * of the same choice instead of stranding the student.
+     */
+    enum class AnswerPhase { IDLE, SENDING, SENT, FAILED }
+
+    data class AnswerSubmission(
+        val questionId: Int? = null,
+        val chosenIndex: Int? = null,
+        val phase: AnswerPhase = AnswerPhase.IDLE,
+    ) {
+        /** True only when this state describes [qid] and the server said yes. */
+        fun showsSent(qid: Int): Boolean =
+            questionId == qid && phase == AnswerPhase.SENT
+
+        fun isSending(qid: Int): Boolean =
+            questionId == qid && phase == AnswerPhase.SENDING
+
+        fun hasFailed(qid: Int): Boolean =
+            questionId == qid && phase == AnswerPhase.FAILED
+
+        /**
+         * Answer buttons stay usable except while this question's answer
+         * is in flight or already confirmed sent. A failed submission
+         * re-enables them so the student can retry.
+         */
+        fun canAnswer(qid: Int): Boolean =
+            !(questionId == qid &&
+                (phase == AnswerPhase.SENDING || phase == AnswerPhase.SENT))
+    }
+
+    /**
+     * Start sending [chosenIndex] for [questionId], or null when that
+     * question is already sending/confirmed (double-tap guard). A failed
+     * or different question may start again.
+     */
+    fun beginAnswer(
+        current: AnswerSubmission,
+        questionId: Int,
+        chosenIndex: Int,
+    ): AnswerSubmission? =
+        if (!current.canAnswer(questionId)) null
+        else AnswerSubmission(questionId, chosenIndex, AnswerPhase.SENDING)
+
+    /**
+     * Settle an in-flight submission with the remote result. A stale
+     * result for another question (or a duplicate completion) leaves the
+     * current state untouched.
+     */
+    fun completeAnswer(
+        current: AnswerSubmission,
+        questionId: Int,
+        remoteOk: Boolean,
+    ): AnswerSubmission =
+        if (current.questionId != questionId || current.phase != AnswerPhase.SENDING) current
+        else current.copy(
+            phase = if (remoteOk) AnswerPhase.SENT else AnswerPhase.FAILED,
+        )
 }

@@ -56,6 +56,7 @@ fun TeacherScreen(
     val answers by viewModel.liveAnswers.collectAsState()
     val mySessions by viewModel.mySessions.collectAsState()
     val finished by viewModel.finished.collectAsState()
+    val answerSubmission by viewModel.answerSubmission.collectAsState()
     val report by viewModel.report.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -284,9 +285,10 @@ fun TeacherScreen(
                     Text("إنهاء الجلسة", style = MaterialTheme.typography.labelLarge)
                 }
             } else {
-                // Student: answer card for the current question.
+                // Student: answer card for the current question. Success
+                // and the final lock come from the confirmed remote
+                // result in the ViewModel, never from the tap itself.
                 val q = currentQuestion
-                var answeredQuestionId by remember { mutableStateOf<Int?>(null) }
                 if (q == null) {
                     Text("بانتظار سؤال المعلم…", style = MaterialTheme.typography.bodyMedium)
                 } else {
@@ -300,11 +302,8 @@ fun TeacherScreen(
                             rowOptions.forEach { option ->
                                 val index = q.options.indexOf(option)
                                 OutlinedButton(
-                                    onClick = {
-                                        answeredQuestionId = q.id
-                                        viewModel.submitAnswer(index)
-                                    },
-                                    enabled = answeredQuestionId != q.id,
+                                    onClick = { viewModel.submitAnswer(index) },
+                                    enabled = answerSubmission.canAnswer(q.id),
                                     modifier = Modifier.weight(1f).height(56.dp),
                                 ) {
                                     Text(option, style = MaterialTheme.typography.labelLarge)
@@ -314,12 +313,32 @@ fun TeacherScreen(
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                     }
-                    if (answeredQuestionId == q.id) {
-                        Text(
+                    when {
+                        answerSubmission.isSending(q.id) -> Text(
+                            "جارٍ إرسال إجابتك…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        answerSubmission.showsSent(q.id) -> Text(
                             "أُرسلت إجابتك ✓ — بانتظار السؤال التالي",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.secondary,
                         )
+                        answerSubmission.hasFailed(q.id) -> {
+                            Text(
+                                "لم تُرسل إجابتك — تحقق من الاتصال ثم حاول مرة أخرى",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Button(
+                                onClick = { viewModel.retryAnswer() },
+                                modifier = Modifier.fillMaxWidth().height(48.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
+                            ) {
+                                Text("إعادة الإرسال", style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
                     }
                 }
             }

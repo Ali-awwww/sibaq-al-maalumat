@@ -7,6 +7,8 @@ import com.sibaqalmaalumat.app.data.remote.TeacherSession
 import com.sibaqalmaalumat.app.data.repository.QuestionRepository
 import com.sibaqalmaalumat.app.data.repository.TeacherRepository
 import com.sibaqalmaalumat.app.domain.model.Question
+import com.sibaqalmaalumat.app.domain.usecase.TeacherRules
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -77,6 +79,16 @@ class TeacherViewModel(
     private val _finished = MutableStateFlow(false)
     val finished: StateFlow<Boolean> = _finished.asStateFlow()
 
+    /**
+     * Student answer state: SENDING while the remote write is in flight,
+     * SENT only after it returns true, FAILED (buttons re-enabled, retry
+     * offered) when it returns false. Never claim success on tap.
+     */
+    private val _answerSubmission =
+        MutableStateFlow(TeacherRules.AnswerSubmission())
+    val answerSubmission: StateFlow<TeacherRules.AnswerSubmission> =
+        _answerSubmission.asStateFlow()
+
     /** Session report (v1.0.3), rebuilt whenever answers change. */
     val report: StateFlow<com.sibaqalmaalumat.app.domain.usecase.TeacherReportRules.Report> =
         kotlinx.coroutines.flow.MutableStateFlow(
@@ -146,15 +158,48 @@ class TeacherViewModel(
         }
     }
 
-    /** Student submits an answer to the current question. */
+    /**
+     * Student submits an answer to the current question. Success is only
+     * announced after the remote write returns true; on false the student
+     * sees an honest failure and can answer again or retry the same choice.
+     */
     fun submitAnswer(chosenIndex: Int) {
         val code = _code.value ?: return
         val q = _currentQuestion.value ?: return
+        val sending = TeacherRules.beginAnswer(
+            _answerSubmission.value, q.id, chosenIndex,
+        ) ?: return
+        _answerSubmission.value = sending
+        _status.value = "جارٍ إرسال إجابتك…"
         viewModelScope.launch {
             val correct = chosenIndex == q.correctIndex
-            teacher.submitAnswer(code, studentName, q.id, chosenIndex, correct)
-            _status.value = "أُرسلت إجابتك ✓"
+            val remoteOk = try {
+                teacher.submitAnswer(code, studentName, q.id, chosenIndex, correct)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                false
+            }
+            _answerSubmission.value = TeacherRules.completeAnswer(
+                _answerSubmission.value, q.id, remoteOk,
+            )
+            if (_currentQuestion.value?.id == q.id) {
+                _status.value = if (remoteOk) {
+                    "أُرسلت إجابتك ✓"
+                } else {
+                    "لم تُرسل إجابتك — تحقق من الاتصال وحاول مرة أخرى"
+                }
+            }
         }
+    }
+
+    /** Re-send the same choice after a failed submission. */
+    fun retryAnswer() {
+        val failed = _answerSubmission.value
+        if (failed.phase != TeacherRules.AnswerPhase.FAILED) return
+        val chosen = failed.chosenIndex ?: return
+        if (_currentQuestion.value?.id != failed.questionId) return
+        submitAnswer(chosen)
     }
 
     fun finishSession() {
@@ -216,6 +261,7 @@ class TeacherViewModel(
         _code.value = null
         _finished.value = false
         _currentQuestion.value = null
+        _answerSubmission.value = TeacherRules.AnswerSubmission()
         _answers.value = emptyList()
         _status.value = ""
         _error.value = null
