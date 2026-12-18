@@ -15,43 +15,70 @@ import org.json.JSONArray
  * Local repositories over Room — the single source of truth for questions
  * and progress (SPEC §5.1). No network is touched here.
  */
-class QuestionRepository(private val db: SibaqDatabase) {
+/**
+ * Process-lifetime cache for the two question banks.
+ *
+ * Invalidation takes the SAME lock as loading (Konan defect at fd64e10):
+ * when it cleared the fields outside the lock, a load that had started
+ * before a re-seed and was still converting the old rows wrote the old
+ * bank back into the cache after the invalidation, pinning it for the
+ * whole process — added/corrected questions never appeared until a
+ * restart. Now invalidation waits for any in-flight load to finish and
+ * then clears whatever it cached, so the next read reloads fresh rows.
+ * An empty result is never cached: a race started before first-launch
+ * seeding finishes must not pin an empty bank for the whole process.
+ */
+internal class QuestionBankCache<T> {
 
-    // The bank is immutable between re-seeds, so load it once per process
-    // instead of re-reading + JSON-parsing 1,100+ rows on every race start
-    // (regularBank() has 10+ call sites). An empty result is never cached:
-    // a race started before first-launch seeding finishes must not pin an
-    // empty bank for the whole process.
     @Volatile
-    private var cachedRegular: List<Question>? = null
+    private var cachedRegular: List<T>? = null
 
     @Volatile
-    private var cachedHifz: List<Question>? = null
+    private var cachedHifz: List<T>? = null
 
     private val cacheLock = kotlinx.coroutines.sync.Mutex()
 
     /** Drop the cached bank after a re-seed (bank version grew). */
-    fun invalidateCache() {
-        cachedRegular = null
-        cachedHifz = null
+    suspend fun invalidate() {
+        cacheLock.withLock {
+            cachedRegular = null
+            cachedHifz = null
+        }
     }
 
-    suspend fun regularBank(): List<Question> {
+    suspend fun regular(load: suspend () -> List<T>): List<T> {
         cachedRegular?.let { return it }
         return cacheLock.withLock {
-            cachedRegular ?: db.questionDao().allRegular()
-                .map { BankLoader.toDomain(it) }
+            cachedRegular ?: load()
                 .also { if (it.isNotEmpty()) cachedRegular = it }
         }
     }
 
-    suspend fun hifzBank(): List<Question> {
+    suspend fun hifz(load: suspend () -> List<T>): List<T> {
         cachedHifz?.let { return it }
         return cacheLock.withLock {
-            cachedHifz ?: db.questionDao().allHifz()
-                .map { BankLoader.toDomain(it) }
+            cachedHifz ?: load()
                 .also { if (it.isNotEmpty()) cachedHifz = it }
         }
+    }
+}
+
+class QuestionRepository(private val db: SibaqDatabase) {
+
+    // The bank is immutable between re-seeds, so load it once per process
+    // instead of re-reading + JSON-parsing 1,100+ rows on every race start
+    // (regularBank() has 10+ call sites).
+    private val cache = QuestionBankCache<Question>()
+
+    /** Drop the cached bank after a re-seed (bank version grew). */
+    suspend fun invalidateCache() = cache.invalidate()
+
+    suspend fun regularBank(): List<Question> = cache.regular {
+        db.questionDao().allRegular().map { BankLoader.toDomain(it) }
+    }
+
+    suspend fun hifzBank(): List<Question> = cache.hifz {
+        db.questionDao().allHifz().map { BankLoader.toDomain(it) }
     }
 
     suspend fun hifzByType(hifzType: String): List<Question> =
