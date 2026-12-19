@@ -69,10 +69,18 @@ class ClaimCreateMatchRollbackTest {
         var createAttempts = 0
         var closeAttempts = 0
 
+        // Fixed in the recent past: stamping Instant.now() at response
+        // time puts created_at after the `now` findRandomMatch captured
+        // before fetching, so the room's age goes negative and
+        // pickRoomsToTry (age in 0 until 90 s) drops it whenever the
+        // millisecond boundary is crossed — the flake that randomly
+        // skipped the claim/rollback path this test exists to guard.
+        private val roomCreatedAt: Instant = Instant.now().minusSeconds(5)
+
         private fun roomJson(id: String = "room-1", status: String = roomStatus): String =
             """{"id":"$id","code":"ABC123","host_id":"host-1","status":"$status",
                 "mode":"$mode","max_players":2,"question_count":10,"question_seconds":15,
-                "match_seconds":null,"question_lang":"ar","created_at":"${Instant.now()}",
+                "match_seconds":null,"question_lang":"ar","created_at":"$roomCreatedAt",
                 "claimed_by":${claimedBy?.let { "\"$it\"" } ?: "null"},"daily_challenge_date":null}"""
 
         private fun matchJson(): String =
