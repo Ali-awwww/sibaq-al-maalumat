@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.sibaqalmaalumat.app.domain.model.Question
+import com.sibaqalmaalumat.app.domain.usecase.TeacherRules
 import com.sibaqalmaalumat.app.ui.theme.SibaqColors
 import kotlinx.coroutines.launch
 
@@ -226,7 +227,7 @@ fun TeacherScreen(
                 Spacer(modifier = Modifier.height(8.dp))
                 val allFiltered = bank.filter { q ->
                     (category == null || q.category == category) &&
-                        (search.isBlank() || q.questionText.contains(search))
+                        TeacherRules.matchesQuestionSearch(q.questionText, search)
                 }
                 val filtered = allFiltered.take(10)
                 if (filtered.isEmpty()) {

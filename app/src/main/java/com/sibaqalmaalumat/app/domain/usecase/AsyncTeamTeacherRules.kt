@@ -299,4 +299,31 @@ object TeacherRules {
         else current.copy(
             phase = if (remoteOk) AnswerPhase.SENT else AnswerPhase.FAILED,
         )
+
+    /**
+     * Arabic search normalization (Konan defect at 4c89e9c): the teacher
+     * question search matched literally, so «القران» / «الاسلام» / «مكه»
+     * found nothing against «القرآن» / «الإسلام» / «مكة». Both sides are
+     * normalized before matching: diacritics and tatweel are stripped,
+     * أ/إ/آ/ٱ unify to ا, ة to ه, and ى to ي.
+     */
+    fun normalizeArabicSearch(text: String): String {
+        val out = StringBuilder(text.length)
+        for (c in text) {
+            when {
+                c in 'ً'..'ٟ' || c == 'ٰ' || c == 'ـ' -> Unit // diacritics/tatweel
+                c == 'أ' || c == 'إ' || c == 'آ' || c == 'ٱ' -> out.append('ا')
+                c == 'ة' -> out.append('ه')
+                c == 'ى' -> out.append('ي')
+                else -> out.append(c.lowercaseChar())
+            }
+        }
+        return out.toString().trim()
+    }
+
+    /** True when [search] matches [questionText] after Arabic normalization. */
+    fun matchesQuestionSearch(questionText: String, search: String): Boolean {
+        val needle = normalizeArabicSearch(search)
+        return needle.isEmpty() || normalizeArabicSearch(questionText).contains(needle)
+    }
 }

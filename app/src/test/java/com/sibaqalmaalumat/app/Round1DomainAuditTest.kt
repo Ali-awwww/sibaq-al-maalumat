@@ -171,8 +171,8 @@ class Round1DomainAuditTest {
     // ---- Update check: no self-update loop ----
 
     @Test fun `current version matches the shipped version and is not offered to itself`() {
-        assertEquals("1.0.23", UpdateCheck.CURRENT_VERSION)
-        assertFalse(UpdateCheck.isUpdateAvailable("1.0.23", UpdateCheck.CURRENT_VERSION))
+        assertEquals("1.0.24", UpdateCheck.CURRENT_VERSION)
+        assertFalse(UpdateCheck.isUpdateAvailable("1.0.24", UpdateCheck.CURRENT_VERSION))
         assertTrue(UpdateCheck.isUpdateAvailable("1.0.24", UpdateCheck.CURRENT_VERSION))
         assertTrue(UpdateCheck.compareVersions("1.0.7-beta", "1.0.5") > 0)
         assertFalse(
