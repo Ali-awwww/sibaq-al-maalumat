@@ -362,7 +362,16 @@ fun SibaqNavGraph(
                         kidsMode = kidsMode,
                         english = language == "en",
                         companionName = "سراج",
-                        onFinish = { navController.navigate(Route.Result.path) },
+                        onFinish = {
+                            // Remove the finished race from the back stack:
+                            // back from the result must not recompose
+                            // RaceScreen and restart the same round (Konan
+                            // defect at f5aea5e — tournament order broke
+                            // and champion XP repeated).
+                            navController.navigate(Route.Result.path) {
+                                popUpTo(Route.Race.path) { inclusive = true }
+                            }
+                        },
                         onQuit = { navController.popBackStack() },
                         opponent = opponent,
                         // 0 = no explicit length on the route: deal the
@@ -411,8 +420,11 @@ fun SibaqNavGraph(
                                 }
                             }
                             if (result.mode == RaceMode.TOURNAMENT) {
-                                tournamentVm.recordRound(result.won)
-                                if (tournamentVm.state.value.champion) {
+                                // Same result recorded once only; XP only
+                                // when this call newly crowns the champion.
+                                val newlyChampion =
+                                    tournamentVm.recordRound(result.won, result)
+                                if (newlyChampion) {
                                     // XP on every win (as the UI promises);
                                     // only the achievement is one-time.
                                     val profile = container.profiles.get()
