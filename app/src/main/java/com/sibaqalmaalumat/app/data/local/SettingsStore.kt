@@ -161,6 +161,29 @@ class SettingsStore(
     suspend fun setLastGiftDate(value: String) { settingsDataStore.edit { it[LAST_GIFT_DATE] = value } }
     suspend fun setRoomLastCreatedAt(value: Long) { settingsDataStore.edit { it[ROOM_LAST_CREATED_AT] = value } }
     suspend fun setLastWheelDate(value: String) { settingsDataStore.edit { it[LAST_WHEEL_DATE] = value } }
+
+    /**
+     * Atomically claim [date] as the last wheel-spin day: returns true
+     * only for the caller that actually wrote it. The check and the
+     * write happen inside one DataStore edit transaction, so two
+     * concurrent spins (or a spin racing a restart) cannot both pass
+     * a separate read-then-write check. The wheel claims BEFORE
+     * granting its prize (Konan defect 2026-12-20): a failed claim
+     * write grants nothing, and a grant failure after a successful
+     * claim can never be re-rolled into a second prize.
+     */
+    suspend fun claimWheelDate(date: String): Boolean {
+        var claimed = false
+        settingsDataStore.edit { prefs ->
+            if (prefs[LAST_WHEEL_DATE] == date) {
+                claimed = false
+            } else {
+                prefs[LAST_WHEEL_DATE] = date
+                claimed = true
+            }
+        }
+        return claimed
+    }
     suspend fun setUpdateLastCheck(value: Long) { settingsDataStore.edit { it[UPDATE_LAST_CHECK] = value } }
     suspend fun setUpdateDismissedDate(value: String) { settingsDataStore.edit { it[UPDATE_DISMISSED_DATE] = value } }
 

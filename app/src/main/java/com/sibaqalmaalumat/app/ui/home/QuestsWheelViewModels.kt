@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.util.concurrent.atomic.AtomicBoolean
@@ -134,35 +135,67 @@ class WheelViewModel(
     private val _resultText = MutableStateFlow<String?>(null)
     val resultText: StateFlow<String?> = _resultText.asStateFlow()
 
+    /** Honest failure line for the sheet; a failed spin never crashes. */
+    private val _errorText = MutableStateFlow<String?>(null)
+    val errorText: StateFlow<String?> = _errorText.asStateFlow()
+
     init { refresh() }
 
     fun refresh() {
         viewModelScope.launch {
-            val today = LocalDate.now().toString()
-            val canSpinToday = settings.getLastWheelDate() != today
-            // A refresh that started before a spin must not re-enable the
-            // button (or clear the prize) with its stale date read.
-            if (spinInFlight.get() || _spun.value != null) return@launch
-            _canSpin.value = canSpinToday
-            _spun.value = null
-            _resultText.value = null
+            try {
+                val today = LocalDate.now().toString()
+                val canSpinToday = settings.getLastWheelDate() != today
+                // A refresh that started before a spin must not re-enable the
+                // button (or clear the prize) with its stale date read.
+                if (spinInFlight.get() || _spun.value != null) return@launch
+                _canSpin.value = canSpinToday
+                _spun.value = null
+                _resultText.value = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A settings read failure must not crash the sheet; the
+                // spin path re-checks the claim atomically anyway.
+                if (!spinInFlight.get() && _spun.value == null && _errorText.value == null) {
+                    _errorText.value = "تعذّر التحقق من دورة اليوم — أعد فتح العجلة وحاول مجدداً."
+                }
+            }
         }
     }
 
-    /** Spin once: the segment is seeded by the date, so it cannot be re-rolled. */
+    /**
+     * Spin once: the segment is seeded by the date, so it cannot be
+     * re-rolled. The day is claimed atomically BEFORE any grant
+     * (Konan defect 2026-12-20): previously the prize was granted
+     * first and the date written last, so a failed date write left
+     * the day unclaimed and a restart re-granted the same seeded
+     * prize — and the catch rethrew inside viewModelScope, crashing
+     * the app instead of showing an error. Now a failed claim grants
+     * nothing and may be retried, a failure after the claim keeps
+     * the day consumed (never a second prize), and every failure is
+     * reported in [errorText] without rethrowing.
+     */
     fun spin() {
         // Claim the spin before launching: a second tap in the same frame
         // finds the guard closed and the button already disabled.
         if (!spinInFlight.compareAndSet(false, true)) return
         _canSpin.value = false
+        _errorText.value = null
         viewModelScope.launch {
+            var claimed = false
             try {
                 val today = LocalDate.now()
-                if (settings.getLastWheelDate() == today.toString()) return@launch
                 val dateSeed = today.year * 10000 + today.monthValue * 100 + today.dayOfMonth
                 val segment = WheelRules.spin(dateSeed)
+                // Read-only resolution first, so a read failure happens
+                // before the claim and the player may simply retry.
                 val held = segment.power?.let { powers.inventory()[it] ?: 0 } ?: 0
                 var outcome = WheelRules.resolve(segment, held)
+                // Atomic claim: false means today was already spun
+                // (including by a previous process) — grant nothing.
+                claimed = settings.claimWheelDate(today.toString())
+                if (!claimed) return@launch
                 if (outcome.powerGranted && segment.power != null) {
                     // The repository reports the real grant; if the cap ate
                     // it anyway, pay the XP fallback instead of nothing.
@@ -174,15 +207,23 @@ class WheelViewModel(
                     val profile = profiles.get()
                     profiles.save(profile.copy(xp = profile.xp + outcome.xpGranted))
                 }
-                settings.setLastWheelDate(today.toString())
                 _spun.value = segment
                 _resultText.value = outcome.messageAr
                 _canSpin.value = false
-            } catch (e: Exception) {
-                // Nothing was granted (or the date write failed): let the
-                // player try again instead of losing today's spin.
-                if (_spun.value == null) _canSpin.value = true
+            } catch (e: CancellationException) {
                 throw e
+            } catch (e: Exception) {
+                if (claimed) {
+                    // The day is consumed; retrying could double-grant a
+                    // prize that may have partially landed. Say so plainly.
+                    _canSpin.value = false
+                    _errorText.value =
+                        "سُجّلت دورتك اليوم لكن حدث خطأ أثناء منح الجائزة — لن تتكرر الدورة اليوم."
+                } else {
+                    // Nothing was claimed or granted: let the player retry.
+                    if (_spun.value == null) _canSpin.value = true
+                    _errorText.value = "تعذّر إتمام الدورة ولم تُمنح جائزة — حاول مجدداً."
+                }
             } finally {
                 spinInFlight.set(false)
             }
