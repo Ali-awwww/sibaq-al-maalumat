@@ -1,6 +1,7 @@
 package com.sibaqalmaalumat.app.data.remote
 
 import com.sibaqalmaalumat.app.domain.usecase.UpdateCheck
+import java.text.BreakIterator
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -73,6 +74,19 @@ class UpdateChecker(private val transport: HttpTransport) {
 
     private fun firstLineShort(body: String): String {
         val line = body.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: ""
-        return if (line.length > 120) line.take(120) + "…" else line
+        // Truncate on grapheme-cluster boundaries, never by UTF-16 unit:
+        // take(120) on a line of 119 chars + an emoji kept only the
+        // emoji's high surrogate, which rendered as a box in the update
+        // banner (Konan defect at 728df7a). 120 graphemes max, then "…".
+        val boundaries = BreakIterator.getCharacterInstance()
+        boundaries.setText(line)
+        var end = 0
+        repeat(120) {
+            val next = boundaries.next()
+            if (next == BreakIterator.DONE) return line
+            end = next
+        }
+        return if (boundaries.next() == BreakIterator.DONE) line
+        else line.substring(0, end) + "…"
     }
 }
