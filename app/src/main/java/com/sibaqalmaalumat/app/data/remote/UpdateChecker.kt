@@ -73,7 +73,28 @@ class UpdateChecker(private val transport: HttpTransport) {
         List(array.length()) { i -> array.optJSONObject(i) }.filterNotNull()
 
     private fun firstLineShort(body: String): String {
-        val line = body.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: ""
+        // Release bodies open with a Markdown heading ("## ما الجديد في
+        // vX"). Showing it verbatim under "يوجد تحديث جديد X" leaked the
+        // "##" markers and repeated the version instead of the first
+        // actual news (Konan defect at efd4fb3). Skip heading lines and
+        // show the first content line, with any list bullet stripped;
+        // if the body is only a heading, show its text without markers.
+        var headingFallback = ""
+        var line = ""
+        for (raw in body.lineSequence()) {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) continue
+            if (trimmed.startsWith("#")) {
+                if (headingFallback.isEmpty()) {
+                    headingFallback = trimmed.trimStart('#').trim()
+                }
+                continue
+            }
+            line = trimmed.removePrefix("- ").removePrefix("* ")
+                .removePrefix("+ ").trim()
+            break
+        }
+        if (line.isEmpty()) line = headingFallback
         // Truncate on grapheme-cluster boundaries, never by UTF-16 unit:
         // take(120) on a line of 119 chars + an emoji kept only the
         // emoji's high surrogate, which rendered as a box in the update
