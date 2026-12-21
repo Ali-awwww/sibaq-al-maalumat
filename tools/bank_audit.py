@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from banklib import HIFZ, QUESTIONS, load_bank, norm, validate_question
+from banklib import HIFZ, QUESTIONS, norm, validate_question
 
 # Ayah counts per surah (standard Madina mushaf) for reference checking.
 AYAH_COUNTS = [7, 286, 200, 176, 120, 165, 206, 75, 129, 109, 123, 111, 43,
@@ -46,63 +46,85 @@ AYAH_REF = re.compile(
     r"سورة\s+([^،؛]+)،\s*(?:الآية|الآيتان|الآيات)\s*(\d+)(?:\s*(?:و|[-–])\s*(\d+))?")
 
 
+def _label(q, index):
+    qid = q.get("id") if isinstance(q, dict) else None
+    return f"id {qid}" if qid is not None else f"entry #{index}"
+
+
 def main():
+    banks = []
     for path in (QUESTIONS, HIFZ):
         start = time.perf_counter()
         data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, list):
+            print(f"PROBLEMS:\n  - {path.name}: top level must be a JSON array")
+            return 1
+        banks.append(data)
         print(f"{path.name}: {len(data)} questions, {path.stat().st_size} bytes, "
               f"json parse {(time.perf_counter() - start) * 1000:.0f} ms (host)")
 
-    regular, hifz = load_bank()
+    regular, hifz = banks
     all_questions = regular + hifz
     problems = []
 
-    ids = [q["id"] for q in all_questions]
-    if len(ids) != len(set(ids)):
+    # Defensive reads throughout: a malformed entry (missing fields, wrong
+    # types) is reported as a problem and exit 1, never a KeyError crash.
+    ids = [q.get("id") for q in all_questions if isinstance(q, dict)]
+    hashable_ids = [i for i in ids if isinstance(i, (int, str)) and not isinstance(i, bool)]
+    if len(hashable_ids) != len(set(hashable_ids)):
         problems.append(f"duplicate ids: "
-                        f"{[i for i, c in collections.Counter(ids).items() if c > 1]}")
+                        f"{[i for i, c in collections.Counter(hashable_ids).items() if c > 1]}")
     seen_texts = {}
-    for q in all_questions:
+    for index, q in enumerate(all_questions):
+        if not isinstance(q, dict) or not isinstance(q.get("question"), str):
+            continue
         key = norm(q["question"])
         if key in seen_texts:
-            problems.append(f"duplicate question text: ids {seen_texts[key]} and {q['id']}")
-        seen_texts[key] = q["id"]
+            problems.append(f"duplicate question text: {seen_texts[key]} and {_label(q, index)}")
+        seen_texts[key] = _label(q, index)
     # Full per-question validation (ids/texts checked above, so pass empty sets).
-    for q in all_questions:
+    for index, q in enumerate(all_questions):
         for problem in validate_question(q, set(), set()):
-            problems.append(f"id {q['id']}: {problem}")
+            problems.append(f"{_label(q, index)}: {problem}")
 
     # Ayah reference sanity: cited ayah numbers must exist in the surah.
     checked = 0
-    for q in all_questions:
+    for index, q in enumerate(all_questions):
+        if not isinstance(q, dict) or not isinstance(q.get("source"), str):
+            continue
         for match in AYAH_REF.finditer(q["source"]):
             checked += 1
             surah = match.group(1).strip()
             numbers = [int(g) for g in match.groups()[1:] if g]
             if surah not in AYAH_COUNT:
-                problems.append(f"id {q['id']}: unknown surah in source {q['source']!r}")
+                problems.append(f"{_label(q, index)}: unknown surah in source {q['source']!r}")
             elif max(numbers) > AYAH_COUNT[surah] or min(numbers) < 1:
-                problems.append(f"id {q['id']}: ayah {numbers} out of range for "
+                problems.append(f"{_label(q, index)}: ayah {numbers} out of range for "
                                 f"{surah} ({AYAH_COUNT[surah]} ayahs)")
     print(f"ayah references checked: {checked}")
 
     for label, bank in (("regular", regular), ("hifz", hifz)):
+        dicts = [q for q in bank if isinstance(q, dict)]
         print(f"\n{label}: {len(bank)}")
         for field in ("category", "difficulty", "type"):
-            print(f"  {field}: {dict(collections.Counter(q[field] for q in bank))}")
-        print(f"  english: {sum(1 for q in bank if 'en' in q)}/{len(bank)}")
+            print(f"  {field}: {dict(collections.Counter(str(q.get(field)) for q in dicts))}")
+        print(f"  english: {sum(1 for q in dicts if 'en' in q)}/{len(bank)}")
         print(f"  correct position: "
-              f"{dict(sorted(collections.Counter(q.get('correct') for q in bank).items(), key=lambda kv: str(kv[0])))}")
+              f"{dict(sorted(collections.Counter(
+              q.get('correct') if type(q.get('correct')) is int else str(q.get('correct'))
+              for q in dicts).items(), key=lambda kv: str(kv[0])))}")
 
     # Near-duplicates (token Jaccard >= 0.8): reported, not fatal — some are
     # legitimate parallel questions, some are true repeats to merge.
-    tokens = [set(norm(q["question"]).split()) for q in all_questions]
+    tokens = [set(norm(q["question"]).split())
+              if isinstance(q, dict) and isinstance(q.get("question"), str) else set()
+              for q in all_questions]
     near = []
     for i in range(len(all_questions)):
         for j in range(i + 1, len(all_questions)):
             a, b = tokens[i], tokens[j]
             if a and b and len(a & b) / len(a | b) >= 0.8:
-                near.append((all_questions[i]["id"], all_questions[j]["id"]))
+                near.append((_label(all_questions[i], i), _label(all_questions[j], j)))
     print(f"\nnear-duplicate pairs (Jaccard>=0.8): {near}")
 
     if problems:

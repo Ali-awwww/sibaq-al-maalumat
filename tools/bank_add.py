@@ -27,7 +27,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from banklib import (bump_bank_version, canonical, load_bank, near_duplicate, next_id, norm, save_questions,
+from banklib import (canonical, load_bank, near_duplicate, next_id, norm, save_questions_and_bump,
                      token_sets, validate_question)
 
 def main():
@@ -71,8 +71,11 @@ def main():
         if q["type"] == "order":
             q.pop("correct", None)
         regular.append(canonical(q))
-    save_questions(regular)
-    version = bump_bank_version()
+    # Atomic pair: BANK_VERSION lands before questions.json (see banklib).
+    version = save_questions_and_bump(regular)
     print(f"added {len(accepted)} question(s), ids {start}..{start + len(accepted) - 1}; "
           f"bank now {len(regular)} regular + {len(hifz)} hifz; BANK_VERSION={version}")
 
+
+if __name__ == "__main__":
+    main()
