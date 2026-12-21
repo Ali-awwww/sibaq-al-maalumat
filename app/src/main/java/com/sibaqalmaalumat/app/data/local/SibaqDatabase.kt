@@ -88,7 +88,33 @@ val MIGRATION_3_4: Migration = object : Migration(3, 4) {
     }
 }
 
-/** Single local Room database `sibaq.db`, version 4 (SPEC §5.1). */
+/**
+ * Migration 4 -> 5: the local teacher-session key becomes composite
+ * (code, createdAt). The 5-digit code alone was the primary key, so a
+ * later session reusing an earlier code replaced its row and erased
+ * its report. The table is rebuilt and every existing row is copied.
+ */
+val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `teacher_sessions_local_new` (`code` TEXT NOT NULL, " +
+                "`role` TEXT NOT NULL, `status` TEXT NOT NULL, `currentQuestionId` INTEGER, " +
+                "`answersJson` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, " +
+                "`expiresAt` INTEGER NOT NULL, `studentId` TEXT, " +
+                "PRIMARY KEY(`code`, `createdAt`))",
+        )
+        db.execSQL(
+            "INSERT INTO `teacher_sessions_local_new` (`code`, `role`, `status`, " +
+                "`currentQuestionId`, `answersJson`, `createdAt`, `expiresAt`, `studentId`) " +
+                "SELECT `code`, `role`, `status`, `currentQuestionId`, `answersJson`, " +
+                "`createdAt`, `expiresAt`, `studentId` FROM `teacher_sessions_local`",
+        )
+        db.execSQL("DROP TABLE `teacher_sessions_local`")
+        db.execSQL("ALTER TABLE `teacher_sessions_local_new` RENAME TO `teacher_sessions_local`")
+    }
+}
+
+/** Single local Room database `sibaq.db`, version 5 (SPEC §5.1). */
 @Database(
     entities = [
         QuestionEntity::class,
@@ -106,7 +132,7 @@ val MIGRATION_3_4: Migration = object : Migration(3, 4) {
         TeacherSessionEntity::class,
         AsyncMatchCacheEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class SibaqDatabase : RoomDatabase() {
@@ -135,7 +161,7 @@ abstract class SibaqDatabase : RoomDatabase() {
                     context.applicationContext,
                     SibaqDatabase::class.java,
                     "sibaq.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build().also { instance = it }
             }
 
         /** Test helper: in-memory database. */

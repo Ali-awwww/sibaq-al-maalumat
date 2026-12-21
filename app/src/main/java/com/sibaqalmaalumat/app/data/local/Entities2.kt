@@ -55,10 +55,17 @@ data class TeamEntity(
     val membersJson: String = "[]",
 )
 
-/** Teacher sessions recorded locally (SPEC §2.2-د, §5.1). */
-@Entity(tableName = "teacher_sessions_local")
+/**
+ * Teacher sessions recorded locally (SPEC §2.2-د, §5.1).
+ *
+ * The primary key is composite (code, createdAt): the code is only
+ * 5 digits, so a later session reusing an earlier session's code on
+ * this device must be a NEW row, never a REPLACE that erases the
+ * earlier session's report and answers from the local history.
+ */
+@Entity(tableName = "teacher_sessions_local", primaryKeys = ["code", "createdAt"])
 data class TeacherSessionEntity(
-    @PrimaryKey val code: String, // 5 digits
+    val code: String, // 5 digits
     val role: String, // host / student
     val status: String = "active", // active / finished
     val currentQuestionId: Int? = null,
@@ -169,8 +176,18 @@ interface TeacherSessionDao {
     @Query("SELECT * FROM teacher_sessions_local ORDER BY createdAt DESC")
     suspend fun all(): List<TeacherSessionEntity>
 
-    @Query("SELECT * FROM teacher_sessions_local WHERE code = :code")
+    /** The newest row for a code: several sessions may share a code over
+     *  time, and the live one is always the most recently created. */
+    @Query(
+        "SELECT * FROM teacher_sessions_local WHERE code = :code " +
+            "ORDER BY createdAt DESC LIMIT 1",
+    )
     suspend fun byCode(code: String): TeacherSessionEntity?
+
+    @Query(
+        "SELECT * FROM teacher_sessions_local WHERE code = :code AND createdAt = :createdAt",
+    )
+    suspend fun byCodeAndCreatedAt(code: String, createdAt: Long): TeacherSessionEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(session: TeacherSessionEntity)

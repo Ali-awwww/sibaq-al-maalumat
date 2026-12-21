@@ -44,7 +44,15 @@ class TeacherRepository(
         val now = System.currentTimeMillis()
         val expiresAt = Instant.ofEpochMilli(now + TeacherRules.WINDOW_MS).toString()
         val myId = auth.ensureAnonymous()
-        var code = SupabaseClient.genTeacherCode()
+        // Never reuse a code already in the local history: the new
+        // session would shadow the earlier one's report on this device.
+        val localCodes = db.teacherSessionDao().all().map { it.code }.toSet()
+        fun freshCode(): String {
+            var candidate = SupabaseClient.genTeacherCode()
+            while (candidate in localCodes) candidate = SupabaseClient.genTeacherCode()
+            return candidate
+        }
+        var code = freshCode()
         var remoteOk = false
         if (myId != null) {
             // A 5-digit code collides far more often than a room code;
@@ -57,7 +65,7 @@ class TeacherRepository(
                         break
                     }
                     SupabaseClient.TeacherCreateResult.CODE_TAKEN ->
-                        code = SupabaseClient.genTeacherCode()
+                        code = freshCode()
                     SupabaseClient.TeacherCreateResult.FAILED -> break
                 }
             }
@@ -111,17 +119,28 @@ class TeacherRepository(
         if (session.status != "active") return false
         val createdAtMs = parseServerInstant(session.createdAt)?.toEpochMilli() ?: return false
         if (TeacherRules.isExpired(createdAtMs, System.currentTimeMillis())) return false
-        val now = System.currentTimeMillis()
-        // Stable identity: reuse the saved id when rejoining the same code
-        // so the student's answers never split across two identities.
-        val existingId = db.teacherSessionDao().byCode(code)?.studentId
-            ?.takeIf { it.isNotBlank() }
-        db.teacherSessionDao().upsert(
+        val dao = db.teacherSessionDao()
+        // Joining a code this device hosts must never flip the host row
+        // to student (or duplicate it): the host record stays untouched.
+        val ownHost = dao.all().any {
+            it.code == code && it.role == "host" && it.status == "active" &&
+                !TeacherRules.isExpired(it.createdAt, System.currentTimeMillis())
+        }
+        if (ownHost) return true
+        // The row is keyed by (code, session createdAt), so joining a
+        // later session that reuses an earlier session's code adds a
+        // new row instead of erasing the earlier report. Rejoining the
+        // SAME session lands on the same row and keeps the stable
+        // student identity, so answers never split across identities.
+        val existing = dao.byCodeAndCreatedAt(code, createdAtMs)
+        val existingId = existing?.studentId?.takeIf { it.isNotBlank() }
+        dao.upsert(
             TeacherSessionEntity(
                 code = code, role = "student", status = "active",
                 currentQuestionId = session.currentQuestionId,
                 answersJson = session.answersJson,
-                createdAt = now, expiresAt = now + TeacherRules.WINDOW_MS,
+                createdAt = createdAtMs,
+                expiresAt = createdAtMs + TeacherRules.WINDOW_MS,
                 studentId = existingId ?: UUID.randomUUID().toString(),
             ),
         )
