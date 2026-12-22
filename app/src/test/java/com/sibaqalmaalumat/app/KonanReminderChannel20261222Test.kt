@@ -61,7 +61,15 @@ class KonanReminderChannel20261222Test {
         grantPermission()
         setChannelImportance(NotificationManager.IMPORTANCE_NONE)
         assertFalse(ReminderWorker.notificationsAllowed(context))
-        setChannelImportance(NotificationManager.IMPORTANCE_DEFAULT)
+        // Unblocking is a system-settings action by the user: the app
+        // itself cannot raise a channel's importance via
+        // createNotificationChannel (Android keeps the blocked level,
+        // and so does the Robolectric shadow). Simulate the system
+        // raising it by mutating the stored channel directly.
+        val channel = manager.getNotificationChannel(ReminderWorker.CHANNEL_ID)
+        val field = NotificationChannel::class.java.getDeclaredField("mImportance")
+        field.isAccessible = true
+        field.setInt(channel, NotificationManager.IMPORTANCE_DEFAULT)
         assertTrue(ReminderWorker.notificationsAllowed(context))
     }
 
