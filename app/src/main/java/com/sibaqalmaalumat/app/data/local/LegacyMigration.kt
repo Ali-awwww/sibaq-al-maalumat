@@ -36,6 +36,10 @@ object LegacyMigration {
 
     private const val LEGACY_PREFS = "CapacitorStorage"
 
+    /** Ceilings for migrated totals; far above any real play, far below overflow. */
+    private const val MAX_XP = 100_000_000
+    private const val MAX_GAMES = 1_000_000
+
     /** Keys this migration owns; [clearLegacy] removes only these. */
     private val OWNED_KEYS = listOf(
         "sibaq-profile-v1", "ilmrace-profile-v1",
@@ -81,11 +85,15 @@ object LegacyMigration {
             return maxOf(flat ?: 0, fromJson ?: 0).coerceAtLeast(0)
         }
 
-        val xp = intOf("ilmrace-xp", "xp")
-        val games = intOf("ilmrace-games", "games")
-        val rawWins = intOf("ilmrace-wins", "wins")
-        val wins = if (games > 0) rawWins.coerceAtMost(games) else rawWins
-        val bestStreak = intOf("ilmrace-best-streak", "bestStreak")
+        // Sanitize consistently (Konan 2026-12-22): legacy values can be
+        // contradictory or corrupt. wins/bestStreak can never exceed games
+        // (and are 0 when games is 0), and xp/games get sane ceilings well
+        // below Int.MAX so a corrupt near-max xp cannot overflow negative
+        // on the first XP addition after migration.
+        val xp = intOf("ilmrace-xp", "xp").coerceAtMost(MAX_XP)
+        val games = intOf("ilmrace-games", "games").coerceAtMost(MAX_GAMES)
+        val wins = intOf("ilmrace-wins", "wins").coerceAtMost(games)
+        val bestStreak = intOf("ilmrace-best-streak", "bestStreak").coerceAtMost(games)
         val unlockedLevel = maxOf(
             intOf("ilmrace-unlocked-level", "unlockedLevel"),
             campaignLevel ?: 1,
