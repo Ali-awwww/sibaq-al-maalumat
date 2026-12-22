@@ -19,6 +19,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -130,6 +131,16 @@ fun RandomMatchSheet(
     }
 }
 
+/**
+ * Friend-room code field state, keyed on [initialCode]: a new invite link
+ * arriving while the sheet is open replaces the field's old code, so a
+ * failed auto-join leaves the new code visible and the manual join button
+ * joins the linked room, not the previous one (Conan defect at 71a2143).
+ */
+@Composable
+internal fun rememberFriendRoomCode(initialCode: String?): MutableState<String> =
+    remember(initialCode) { mutableStateOf(initialCode ?: "") }
+
 @Composable
 fun FriendRoomSheet(
     viewModel: OnlineViewModel,
@@ -138,7 +149,7 @@ fun FriendRoomSheet(
     initialCode: String? = null,
 ) {
     val state by viewModel.friendState.collectAsState()
-    var code by remember { mutableStateOf(initialCode ?: "") }
+    var code by rememberFriendRoomCode(initialCode)
     var questionCount by remember { mutableStateOf(10) }
     var questionSeconds by remember { mutableStateOf(15) }
     // Deep link: join immediately with the shared code.

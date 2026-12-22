@@ -16,8 +16,8 @@ android {
         // SPEC §1.4: versionName restarts at 1.0.0 (native lineage),
         // versionCode continues from the web build (v1.5.23 = 32) so
         // installed devices accept the update.
-        versionCode = 64
-        versionName = "1.0.31"
+        versionCode = 65
+        versionName = "1.0.32"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
