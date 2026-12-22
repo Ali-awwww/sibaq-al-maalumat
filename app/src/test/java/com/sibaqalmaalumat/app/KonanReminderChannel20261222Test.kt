@@ -41,7 +41,9 @@ class KonanReminderChannel20261222Test {
     }
 
     private fun setChannelImportance(importance: Int) {
-        manager.deleteNotificationChannel(ReminderWorker.CHANNEL_ID)
+        // No delete first: deleting and recreating a channel restores
+        // its previous (blocked) importance, on Android and in the
+        // Robolectric shadow alike. Unblocking = importance raised.
         manager.createNotificationChannel(
             NotificationChannel(ReminderWorker.CHANNEL_ID, "تذكيرات", importance),
         )
