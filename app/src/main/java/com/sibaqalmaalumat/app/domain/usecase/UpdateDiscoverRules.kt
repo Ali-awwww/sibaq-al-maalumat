@@ -138,6 +138,20 @@ object DiscoverRules {
  */
 object ReminderRules {
 
+    /**
+     * A reminder counts as delivered only if it can actually reach the
+     * user: runtime permission granted (API 33+), app notifications not
+     * switched off, and the reminder channel not blocked (importance
+     * NONE). Otherwise notify() is dropped silently and the caller must
+     * NOT write the reminded_<kind>_<today> marker, so a later run the
+     * same day can still deliver once the block is lifted.
+     */
+    fun canDeliverReminder(
+        permissionGranted: Boolean,
+        appNotificationsEnabled: Boolean,
+        channelEnabled: Boolean,
+    ): Boolean = permissionGranted && appNotificationsEnabled && channelEnabled
+
     fun shouldRemindAsyncTurn(myTurnPending: Boolean, alreadyRemindedToday: Boolean): Boolean =
         myTurnPending && !alreadyRemindedToday
 

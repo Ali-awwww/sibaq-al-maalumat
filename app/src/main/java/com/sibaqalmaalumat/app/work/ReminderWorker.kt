@@ -37,7 +37,11 @@ class ReminderWorker(
 
     override suspend fun doWork(): Result {
         val container = (applicationContext as? SibaqApp)?.container ?: return Result.success()
-        if (!notificationsAllowed()) return Result.success()
+        // Blocked channel / notifications off: notify() would be dropped
+        // silently, so bail out BEFORE writing any reminded marker —
+        // the next 6-hour run can still deliver today if unblocked.
+        createChannel(applicationContext)
+        if (!notificationsAllowed(applicationContext)) return Result.success()
         val today = LocalDate.now().toString()
         val remindedKey = { kind: String -> "reminded_${kind}_$today" }
 
@@ -65,14 +69,6 @@ class ReminderWorker(
             container.settings.setString(remindedKey("streak"), "1")
         }
         return Result.success()
-    }
-
-    private fun notificationsAllowed(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
-        return ContextCompat.checkSelfPermission(
-            applicationContext,
-            Manifest.permission.POST_NOTIFICATIONS,
-        ) == PackageManager.PERMISSION_GRANTED
     }
 
     private fun notify(id: Int, title: String, text: String, kind: String) {
@@ -106,6 +102,36 @@ class ReminderWorker(
         const val CHANNEL_ID = "sibaq-reminders"
         const val WORK_NAME = "sibaq-reminders"
         const val EXTRA_DESTINATION = "reminder_destination"
+
+        /**
+         * True only if a notification posted now would actually reach
+         * the user: POST_NOTIFICATIONS granted (API 33+), app-level
+         * notifications enabled, and the reminder channel not blocked
+         * (importance NONE, API 26+). The permission alone is not
+         * enough — with the channel blocked, notify() drops silently.
+         */
+        fun notificationsAllowed(context: Context): Boolean {
+            val permissionGranted =
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS,
+                    ) == PackageManager.PERMISSION_GRANTED
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val channelEnabled = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                true
+            } else {
+                // A missing channel on API 26+ also drops notify().
+                manager.getNotificationChannel(CHANNEL_ID)
+                    ?.let { it.importance != NotificationManager.IMPORTANCE_NONE }
+                    ?: false
+            }
+            return ReminderRules.canDeliverReminder(
+                permissionGranted = permissionGranted,
+                appNotificationsEnabled = manager.areNotificationsEnabled(),
+                channelEnabled = channelEnabled,
+            )
+        }
 
         fun createChannel(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
