@@ -655,11 +655,11 @@ fun SibaqNavGraph(
                     )
                 }
                 composable(Route.Ranks.path) {
-                    val vm = remember { ProfileViewModel(container.profiles, container.questions) }
+                    val vm = remember { ProfileViewModel(container.profiles, container.questions, container.auth) }
                     RanksScreen(viewModel = vm)
                 }
                 composable(Route.Profile.path) {
-                    val vm = remember { ProfileViewModel(container.profiles, container.questions) }
+                    val vm = remember { ProfileViewModel(container.profiles, container.questions, container.auth) }
                     ProfileScreen(
                         viewModel = vm,
                         onOpenSettings = { navController.navigate(Route.Settings.path) },

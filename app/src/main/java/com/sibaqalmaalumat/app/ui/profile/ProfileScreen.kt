@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -31,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -39,7 +41,10 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import android.content.Intent
+import android.net.Uri
 import com.sibaqalmaalumat.app.R
+import com.sibaqalmaalumat.app.data.remote.SupabaseConfig
 import com.sibaqalmaalumat.app.domain.model.Achievement
 import com.sibaqalmaalumat.app.domain.model.Avatar
 import com.sibaqalmaalumat.app.domain.model.SibaqCompanion
@@ -142,6 +147,52 @@ fun ProfileScreen(
         }
         Spacer(modifier = Modifier.height(4.dp))
         Text("$inLevel من 250 نقطة خبرة", style = MaterialTheme.typography.labelMedium)
+
+        if (SupabaseConfig.GOOGLE_SIGN_IN_ENABLED) {
+            val context = LocalContext.current
+            Spacer(modifier = Modifier.height(14.dp))
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+                    Text("الحساب", style = MaterialTheme.typography.titleMedium)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    if (ui.signedInWithGoogle) {
+                        Text(
+                            "أنت مسجل الدخول بحساب Google. تقدمك على هذا الجهاز محفوظ كما هو.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        TextButton(
+                            onClick = { viewModel.signOut() },
+                            modifier = Modifier.height(48.dp),
+                        ) {
+                            Text("تسجيل الخروج", style = MaterialTheme.typography.labelLarge)
+                        }
+                    } else {
+                        Text(
+                            "تلعب الآن كضيف. سجل الدخول بحساب Google لحفظ حسابك، وتقدمك الحالي يبقى كما هو.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = {
+                                viewModel.beginGoogleSignIn { url ->
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                        ) {
+                            Text("تسجيل الدخول بـ Google", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+            }
+        }
 
         Spacer(modifier = Modifier.height(14.dp))
         // KPI grid.

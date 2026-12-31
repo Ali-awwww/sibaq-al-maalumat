@@ -2,6 +2,7 @@ package com.sibaqalmaalumat.app.ui.profile
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.sibaqalmaalumat.app.data.remote.SupabaseAuth
 import com.sibaqalmaalumat.app.data.repository.ProfileRepository
 import com.sibaqalmaalumat.app.data.repository.QuestionRepository
 import com.sibaqalmaalumat.app.domain.model.Achievement
@@ -20,12 +21,15 @@ data class ProfileUiState(
     val totalQuestions: Int = 0,
     val history: List<RaceHistoryEntry> = emptyList(),
     val loading: Boolean = true,
+    /** True when a non-anonymous (Google) Supabase session is stored. */
+    val signedInWithGoogle: Boolean = false,
 )
 
 /** Profile + ranks state (slice 3). */
 class ProfileViewModel(
     private val profiles: ProfileRepository,
     private val questions: QuestionRepository,
+    private val auth: SupabaseAuth? = null,
 ) : ViewModel() {
 
     private val _ui = MutableStateFlow(ProfileUiState())
@@ -39,12 +43,14 @@ class ProfileViewModel(
         viewModelScope.launch {
             val profile = profiles.get()
             val bank = questions.regularBank()
+            val session = auth?.loadSession()
             _ui.value = ProfileUiState(
                 profile = profile,
                 englishQuestionCount = bank.count { it.hasEnglish },
                 totalQuestions = bank.size,
                 history = profiles.recentHistory(),
                 loading = false,
+                signedInWithGoogle = session != null && !session.isAnonymous,
             )
         }
     }
@@ -67,6 +73,27 @@ class ProfileViewModel(
     fun setCompanion(companion: SibaqCompanion) {
         viewModelScope.launch {
             profiles.save(profiles.get().copy(companionId = companion.id))
+            refresh()
+        }
+    }
+
+    /**
+     * Start Google sign-in: builds the Supabase authorize URL (bound to
+     * a one-time state nonce) and hands it to the UI to open in the
+     * browser. The deep-link callback finishes the flow in
+     * MainActivity; guest progress on this device is untouched.
+     */
+    fun beginGoogleSignIn(onAuthorizeUrl: (String) -> Unit) {
+        val auth = auth ?: return
+        viewModelScope.launch {
+            onAuthorizeUrl(auth.beginOAuthFlow())
+        }
+    }
+
+    fun signOut() {
+        val auth = auth ?: return
+        viewModelScope.launch {
+            auth.signOut()
             refresh()
         }
     }

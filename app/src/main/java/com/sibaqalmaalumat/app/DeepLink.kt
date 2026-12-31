@@ -53,7 +53,11 @@ class DeepLinkInbox {
                 )
                 null
             }
+            // Registered Supabase redirect: sibaqalmaalumat://auth/callback
+            // (host "auth", path "/callback"). The legacy host form
+            // sibaqalmaalumat://auth-callback stays accepted too.
             "auth-callback" -> uri.toString()
+            "auth" -> if (uri.path == "/callback") uri.toString() else null
             else -> null
         }
     }

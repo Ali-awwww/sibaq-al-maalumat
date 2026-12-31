@@ -85,6 +85,12 @@ class KonanFix20261216Test {
         // not clobber the pending UI request.
         val callback = "sibaqalmaalumat://auth-callback?state=s1"
         assertEquals(callback, inbox.handle(android.net.Uri.parse(callback)))
+        // The redirect registered in the Supabase dashboard is
+        // sibaqalmaalumat://auth/callback; it must finish sign-in too,
+        // while a bare auth host without the callback path must not.
+        val registered = "sibaqalmaalumat://auth/callback?state=s2"
+        assertEquals(registered, inbox.handle(android.net.Uri.parse(registered)))
+        assertEquals(null, inbox.handle(android.net.Uri.parse("sibaqalmaalumat://auth/other")))
         assertEquals("payload", inbox.request?.ghostData)
         // Unknown / null links change nothing.
         assertEquals(null, inbox.handle(null))

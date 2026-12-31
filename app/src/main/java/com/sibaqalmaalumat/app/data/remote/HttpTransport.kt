@@ -115,13 +115,16 @@ object SupabaseConfig {
     const val ANON_KEY = "sb_publishable_fCm0hrbTChfCF62fve3JNw_n2EhY0DE"
 
     /**
-     * Google sign-in stays HIDDEN until Ali decides the OAuth-publish
-     * question (SPEC §2.3/D3, §10-1). The OAuth code exists behind this
-     * flag; v1 ships guest/anonymous only. Never ship a broken Google
-     * button.
+     * Google sign-in enabled by Ali's decision (2026-12-31). The OAuth
+     * flow was already built behind this flag; the profile screen now
+     * shows the button and guest/anonymous play remains available.
      */
-    const val GOOGLE_SIGN_IN_ENABLED = false
+    const val GOOGLE_SIGN_IN_ENABLED = true
 
-    /** Deep-link callback for Supabase OAuth (SPEC §5.3). */
-    const val AUTH_CALLBACK = "sibaqalmaalumat://auth-callback"
+    /**
+     * Deep-link callback for Supabase OAuth (SPEC §5.3). Must match the
+     * redirect URL registered in the Supabase dashboard exactly:
+     * sibaqalmaalumat://auth/callback (verified live 2026-12-31).
+     */
+    const val AUTH_CALLBACK = "sibaqalmaalumat://auth/callback"
 }
