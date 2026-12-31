@@ -7,20 +7,27 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.sibaqalmaalumat.app.R
 import com.sibaqalmaalumat.app.domain.usecase.QuestRules
 import com.sibaqalmaalumat.app.domain.usecase.WheelRules
 import com.sibaqalmaalumat.app.ui.theme.SibaqColors
@@ -38,7 +45,21 @@ fun QuestsSheetContent(viewModel: QuestsViewModel, onDismiss: () -> Unit) {
     val claiming by viewModel.claiming.collectAsState()
     val message by viewModel.message.collectAsState()
     Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
-        Text("✅ المهام اليومية", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_checklist),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(24.dp),
+            )
+            Text(
+                stringResource(R.string.quests_title),
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
+            )
+        }
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             "أكمل مهمة وخذ مكافأتها — تتجدد كل يوم.",
@@ -78,9 +99,17 @@ fun QuestsSheetContent(viewModel: QuestsViewModel, onDismiss: () -> Unit) {
                         modifier = Modifier.height(48.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1206)),
                     ) {
+                        if (row.claimed) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_check),
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
                         Text(
                             when {
-                                row.claimed -> "أُخذت ✓"
+                                row.claimed -> stringResource(R.string.quests_claimed)
                                 row.complete -> "خذها"
                                 else -> "لم تكتمل"
                             },
@@ -107,7 +136,21 @@ fun QuestsSheetContent(viewModel: QuestsViewModel, onDismiss: () -> Unit) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("🔥 مكافأة السلسلة", style = MaterialTheme.typography.titleMedium)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_flame),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                stringResource(R.string.quests_streak_bonus_title),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                        }
                         Text(
                             text = when (streakDays) {
                                 1 -> "سلسلة يوم واحد"
@@ -129,8 +172,17 @@ fun QuestsSheetContent(viewModel: QuestsViewModel, onDismiss: () -> Unit) {
                         modifier = Modifier.height(48.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = SibaqColors.Gold, contentColor = androidx.compose.ui.graphics.Color.Black),
                     ) {
+                        if (streakClaimed) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_check),
+                                contentDescription = null,
+                                tint = androidx.compose.ui.graphics.Color.Black,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
                         Text(
-                            if (streakClaimed) "أُخذت ✓" else "خذها",
+                            if (streakClaimed) stringResource(R.string.quests_claimed) else "خذها",
                             style = MaterialTheme.typography.labelLarge,
                             color = androidx.compose.ui.graphics.Color.Black,
                         )
@@ -156,7 +208,21 @@ fun WheelSheetContent(viewModel: WheelViewModel, onDismiss: () -> Unit) {
     val resultText by viewModel.resultText.collectAsState()
     val errorText by viewModel.errorText.collectAsState()
     Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
-        Text("🎡 عجلة الحظ", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_wheel),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(24.dp),
+            )
+            Text(
+                stringResource(R.string.wheel_title),
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
+            )
+        }
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             "دورة واحدة كل يوم — الجائزة محددة سلفاً لهذا اليوم.",
@@ -203,11 +269,22 @@ fun WheelSheetContent(viewModel: WheelViewModel, onDismiss: () -> Unit) {
             Spacer(modifier = Modifier.height(10.dp))
         }
         if (spun != null) {
-            Text(
-                "🎉 جائزتك اليوم: ${resultText ?: spun!!.labelAr}",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_sparkle),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    stringResource(R.string.wheel_prize_today, resultText ?: spun!!.labelAr),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
             Spacer(modifier = Modifier.height(10.dp))
         }
         Button(

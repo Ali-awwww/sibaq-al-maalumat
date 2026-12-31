@@ -12,11 +12,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -30,11 +32,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.sibaqalmaalumat.app.R
 import com.sibaqalmaalumat.app.domain.model.Achievement
 import com.sibaqalmaalumat.app.domain.model.Avatar
 import com.sibaqalmaalumat.app.domain.model.SibaqCompanion
@@ -132,7 +137,7 @@ fun ProfileScreen(
                     .fillMaxWidth(inLevel / 250f)
                     .height(10.dp)
                     .clip(RoundedCornerShape(5.dp))
-                    .background(SibaqColors.Emerald),
+                    .background(SibaqColors.Accent),
             )
         }
         Spacer(modifier = Modifier.height(4.dp))
@@ -192,15 +197,25 @@ fun ProfileScreen(
                             if (companion.id == profile.companionId) "مختار" else "غير مختار"
                     },
                 colors = CardDefaults.cardColors(
-                    containerColor = if (companion.id == profile.companionId) SibaqColors.Emerald.copy(alpha = 0.16f)
+                    containerColor = if (companion.id == profile.companionId) SibaqColors.Accent.copy(alpha = 0.16f)
                     else MaterialTheme.colorScheme.surface,
                 ),
                 shape = RoundedCornerShape(12.dp),
             ) {
-                Row(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text("${companion.emoji} ${companion.labelAr}", style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.weight(1f))
-                    if (companion.id == profile.companionId) Text("✓", color = MaterialTheme.colorScheme.secondary)
+                    if (companion.id == profile.companionId) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_check),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
             }
         }
@@ -249,7 +264,26 @@ fun ProfileScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                Text(if (unlocked) "مفتوح ✓" else "مقفل", style = MaterialTheme.typography.labelSmall)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    if (unlocked) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_check),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
+                                    Text(
+                                        stringResource(
+                                            if (unlocked) R.string.profile_achievement_unlocked
+                                            else R.string.profile_achievement_locked,
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                }
                             }
                         }
                     }

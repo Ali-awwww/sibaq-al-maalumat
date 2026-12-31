@@ -8,11 +8,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -25,12 +28,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.sibaqalmaalumat.app.R
 import com.sibaqalmaalumat.app.data.remote.Room
 import com.sibaqalmaalumat.app.domain.model.LiveSession
 import com.sibaqalmaalumat.app.ui.theme.SibaqColors
@@ -66,7 +73,21 @@ fun RandomMatchSheet(
 ) {
     val state by viewModel.randomState.collectAsState()
     Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
-        Text("🌐 سباق سريع أونلاين", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_globe),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(24.dp),
+            )
+            Text(
+                stringResource(R.string.online_random_title),
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
+            )
+        }
         Spacer(modifier = Modifier.height(8.dp))
         when (val s = state) {
             RandomState.Idle -> {
@@ -159,7 +180,21 @@ fun FriendRoomSheet(
         }
     }
     Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
-        Text("🔑 غرفة أصدقاء", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_key),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(24.dp),
+            )
+            Text(
+                stringResource(R.string.online_friend_title),
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
+            )
+        }
         Spacer(modifier = Modifier.height(8.dp))
         when (val s = state) {
             FriendState.Idle, is FriendState.Error -> {
@@ -186,7 +221,17 @@ fun FriendRoomSheet(
                             } else {
                                 ButtonDefaults.outlinedButtonColors()
                             },
-                        ) { Text((if (n == questionCount) "✓ " else "") + "$n") }
+                        ) {
+                            if (n == questionCount) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_check),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                            }
+                            Text("$n")
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
@@ -207,7 +252,17 @@ fun FriendRoomSheet(
                             } else {
                                 ButtonDefaults.outlinedButtonColors()
                             },
-                        ) { Text((if (n == questionSeconds) "✓ " else "") + "$n") }
+                        ) {
+                            if (n == questionSeconds) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_check),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                            }
+                            Text("$n")
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(12.dp))
@@ -273,7 +328,21 @@ fun LiveRoomsSheet(
         viewModel.loadLiveRooms()
     }
     Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
-        Text("🔍 غرف حية الآن", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_search),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(24.dp),
+            )
+            Text(
+                stringResource(R.string.online_live_rooms_title),
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
+            )
+        }
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             "شاهد سباقاً حياً للقراءة فقط — بلا أكواد وبلا مشاركة.",
@@ -370,13 +439,18 @@ fun WaitMiniWindow(
             OutlinedButton(onClick = onExpand, modifier = Modifier.height(48.dp)) {
                 Text("عرض", style = MaterialTheme.typography.labelLarge)
             }
+            val cancelWaitCd = stringResource(R.string.online_cancel_wait)
             OutlinedButton(
                 onClick = onCancel,
                 modifier = Modifier.height(48.dp).semantics {
-                    contentDescription = "إلغاء الانتظار"
+                    contentDescription = cancelWaitCd
                 },
             ) {
-                Text("✕", style = MaterialTheme.typography.labelLarge)
+                Icon(
+                    painter = painterResource(R.drawable.ic_close),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
     }

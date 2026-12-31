@@ -49,8 +49,8 @@ class UiDesignSystemTest {
         // Ivory + champagne text on dark cards.
         assertTrue(contrast(SibaqColors.DarkText, SibaqColors.DarkCard) >= 4.5)
         assertTrue(contrast(SibaqColors.DarkMuted, SibaqColors.DarkCard) >= 4.5)
-        // Emerald accent text on dark.
-        assertTrue(contrast(SibaqColors.EmeraldLight, SibaqColors.DarkCard) >= 4.5)
+        // Secondary violet accent text on dark.
+        assertTrue(contrast(SibaqColors.AccentLight, SibaqColors.DarkCard) >= 4.5)
         // Deep gold on the light identity.
         assertTrue(contrast(SibaqColors.GoldDeep, SibaqColors.LightBg) >= 4.5)
         assertTrue(contrast(Color.White, SibaqColors.GoldDeep) >= 4.5)

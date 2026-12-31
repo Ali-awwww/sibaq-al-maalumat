@@ -69,6 +69,8 @@ class RaceViewModel(
     private val loadRecentQuestionIds: (suspend () -> List<Int>)? = null,
     /** Record answered question ids (seen counter + recent list). */
     private val recordSeenQuestions: (suspend (List<Int>) -> Unit)? = null,
+    /** When false, feedback card stays open until the player taps Next. */
+    private val isAutoAdvanceEnabled: suspend () -> Boolean = { true },
 ) : ViewModel() {
 
     private val _state = MutableStateFlow<RaceState?>(null)
@@ -249,27 +251,35 @@ class RaceViewModel(
         startOpponentPoll()
     }
 
+    /** Perform one best-effort opponent poll and re-evaluate waiting completion. */
+    private suspend fun pollOpponentOnce() {
+        val s = _state.value ?: return
+        if (s.finished) return
+        val link = liveLink ?: return
+        try {
+            val (score, index) = link.pollOpponent() ?: return
+            _state.update {
+                it?.copy(opponentScore = score, opponentQuestionIndex = index)
+            }
+            // Waiting for the opponent's last answer: re-decide now
+            // that their answer may have arrived.
+            if (_state.value?.waitingForOpponent == true) finishRace()
+        } catch (_: Exception) {
+            // Polling is best-effort; the next round retries.
+        }
+    }
+
     /** Poll the opponent's score every 2 s (SPEC §5.2 polling fallback). */
-    private fun startOpponentPoll() {
+    private fun startOpponentPoll(pollImmediately: Boolean = false) {
         if (!timersEnabled) return
         pollJob?.cancel()
         pollJob = viewModelScope.launch {
+            if (pollImmediately) pollOpponentOnce()
             while (true) {
                 delay(2000)
                 val s = _state.value ?: return@launch
                 if (s.finished) return@launch
-                val link = liveLink ?: return@launch
-                try {
-                    val (score, index) = link.pollOpponent() ?: continue
-                    _state.update {
-                        it?.copy(opponentScore = score, opponentQuestionIndex = index)
-                    }
-                    // Waiting for the opponent's last answer: re-decide now
-                    // that their answer may have arrived.
-                    if (_state.value?.waitingForOpponent == true) finishRace()
-                } catch (_: Exception) {
-                    // Polling is best-effort; the next round retries.
-                }
+                pollOpponentOnce()
             }
         }
     }
@@ -623,10 +633,12 @@ class RaceViewModel(
             }
         }
         // Survival ends on the first wrong answer (after feedback, SPEC §4.3).
-        // With timers off (screenshots/tests) the feedback card stays until "next".
+        // With timers off (screenshots/tests) or auto-advance disabled, the
+        // feedback card stays until the player taps "next".
         if (!timersEnabled) return
         feedbackJob?.cancel()
         feedbackJob = viewModelScope.launch {
+            if (!isAutoAdvanceEnabled()) return@launch
             delay(FEEDBACK_MS)
             val cur = _state.value ?: return@launch
             if (cur.mode == RaceMode.SURVIVAL && !correct) {
@@ -813,7 +825,7 @@ class RaceViewModel(
                 com.sibaqalmaalumat.app.domain.usecase.LiveResultRules.Decision.WAIT_FOR_OPPONENT -> {
                     if (!s.waitingForOpponent) {
                         _state.update { it?.copy(waitingForOpponent = true) }
-                        startOpponentPoll()
+                        startOpponentPoll(pollImmediately = true)
                         waitJob?.cancel()
                         waitJob = viewModelScope.launch {
                             // Opponent may spend extra-time on this last

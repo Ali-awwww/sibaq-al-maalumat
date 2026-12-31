@@ -60,6 +60,7 @@ class SettingsStore(
         val MUSIC = booleanPreferencesKey("music")
         val HAPTICS = booleanPreferencesKey("haptics")
         val KIDS_MODE = booleanPreferencesKey("kids_mode")
+        val AUTO_ADVANCE = booleanPreferencesKey("auto_advance")
         val QUESTION_COUNT = intPreferencesKey("question_count")
         val UNLOCKED_LEVEL = intPreferencesKey("unlocked_level")
         val LEAGUE_POINTS = intPreferencesKey("league_points")
@@ -122,6 +123,7 @@ class SettingsStore(
     val music: Flow<Boolean> = settingsDataStore.data.map { it[MUSIC] ?: false }
     val haptics: Flow<Boolean> = settingsDataStore.data.map { it[HAPTICS] ?: true }
     val kidsMode: Flow<Boolean> = settingsDataStore.data.map { it[KIDS_MODE] ?: false }
+    val autoAdvance: Flow<Boolean> = settingsDataStore.data.map { it[AUTO_ADVANCE] ?: true }
 
     /**
      * The player's picked match length (5/10/15/20) for training,
@@ -149,6 +151,7 @@ class SettingsStore(
     suspend fun setMusic(value: Boolean) { settingsDataStore.edit { it[MUSIC] = value } }
     suspend fun setHaptics(value: Boolean) { settingsDataStore.edit { it[HAPTICS] = value } }
     suspend fun setKidsMode(value: Boolean) { settingsDataStore.edit { it[KIDS_MODE] = value } }
+    suspend fun setAutoAdvance(value: Boolean) { settingsDataStore.edit { it[AUTO_ADVANCE] = value } }
     suspend fun setQuestionCount(value: Int) {
         settingsDataStore.edit {
             it[QUESTION_COUNT] =

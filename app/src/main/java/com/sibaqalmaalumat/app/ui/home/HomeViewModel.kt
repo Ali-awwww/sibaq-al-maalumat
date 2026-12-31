@@ -46,6 +46,12 @@ data class HomeUiState(
     val updateInfo: LatestInfo? = null,
     /** Bank questions never answered yet; null until the bank is known. */
     val newQuestionsCount: Int? = null,
+    /** Current unlocked campaign level (1..50). */
+    val campaignLevel: Int = 1,
+    /** Number of campaign levels cleared with at least 1 star. */
+    val campaignCompletedCount: Int = 0,
+    /** True when all 50 campaign levels have at least 1 star. */
+    val campaignCompleted: Boolean = false,
 )
 
 /** Home screen state: profile, streak, daily gift + daily challenge + quests. */
@@ -110,6 +116,9 @@ class HomeViewModel(
                         .newQuestionsCount(bankIds, settings.getSeenQuestionIds())
                 }
             }
+            val campaignLevel = settings.getUnlockedLevel().coerceIn(1, 50)
+            val campaignCompletedCount = db?.campaignDao()?.all()?.count { it.stars > 0 } ?: 0
+            val campaignCompleted = campaignCompletedCount >= 50
             _ui.value = HomeUiState(
                 profile = profile,
                 streakDays = streak,
@@ -124,6 +133,9 @@ class HomeViewModel(
                 recentOpponents = recentOpponents,
                 updateInfo = _ui.value.updateInfo,
                 newQuestionsCount = newQuestionsCount,
+                campaignLevel = campaignLevel,
+                campaignCompletedCount = campaignCompletedCount,
+                campaignCompleted = campaignCompleted,
             )
             checkUpdate()
         }

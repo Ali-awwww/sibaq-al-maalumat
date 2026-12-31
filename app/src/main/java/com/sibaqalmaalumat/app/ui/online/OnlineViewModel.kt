@@ -275,8 +275,10 @@ class OnlineViewModel(
     }
 
     /**
-     * Build the room-seeded question set and start the race engine.
-     * The same room code seeds the same questions on both devices.
+     * Start the live race engine using the server-stored [LiveSession.questionIds]
+     * so both devices always see the exact same questions in order. Falls back
+     * to the room-code-seeded local selection only when the match row has no
+     * stored IDs (older rooms / clients) or lacks enough matching local rows.
      */
     private suspend fun startRace(
         session: LiveSession,
@@ -285,7 +287,17 @@ class OnlineViewModel(
         startingScore: Int = 0,
     ) {
         val bank = questions.regularBank()
-        val picked = QuestionSelection.onlineQuestions(bank, session.questionCount, session.roomCode)
+        val picked = if (session.questionIds.isNotEmpty()) {
+            val byId = bank.associateBy { it.id }
+            val fromServer = session.questionIds.mapNotNull { byId[it] }
+            if (fromServer.size >= session.questionCount) {
+                fromServer
+            } else {
+                QuestionSelection.onlineQuestions(bank, session.questionCount, session.roomCode)
+            }
+        } else {
+            QuestionSelection.onlineQuestions(bank, session.questionCount, session.roomCode)
+        }
         raceVm.reset()
         raceVm.startOnline(session, picked, online.linkFor(session), startIndex = resumeFromIndex, startingScore = startingScore)
         onRaceReady(session)

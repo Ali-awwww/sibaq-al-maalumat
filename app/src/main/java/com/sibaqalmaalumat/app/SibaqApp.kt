@@ -51,7 +51,18 @@ class AppContainer(private val context: Context) {
     val auth = SupabaseAuth(httpTransport, settings)
     val supabase = SupabaseClient(httpTransport, auth)
     val daily = DailyRepository(db, SupabaseDailyStore(supabase, auth))
-    val online = OnlineRepository(auth, supabase, db, settings, profiles)
+    val online = OnlineRepository(
+        auth = auth,
+        client = supabase,
+        db = db,
+        settings = settings,
+        profiles = profiles,
+        questionIdsForRoom = { room ->
+            com.sibaqalmaalumat.app.domain.selection.QuestionSelection
+                .onlineQuestions(questions.regularBank(), room.questionCount, room.code)
+                .map { it.id }
+        },
+    )
     val async = AsyncRepository(supabase, auth, settings, db)
     val teams = TeamRepository(settings, db)
     val teacher = TeacherRepository(supabase, auth, db)

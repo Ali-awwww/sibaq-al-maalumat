@@ -65,7 +65,7 @@ class RaceTrackMarksTest {
         val mark25 = composeRule.onNodeWithText("25%").fetchSemanticsNode().boundsInRoot
         val mark50 = composeRule.onNodeWithText("50%").fetchSemanticsNode().boundsInRoot
         val mark75 = composeRule.onNodeWithText("75%").fetchSemanticsNode().boundsInRoot
-        val flag = composeRule.onNodeWithText("🏁").fetchSemanticsNode().boundsInRoot
+        val flag = composeRule.onNodeWithContentDescription("خط النهاية").fetchSemanticsNode().boundsInRoot
 
         // The fill tip at 25% / 75% progress lands on its own mark.
         assertEquals(fillTipX(playerBar, 0.25f), centreX(mark25), 2f)

@@ -1,11 +1,14 @@
 package com.sibaqalmaalumat.app.ui.tournament
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -13,6 +16,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -20,10 +24,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.sibaqalmaalumat.app.R
 import com.sibaqalmaalumat.app.domain.model.Bot
 import com.sibaqalmaalumat.app.domain.usecase.TournamentRules
 import com.sibaqalmaalumat.app.ui.components.CategoryPicker
@@ -67,7 +75,18 @@ fun TournamentScreen(
             .padding(20.dp),
     ) {
         com.sibaqalmaalumat.app.ui.components.BackButton(onBack = onBack)
-        Text("👑 بطولة الموسم", style = MaterialTheme.typography.displaySmall)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_crown),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(28.dp),
+            )
+            Text(stringResource(R.string.tournament_title), style = MaterialTheme.typography.displaySmall)
+        }
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             "3 جولات إقصائية — خسارة جولة تنهي البطولة، والفوز بالثلاث يمنحك لقب «بطل البطولة» و$championXp نقطة خبرة.",
@@ -113,17 +132,35 @@ fun TournamentScreen(
                         text = "الجولة $round — ضد ${bot.nameAr}",
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
                     )
-                    Text(
-                        text = when {
-                            state.over && state.champion -> "فزت بها ✓"
-                            state.over && round > state.round -> "لم تصل إليها"
-                            done -> if (round < state.round) "فزت بها ✓" else "خسرتها ✗"
-                            current -> "جولتك الآن — $roundLength أسئلة"
-                            else -> "بانتظار فوزك بالجولة السابقة"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    val roundStatus = when {
+                        state.over && state.champion -> stringResource(R.string.tournament_round_won) to R.drawable.ic_check
+                        state.over && round > state.round -> "لم تصل إليها" to null
+                        done -> if (round < state.round) {
+                            stringResource(R.string.tournament_round_won) to R.drawable.ic_check
+                        } else {
+                            stringResource(R.string.tournament_round_lost) to R.drawable.ic_close
+                        }
+                        current -> "جولتك الآن — $roundLength أسئلة" to null
+                        else -> "بانتظار فوزك بالجولة السابقة" to null
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        roundStatus.second?.let { iconRes ->
+                            Icon(
+                                painter = painterResource(iconRes),
+                                contentDescription = null,
+                                tint = if (iconRes == R.drawable.ic_check) MaterialTheme.colorScheme.secondary else SibaqColors.Red,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        Text(
+                            text = roundStatus.first,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     if (current) {
                         Spacer(modifier = Modifier.height(10.dp))
                         Button(
@@ -143,13 +180,31 @@ fun TournamentScreen(
 
         if (state.over) {
             Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = if (state.champion) "🏆 بطل البطولة! كسبت $earnedChampionXp نقطة خبرة" else "انتهت البطولة — حاول مجدداً في المرة القادمة",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.primary,
-                textAlign = TextAlign.Center,
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-            )
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (state.champion) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_trophy),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp),
+                    )
+                    Spacer(modifier = Modifier.padding(start = 6.dp))
+                }
+                Text(
+                    text = if (state.champion) {
+                        stringResource(R.string.tournament_champion_banner, earnedChampionXp)
+                    } else {
+                        stringResource(R.string.tournament_eliminated)
+                    },
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    textAlign = TextAlign.Center,
+                )
+            }
             Spacer(modifier = Modifier.height(12.dp))
             Button(
                 onClick = { viewModel.reset() },

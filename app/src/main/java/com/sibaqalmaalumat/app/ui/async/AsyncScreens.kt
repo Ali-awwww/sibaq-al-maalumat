@@ -1,6 +1,8 @@
 package com.sibaqalmaalumat.app.ui.async
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -8,13 +10,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -26,12 +32,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.sibaqalmaalumat.app.R
 import com.sibaqalmaalumat.app.data.remote.Room
 import com.sibaqalmaalumat.app.data.repository.AsyncRepository
 import com.sibaqalmaalumat.app.ui.theme.SibaqColors
@@ -60,7 +71,18 @@ fun AsyncListScreen(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
     ) {
         com.sibaqalmaalumat.app.ui.components.BackButton(onBack = onBack)
-        Text("🔄 مبارياتي غير المتزامنة", style = MaterialTheme.typography.displaySmall)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_sync),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(28.dp),
+            )
+            Text(stringResource(R.string.async_title), style = MaterialTheme.typography.displaySmall)
+        }
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             "العب جولتك في وقتك خلال 48 ساعة — الجميع يلعب نفس الأسئلة.",
@@ -69,7 +91,22 @@ fun AsyncListScreen(
         )
         if (myTurnCount > 0) {
             Spacer(modifier = Modifier.height(8.dp))
-            Text("🔴 دورك في $myTurnCount مباراة", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.error),
+                )
+                Text(
+                    stringResource(R.string.async_your_turn_count, myTurnCount),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
         }
         if (error != null) {
             Spacer(modifier = Modifier.height(8.dp))
@@ -161,7 +198,17 @@ private fun AsyncSetupCard(onCreate: (Int) -> Unit, onDismiss: () -> Unit) {
                         } else {
                             ButtonDefaults.outlinedButtonColors()
                         },
-                    ) { Text((if (n == count) "✓ " else "") + "$n") }
+                    ) {
+                        if (n == count) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_check),
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
+                        Text("$n")
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))
@@ -214,11 +261,30 @@ private fun AsyncMatchCard(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    if (myTurn) "🔴 دورك — العب جولتك" else "مباراة $statusLabel",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (myTurn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                )
+                if (myTurn) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.error),
+                        )
+                        Text(
+                            stringResource(R.string.async_your_turn_play),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                } else {
+                    Text(
+                        "مباراة $statusLabel",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
                 Text(
                     "نقاطي: ${match.player1Score} · $statusLabel",
                     style = MaterialTheme.typography.bodyMedium,
@@ -249,7 +315,18 @@ fun AsyncCompareScreen(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
     ) {
         com.sibaqalmaalumat.app.ui.components.BackButton(onBack = onBack)
-        Text("📊 مقارنة النتائج", style = MaterialTheme.typography.displaySmall)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_bar_chart),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(28.dp),
+            )
+            Text(stringResource(R.string.async_compare_title), style = MaterialTheme.typography.displaySmall)
+        }
         Spacer(modifier = Modifier.height(8.dp))
         data.matches.forEachIndexed { index, m ->
             val row = data.results.firstOrNull { it.matchId == m.id }
@@ -268,7 +345,22 @@ fun AsyncCompareScreen(
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     if (data.winnerId == m.player1Id) {
-                        Text("🏆 الفائز", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_trophy),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                stringResource(R.string.async_winner_badge),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
                 }
             }

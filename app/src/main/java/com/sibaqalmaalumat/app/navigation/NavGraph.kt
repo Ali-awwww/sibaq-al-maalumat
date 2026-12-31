@@ -1,14 +1,23 @@
 package com.sibaqalmaalumat.app.navigation
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -22,10 +31,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.sibaqalmaalumat.app.R
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -128,6 +145,7 @@ fun SibaqNavGraph(
             },
             loadRecentQuestionIds = { container.settings.getRecentQuestionIds() },
             recordSeenQuestions = { ids -> container.settings.recordSeenQuestions(ids) },
+            isAutoAdvanceEnabled = { container.settings.autoAdvance.first() },
         )
     }
     val tournamentVm = remember { TournamentViewModel() }
@@ -300,6 +318,9 @@ fun SibaqNavGraph(
                         },
                         onOpenProfile = { navController.navigate(Route.Profile.path) },
                         onOpenCampaign = { navController.navigate(Route.Campaign.path) },
+                        onPlayCampaignLevel = { level ->
+                            navController.navigate(Route.Race.build(RaceMode.CAMPAIGN.id, level = level))
+                        },
                         onOpenHifz = { navController.navigate(Route.Hifz.path) },
                         onOpenSettings = { navController.navigate(Route.Settings.path) },
                         onShowOfflineMessage = showMessage,
@@ -353,6 +374,7 @@ fun SibaqNavGraph(
                     // hardcoded off, so English questions never showed).
                     val language by container.settings.language.collectAsState(initial = "ar")
                     val kidsMode by container.settings.kidsMode.collectAsState(initial = false)
+                    val autoAdvance by container.settings.autoAdvance.collectAsState(initial = true)
                     RaceScreen(
                         viewModel = raceVm,
                         mode = mode,
@@ -377,6 +399,7 @@ fun SibaqNavGraph(
                         // 0 = no explicit length on the route: deal the
                         // player's remembered pick.
                         questionCount = if (countArg > 0) countArg else savedQuestionCount,
+                        autoAdvance = autoAdvance,
                     )
                 }
                 composable(Route.Result.path) {
@@ -851,50 +874,110 @@ private fun SibaqBottomNav(
     onNavigate: (String) -> Unit,
     onPlay: () -> Unit,
 ) {
-    NavigationBar(
-        containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface,
-        contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
-    ) {
-        NavItem("الرئيسية", "🏠", currentRoute == Route.Home.path) { onNavigate(Route.Home.path) }
-        NavItem("الحملة", "🗺", currentRoute == Route.Campaign.path) { onNavigate(Route.Campaign.path) }
-        // Centre big Play button (SPEC §3).
-        NavigationBarItem(
-            selected = false,
-            onClick = onPlay,
-            colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
-                indicatorColor = androidx.compose.material3.MaterialTheme.colorScheme.primaryContainer,
-                selectedIconColor = androidx.compose.material3.MaterialTheme.colorScheme.primary,
-                selectedTextColor = androidx.compose.material3.MaterialTheme.colorScheme.primary,
-            ),
-            icon = {
-                androidx.compose.foundation.layout.Box(
-                    modifier = Modifier
-                        .semantics { contentDescription = "العب" },
-                ) { Text("▶", style = androidx.compose.material3.MaterialTheme.typography.headlineLarge) }
-            },
-            label = { Text("العب") },
+    Column {
+        HorizontalDivider(
+            thickness = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
         )
-        NavItem("الترتيب", "🏆", currentRoute == Route.Ranks.path) { onNavigate(Route.Ranks.path) }
-        NavItem("ملفي", "🏅", currentRoute == Route.Profile.path) { onNavigate(Route.Profile.path) }
+        NavigationBar(
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            tonalElevation = 2.dp,
+            windowInsets = NavigationBarDefaults.windowInsets,
+        ) {
+            val playLabel = stringResource(R.string.nav_play)
+            NavItem(
+                label = stringResource(R.string.nav_home),
+                iconRes = R.drawable.ic_home,
+                selected = currentRoute == Route.Home.path,
+            ) { onNavigate(Route.Home.path) }
+            NavItem(
+                label = stringResource(R.string.nav_campaign),
+                iconRes = R.drawable.ic_map,
+                selected = currentRoute == Route.Campaign.path,
+            ) { onNavigate(Route.Campaign.path) }
+            // Highlighted centre Play button (SPEC §3).
+            NavigationBarItem(
+                selected = false,
+                onClick = onPlay,
+                colors = NavigationBarItemDefaults.colors(
+                    indicatorColor = Color.Transparent,
+                    unselectedIconColor = Color(0xFF1A1206),
+                    unselectedTextColor = MaterialTheme.colorScheme.primary,
+                ),
+                icon = {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(com.sibaqalmaalumat.app.ui.theme.SibaqColors.Gold)
+                            .border(
+                                width = 1.5.dp,
+                                color = com.sibaqalmaalumat.app.ui.theme.SibaqColors.GoldLight.copy(alpha = 0.7f),
+                                shape = CircleShape,
+                            )
+                            .semantics { contentDescription = playLabel },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_play_arrow),
+                            contentDescription = null,
+                            tint = Color(0xFF1A1206),
+                            modifier = Modifier.size(26.dp),
+                        )
+                    }
+                },
+                label = {
+                    Text(
+                        text = playLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    )
+                },
+            )
+            NavItem(
+                label = stringResource(R.string.nav_ranks),
+                iconRes = R.drawable.ic_trophy,
+                selected = currentRoute == Route.Ranks.path,
+            ) { onNavigate(Route.Ranks.path) }
+            NavItem(
+                label = stringResource(R.string.nav_profile),
+                iconRes = R.drawable.ic_person,
+                selected = currentRoute == Route.Profile.path,
+            ) { onNavigate(Route.Profile.path) }
+        }
     }
 }
 
 @Composable
 private fun androidx.compose.foundation.layout.RowScope.NavItem(
     label: String,
-    icon: String,
+    @DrawableRes iconRes: Int,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
     NavigationBarItem(
         selected = selected,
         onClick = onClick,
-        colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
-            indicatorColor = androidx.compose.material3.MaterialTheme.colorScheme.primaryContainer,
-            selectedIconColor = androidx.compose.material3.MaterialTheme.colorScheme.primary,
-            selectedTextColor = androidx.compose.material3.MaterialTheme.colorScheme.primary,
+        colors = NavigationBarItemDefaults.colors(
+            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+            selectedIconColor = MaterialTheme.colorScheme.primary,
+            selectedTextColor = MaterialTheme.colorScheme.primary,
+            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
         ),
-        icon = { Text(icon, style = androidx.compose.material3.MaterialTheme.typography.titleLarge) },
-        label = { Text(label) },
+        icon = {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                modifier = Modifier.size(22.dp),
+            )
+        },
+        label = {
+            Text(
+                text = label,
+                maxLines = 1,
+                style = MaterialTheme.typography.labelSmall,
+            )
+        },
     )
 }

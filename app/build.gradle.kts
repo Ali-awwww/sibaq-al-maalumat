@@ -25,6 +25,12 @@ android {
     // Signing is provided ONLY by the publish flow via environment variables.
     // No keystore is committed or invented by the builder.
     signingConfigs {
+        create("debugConfig") {
+            storeFile = file("${rootDir}/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         create("release") {
             val keystorePath = System.getenv("KEYSTORE_PATH")
             if (!keystorePath.isNullOrBlank()) {
@@ -54,6 +60,7 @@ android {
             }
         }
         debug {
+            signingConfig = signingConfigs.getByName("debugConfig")
             isMinifyEnabled = false
         }
     }

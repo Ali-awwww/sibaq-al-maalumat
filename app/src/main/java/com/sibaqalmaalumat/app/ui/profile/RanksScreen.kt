@@ -115,7 +115,7 @@ fun RanksScreen(viewModel: ProfileViewModel) {
                 Card(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = if (isMe) SibaqColors.Emerald.copy(alpha = 0.16f)
+                        containerColor = if (isMe) SibaqColors.Accent.copy(alpha = 0.16f)
                         else MaterialTheme.colorScheme.surface,
                     ),
                     shape = RoundedCornerShape(12.dp),

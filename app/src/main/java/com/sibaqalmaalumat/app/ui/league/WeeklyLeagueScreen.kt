@@ -1,23 +1,31 @@
 package com.sibaqalmaalumat.app.ui.league
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.sibaqalmaalumat.app.R
 import com.sibaqalmaalumat.app.domain.usecase.WeeklyLeague
 import com.sibaqalmaalumat.app.ui.theme.SibaqColors
 
@@ -44,7 +52,18 @@ fun WeeklyLeagueScreen(
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
     ) {
-        Text("🏆 الدوري الأسبوعي", style = MaterialTheme.typography.displaySmall)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_trophy),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(28.dp),
+            )
+            Text(stringResource(R.string.league_title), style = MaterialTheme.typography.displaySmall)
+        }
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             "اجمع نقاط خبرة هذا الأسبوع، من الاثنين إلى الأحد، لتصعد إلى درجة أعلى.",
@@ -66,7 +85,18 @@ fun WeeklyLeagueScreen(
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 } else {
-                    Text("وصلت إلى أعلى درجة — ذهبي! 🏆", style = MaterialTheme.typography.bodyMedium)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_trophy),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(stringResource(R.string.league_gold_reached), style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
             }
         }

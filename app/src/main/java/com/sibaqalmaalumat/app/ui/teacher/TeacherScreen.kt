@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -16,6 +18,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -27,9 +30,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.sibaqalmaalumat.app.R
 import com.sibaqalmaalumat.app.domain.model.Question
 import com.sibaqalmaalumat.app.domain.usecase.TeacherRules
 import com.sibaqalmaalumat.app.ui.theme.SibaqColors
@@ -71,7 +78,18 @@ fun TeacherScreen(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
     ) {
         com.sibaqalmaalumat.app.ui.components.BackButton(onBack = onBack)
-        Text("🏫 وضع المعلم", style = MaterialTheme.typography.displaySmall)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_school),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(28.dp),
+            )
+            Text(stringResource(R.string.teacher_title), style = MaterialTheme.typography.displaySmall)
+        }
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             "معلم يرسل الأسئلة وطلاب يجيبون حياً في جلسة واحدة.",
@@ -98,12 +116,12 @@ fun TeacherScreen(
                 OutlinedButton(
                     onClick = { tab = 0 },
                     modifier = Modifier.weight(1f).height(48.dp),
-                    colors = if (tab == 0) ButtonDefaults.outlinedButtonColors(containerColor = SibaqColors.Emerald.copy(alpha = 0.2f)) else ButtonDefaults.outlinedButtonColors(),
+                    colors = if (tab == 0) ButtonDefaults.outlinedButtonColors(containerColor = SibaqColors.Accent.copy(alpha = 0.2f)) else ButtonDefaults.outlinedButtonColors(),
                 ) { Text("لوحة المعلم", style = MaterialTheme.typography.labelLarge) }
                 OutlinedButton(
                     onClick = { tab = 1 },
                     modifier = Modifier.weight(1f).height(48.dp),
-                    colors = if (tab == 1) ButtonDefaults.outlinedButtonColors(containerColor = SibaqColors.Emerald.copy(alpha = 0.2f)) else ButtonDefaults.outlinedButtonColors(),
+                    colors = if (tab == 1) ButtonDefaults.outlinedButtonColors(containerColor = SibaqColors.Accent.copy(alpha = 0.2f)) else ButtonDefaults.outlinedButtonColors(),
                 ) { Text("انضمام طالب", style = MaterialTheme.typography.labelLarge) }
             }
             Spacer(modifier = Modifier.height(12.dp))
@@ -209,7 +227,17 @@ fun TeacherScreen(
                         } else {
                             ButtonDefaults.outlinedButtonColors()
                         },
-                    ) { Text(if (category == null) "✓ الكل" else "الكل") }
+                    ) {
+                        if (category == null) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_check),
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
+                        Text("الكل")
+                    }
                     categories.forEach { c ->
                         OutlinedButton(
                             onClick = { category = c },
@@ -221,7 +249,17 @@ fun TeacherScreen(
                             } else {
                                 ButtonDefaults.outlinedButtonColors()
                             },
-                        ) { Text(if (category == c) "✓ $c" else c) }
+                        ) {
+                            if (category == c) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_check),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                            }
+                            Text(c)
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
@@ -272,10 +310,21 @@ fun TeacherScreen(
                     Text("لم يجب أحد بعد.", style = MaterialTheme.typography.bodyMedium)
                 } else {
                     answers.forEach { a ->
-                        Text(
-                            "${a.name}: ${if (a.correct) "✓ صحيح" else "✗ خطأ"}",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(if (a.correct) R.drawable.ic_check else R.drawable.ic_close),
+                                contentDescription = null,
+                                tint = if (a.correct) MaterialTheme.colorScheme.secondary else SibaqColors.Red,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                "${a.name}: ${stringResource(if (a.correct) R.string.teacher_correct else R.string.teacher_wrong)}",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(12.dp))
@@ -320,11 +369,22 @@ fun TeacherScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        answerSubmission.showsSent(q.id) -> Text(
-                            "أُرسلت إجابتك ✓ — بانتظار السؤال التالي",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.secondary,
-                        )
+                        answerSubmission.showsSent(q.id) -> Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_check),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                stringResource(R.string.teacher_answer_sent),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
                         answerSubmission.hasFailed(q.id) -> {
                             Text(
                                 "لم تُرسل إجابتك — تحقق من الاتصال ثم حاول مرة أخرى",

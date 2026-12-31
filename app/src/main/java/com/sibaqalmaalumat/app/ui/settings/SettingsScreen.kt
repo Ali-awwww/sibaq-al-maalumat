@@ -42,6 +42,7 @@ import com.sibaqalmaalumat.app.data.repository.ProfileRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 data class SettingsUiState(
@@ -51,6 +52,7 @@ data class SettingsUiState(
     val music: Boolean = false,
     val haptics: Boolean = true,
     val kidsMode: Boolean = false,
+    val autoAdvance: Boolean = true,
     val notifications: Boolean = false,
 )
 
@@ -78,6 +80,7 @@ class SettingsViewModel(
             music = p.music,
             haptics = p.haptics,
             kidsMode = p.kidsMode,
+            autoAdvance = settings.autoAdvance.first(),
         )
     }
 
@@ -88,6 +91,12 @@ class SettingsViewModel(
     fun setMusic(value: Boolean) = updateState({ it.copy(music = value) })
     fun setHaptics(value: Boolean) = updateState({ it.copy(haptics = value) })
     fun setKidsMode(value: Boolean) = updateState({ it.copy(kidsMode = value) })
+    fun setAutoAdvance(value: Boolean) {
+        viewModelScope.launch {
+            _ui.value = _ui.value.copy(autoAdvance = value)
+            settings.setAutoAdvance(value)
+        }
+    }
     fun setNotifications(value: Boolean) = updateState({ it.copy(notifications = value) })
 
     private fun updateState(
@@ -251,7 +260,19 @@ fun SettingsScreen(
         Spacer(modifier = Modifier.height(10.dp))
 
         SectionCard("اللعب") {
-            ToggleRow("وضع الأطفال 🎈", ui.kidsMode) { viewModel.setKidsMode(it) }
+            ToggleRow(
+                androidx.compose.ui.res.stringResource(com.sibaqalmaalumat.app.R.string.settings_kids_mode),
+                ui.kidsMode,
+            ) { viewModel.setKidsMode(it) }
+            ToggleRow(
+                androidx.compose.ui.res.stringResource(com.sibaqalmaalumat.app.R.string.settings_auto_advance),
+                ui.autoAdvance,
+            ) { viewModel.setAutoAdvance(it) }
+            Text(
+                androidx.compose.ui.res.stringResource(com.sibaqalmaalumat.app.R.string.settings_auto_advance_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         Spacer(modifier = Modifier.height(10.dp))
 

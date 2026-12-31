@@ -54,6 +54,7 @@ class OnlineRepository(
     private val db: SibaqDatabase,
     private val settings: SettingsStore,
     private val profiles: ProfileRepository,
+    private val questionIdsForRoom: suspend (Room) -> List<Int> = { emptyList() },
 ) {
 
     /** Anonymous user id, or null when offline / the provider is disabled. */
@@ -189,13 +190,17 @@ class OnlineRepository(
      */
     private suspend fun createMatchAfterClaim(room: Room, myId: String, matchType: String): Match? =
         kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            // Compute the room's question IDs (including tiebreak spares) once
+            // and store them on the server match row so both players receive
+            // the exact same questions even across different app versions.
+            val questionIds = runCatching { questionIdsForRoom(room) }.getOrDefault(emptyList())
             repeat(CREATE_MATCH_ATTEMPTS) { attempt ->
                 client.createMatch(
                     roomId = room.id,
                     player1Id = room.hostId,
                     player2Id = myId,
                     matchType = matchType,
-                    questionIds = emptyList(),
+                    questionIds = questionIds,
                 )?.let { return@withContext it }
                 // The insert may have landed while its response was
                 // lost or unparsable: adopt that row, never duplicate.

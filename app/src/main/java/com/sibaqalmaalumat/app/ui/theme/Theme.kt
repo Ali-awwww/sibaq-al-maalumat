@@ -18,19 +18,19 @@ import androidx.compose.ui.unit.sp
 import com.sibaqalmaalumat.app.R
 
 /**
- * Sibaq design system — luxurious dark with gold (Ali's direction:
- * «داكن فخم بألوان ذهبية», for everyone).
+ * Sibaq design system — luxurious dark violet with gold.
  *
- * One system for every screen: warm near-black background, deep
- * bronze-brown cards, gold as the primary/action colour, warm ivory
- * text, champagne muted text, and emerald kept only as a secondary
- * accent (correct answers, progress). Cairo for display, Tajawal for
- * body. Every screen consumes these tokens through [MaterialTheme] —
- * no screen invents its own palette.
+ * One system for every screen: deep violet-black background, raised
+ * plum-violet cards, gold as the primary/action colour, soft ivory-white
+ * text, lavender muted text, and violet accent as a secondary highlight
+ * (correct answers, progress). Cairo for display, Tajawal for body.
+ * Every screen consumes these tokens through [MaterialTheme] — no screen
+ * invents its own palette.
  *
- * Contrast (WCAG): gold on warm black 9.9:1, black on gold 10.8:1,
- * ivory on card 13+:1, champagne muted on card 8+:1. The light scheme
- * is the same identity on ivory (deep gold primary, white text 4.7:1).
+ * Contrast (WCAG): gold on dark background >= 4.5:1, dark ink on gold
+ * >= 4.5:1, primary text and muted text on card >= 4.5:1. The light scheme
+ * preserves the same identity on soft lavender-ivory (deep gold primary,
+ * white text >= 4.5:1).
  */
 object SibaqColors {
     // Gold scale — the identity.
@@ -40,16 +40,16 @@ object SibaqColors {
     val GoldDeep = Color(0xFF8A5A0B)
     val Bronze = Color(0xFF8A6D2F)
 
-    // Emerald — secondary accent only.
-    val Emerald = Color(0xFF8B5CF6)
-    val EmeraldLight = Color(0xFFC4B5FD)
-    val EmeraldDeep = Color(0xFF5B21B6)
-    val RaceEmerald = Color(0xFFA78BFA)
+    // Violet accent — secondary highlight (progress, success, selections).
+    val Accent = Color(0xFF8B5CF6)
+    val AccentLight = Color(0xFFC4B5FD)
+    val AccentDeep = Color(0xFF5B21B6)
+    val RaceAccent = Color(0xFFA78BFA)
 
     val Red = Color(0xFFFF8A80)
     val Blue = Color(0xFF7AB0FB)
 
-    // Luxurious dark surfaces (warm, never blue/grey-black).
+    // Luxurious dark violet surfaces (existing hex values preserved).
     val DarkBg = Color(0xFF0D0716)
     val DarkBgGlow = Color(0xFF241040)
     val DarkCard = Color(0xFF1A0F2E)
@@ -95,7 +95,7 @@ private val DarkScheme = darkColorScheme(
     onPrimary = Color(0xFF1A1206),
     primaryContainer = SibaqColors.DarkCardRaised,
     onPrimaryContainer = SibaqColors.GoldPale,
-    secondary = SibaqColors.EmeraldLight,
+    secondary = SibaqColors.AccentLight,
     onSecondary = Color(0xFF150A2E),
     secondaryContainer = Color(0xFF2A1650),
     onSecondaryContainer = Color(0xFFE9E2FF),
@@ -119,7 +119,7 @@ private val LightScheme = lightColorScheme(
     onPrimary = Color.White,
     primaryContainer = Color(0xFFF3DFA8),
     onPrimaryContainer = Color(0xFF3A2A08),
-    secondary = SibaqColors.EmeraldDeep,
+    secondary = SibaqColors.AccentDeep,
     onSecondary = Color.White,
     secondaryContainer = Color(0xFFE9E2FF),
     onSecondaryContainer = Color(0xFF2A1650),
