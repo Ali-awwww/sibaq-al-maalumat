@@ -171,9 +171,19 @@ class Round1DomainAuditTest {
     // ---- Update check: no self-update loop ----
 
     @Test fun `current version matches the shipped version and is not offered to itself`() {
-        assertEquals("1.0.34", UpdateCheck.CURRENT_VERSION)
-        assertFalse(UpdateCheck.isUpdateAvailable("1.0.34", UpdateCheck.CURRENT_VERSION))
-        assertTrue(UpdateCheck.isUpdateAvailable("1.0.35", UpdateCheck.CURRENT_VERSION))
+        // CURRENT_VERSION is BuildConfig.VERSION_NAME, so it tracks the
+        // shipped version automatically; never hard-code a release here
+        // or every version bump breaks this test (v1.0.35/36 did).
+        assertEquals(
+            com.sibaqalmaalumat.app.BuildConfig.VERSION_NAME,
+            UpdateCheck.CURRENT_VERSION,
+        )
+        assertFalse(
+            UpdateCheck.isUpdateAvailable(
+                UpdateCheck.CURRENT_VERSION, UpdateCheck.CURRENT_VERSION,
+            ),
+        )
+        assertTrue(UpdateCheck.isUpdateAvailable("99.0.0", UpdateCheck.CURRENT_VERSION))
         assertTrue(UpdateCheck.compareVersions("1.0.7-beta", "1.0.5") > 0)
         assertFalse(
             UpdateCheck.isTrustedApkUrl(
