@@ -1,4 +1,5 @@
-# نشر التطبيق الأصيل (Kotlin/Compose في app/) — يُشغَّل يدوياً فقط.
+# نشر التطبيق الأصيل (Kotlin/Compose في app/) — تلقائي عند دفع main برقم نسخة جديد،
+# أو يدوياً. دفع بلا تغيير نسخة عن آخر إصدار منشور يُتخطى بهدوء بلا إصدار مكرر.
 # يقرأ versionName من app/build.gradle.kts، يشغّل اختبارات الوحدة،
 # يبني APK موقّعاً بالمفتاح الجديد (v2)، يتحقق من بصمة الشهادة،
 # ثم ينشئ GitHub Release. التفاصيل والأسرار المطلوبة في PUBLISHING.md.
@@ -6,7 +7,12 @@
 # (ANDROID_KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD).
 name: Release
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
+concurrency:
+  group: release
+  cancel-in-progress: false
 permissions:
   contents: write
 jobs:
@@ -32,11 +38,32 @@ jobs:
           echo "versionName=$VERSION versionCode=$CODE"
           echo "name=$VERSION" >> "$GITHUB_OUTPUT"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
+
+      - name: فحص النسخة مقابل آخر إصدار منشور
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.name }}
+        run: |
+          if gh release view "v${VERSION}" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+              echo "::notice::النسخة v${VERSION} منشورة أصلاً — تخطٍّ هادئ، لا إصدار مكرر."
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "النسخة v${VERSION} منشورة أصلاً — ارفع رقم النسخة أولاً ثم شغّل يدوياً."
+              exit 1
+            fi
+          else
+            echo "نسخة جديدة v${VERSION} — متابعة النشر."
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: اختبارات الوحدة (فشلها يوقف النشر)
+        if: steps.guard.outputs.skip != 'true'
         run: |
           chmod +x ./gradlew
           ./gradlew :app:testDebugUnitTest --stacktrace
       - name: استعادة مفتاح التوقيع الجديد
+        if: steps.guard.outputs.skip != 'true'
         env:
           SIBAQ_KEYSTORE_BASE64_V2: ${{ secrets.SIBAQ_KEYSTORE_BASE64_V2 }}
         run: |
@@ -46,6 +73,7 @@ jobs:
           fi
           echo "$SIBAQ_KEYSTORE_BASE64_V2" | base64 -d > "$RUNNER_TEMP/sibaq-release-v2.jks"
       - name: بناء APK الإصدار الموقّع
+        if: steps.guard.outputs.skip != 'true'
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/sibaq-release-v2.jks
           STORE_PASSWORD: ${{ secrets.SIBAQ_STORE_PASSWORD }}
@@ -55,6 +83,7 @@ jobs:
           ./gradlew :app:assembleRelease --stacktrace
           ls -lh app/build/outputs/apk/release/
       - name: التحقق من بصمة شهادة APK
+        if: steps.guard.outputs.skip != 'true'
         run: |
           APK=app/build/outputs/apk/release/app-release.apk
           sha256sum "$APK"
@@ -67,6 +96,7 @@ jobs:
           fi
           echo "بصمة الشهادة مطابقة لمفتاح v2"
       - name: نشر Release
+        if: steps.guard.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.name }}
